@@ -156,5 +156,6 @@ test("the catalog is unique, ATK-only, and leaves out the QMK-based Hex80 boards
   assert.equal(atkKeyboardProduct(0x1176), undefined);
   assert.equal(atkKeyboardProduct(0x10b0)?.name, "EDGE 60HE ULTIMATE");
   assert.deepEqual([atkKeyboardProduct(0x10b0)?.rows, atkKeyboardProduct(0x10b0)?.cols], [5, 14]);
+  assert.deepEqual(atkKeyboardProduct(0x105c), { productId: 0x105c, name: "MADLIONS MAD68 HE", rows: 5, cols: 15, group: null });
   assert.equal(atkCustomSet(1, [2]).length, ATK_FRAME_LENGTH);
 });

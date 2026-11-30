@@ -1,18 +1,38 @@
 # ATK keyboard support
 
 `@openmouse/keyboard-protocol/atk` speaks the configuration protocol of ATK,
-EDGE, RS and Velota keyboards (vendor id `0x373B`). It is written from the
-OpenATK keyboard configurator, whose request frames are the reference for the
-tests. It has not been exercised on hardware through this package.
+EDGE, RS, Velota and MADLIONS keyboards (vendor id `0x373B`). It is written
+from the OpenATK keyboard configurator, whose request frames are the reference
+for the tests. Reads have been exercised on one board, listed below; writes
+have not been exercised on hardware through this package.
 
 ## Hardware verification
 
 | Board | Id | Verified |
 | --- | --- | --- |
-| Nothing yet | | |
+| MADLIONS MAD68 HE, firmware 1.06 | `0x105C` | Reads only (checklist step 7, and step 1 without a vendor-app comparison) |
 
-Everything below is implemented from the protocol and covered by tests against a
-fake board and the OpenATK request frames only. Mark a board verified here, and
+MAD68 HE notes, from a wired board on Windows through the driver's
+`readStatus()` and `readKeymap()`:
+
+- The USB manufacturer string is "Shenzhen Yizhita Technology Co., Ltd", the
+  product string "MAD68" and the serial "MAD_HE". The config collection is
+  interface 1, `0xFF60:0x61`.
+- Every status read answers: protocol 9, firmware 1.06, polling rate, sleep,
+  dead zone, feature block, the three flags, back-lamp lighting, and per-key
+  travel and rapid trigger.
+- The travel-limit channel (`0x24`) answers with all zeros on firmware 1.06.
+  The driver reports that as unknown (`travelLimits: null`) rather than a 0 mm
+  range.
+- The dead zone reads raw 16 for top and bottom (0.016 mm in the driver's
+  units). That was not compared against the MADLIONS app, so the unit is
+  unconfirmed on this firmware.
+- The keymap read matches a 5x15 matrix: layer 0 is the standard 68-key
+  layout with Fn at row 4, and the next 75 codes are the Fn layer.
+
+No write has been sent to this board. Everything else below is implemented from
+the protocol and covered by tests against a fake board and the OpenATK request
+frames only. Mark a board verified here, and
 nowhere else, after each flow in the checklist has been run on it.
 
 ## Transport
@@ -90,7 +110,8 @@ configurator, so those writes are only acknowledged, not confirmed.
 
 ## Catalog
 
-107 product ids in `src/atk/products.ts`, taken from the OpenATK registry. The
+108 product ids in `src/atk/products.ts`: 107 taken from the OpenATK registry,
+plus the MADLIONS MAD68 HE (`0x105C`), added from the board itself. The
 four `ATK x QK Hex80` entries are left out: they are QMK-based collaboration
 boards that belong on the generic VIA driver, not here. The 2.4G entries are
 reported as wireless from their name; that is inferred, not read from the board.

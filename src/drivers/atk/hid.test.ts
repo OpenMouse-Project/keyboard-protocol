@@ -143,6 +143,19 @@ test("a 2.4G variant is reported as wireless", async () => {
   assert.equal(status.connectionDetail, "2.4 GHz receiver");
 });
 
+test("the MADLIONS MAD68 HE reads as a 5x15 board, and zeroed travel limits read as unknown", async () => {
+  const { fake, client } = setup();
+  fake.productId = 0x105c;
+  fake.productName = "MAD68";
+  fake.firmware = [1, 0x06];
+  const status = await client.readStatus();
+  assert.equal(status.name, "MADLIONS MAD68 HE");
+  assert.equal(status.connectionType, "Wired");
+  assert.equal(status.firmwareVersion, "1.06");
+  assert.equal(status.layout, "5x15 matrix");
+  assert.equal(status.atk?.travelLimits, null);
+});
+
 test("setReportRate writes the restart flag then the rate, and confirms by reading back", async () => {
   const { fake, client } = setup();
   assert.equal(await client.setReportRate(4000), 4000);
