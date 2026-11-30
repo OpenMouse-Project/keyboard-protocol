@@ -58,6 +58,14 @@ interface PendingRequest {
   timer: ReturnType<typeof setTimeout>;
 }
 
+/** A receiver endpoint resolved by a shared HID++ transport. */
+export interface LogitechKeyboardReceiverEndpoint {
+  slot: number;
+  productId: number;
+  longReports: boolean;
+  request(reportId: number, body: Uint8Array<ArrayBuffer>, timeoutMs: number): Promise<Uint8Array>;
+}
+
 export class LogitechKeyboardHidClient {
   readonly device: HIDDevice;
   private queue: Promise<unknown> = Promise.resolve();
@@ -69,8 +77,9 @@ export class LogitechKeyboardHidClient {
   private keyboardProductId: number | null = null;
   private receiver = false;
   private indexResolved = false;
+  private session = 0;
 
-  constructor(device: HIDDevice) {
+  constructor(device: HIDDevice, private readonly endpoint?: LogitechKeyboardReceiverEndpoint) {
     this.device = device;
   }
 
@@ -112,8 +121,15 @@ export class LogitechKeyboardHidClient {
   };
 
   async open(): Promise<void> {
-    if (!LogitechKeyboardHidClient.isSupported(this.device)) throw new Error("Not a supported Logitech HID++ keyboard.");
+    if (!this.endpoint && !LogitechKeyboardHidClient.isSupported(this.device)) throw new Error("Not a supported Logitech HID++ keyboard.");
     if (!this.device.opened) await this.device.open();
+    if (this.endpoint) {
+      this.deviceIndex = this.endpoint.slot;
+      this.keyboardProductId = this.endpoint.productId;
+      this.receiver = true;
+      this.longReports = this.endpoint.longReports;
+      return;
+    }
     if (!this.listening) {
       this.device.addEventListener("inputreport", this.onInputReport);
       this.listening = true;
@@ -166,6 +182,8 @@ export class LogitechKeyboardHidClient {
   }
 
   async close(): Promise<void> {
+    this.session += 1;
+    if (this.endpoint) this.featureIndexes.clear();
     const pending = this.pending;
     this.pending = null;
     if (pending) {
@@ -178,7 +196,11 @@ export class LogitechKeyboardHidClient {
   }
 
   private serialized<T>(operation: () => Promise<T>): Promise<T> {
-    const next = this.queue.then(operation);
+    const session = this.session;
+    const next = this.queue.then(() => {
+      if (session !== this.session) throw new Error("Logitech keyboard disconnected.");
+      return operation();
+    });
     this.queue = next.catch(() => undefined);
     return next;
   }
@@ -191,6 +213,7 @@ export class LogitechKeyboardHidClient {
     long = this.longReports,
   ): Promise<Uint8Array> {
     const { reportId, data } = encodeLogitechRequest(this.deviceIndex, featureIndex, functionId, params, long);
+    if (this.endpoint) return (await this.endpoint.request(reportId, data, timeoutMs)).subarray(3);
     this.assertReportIdSupported(reportId);
     const response = await new Promise<LogitechResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -211,13 +234,18 @@ export class LogitechKeyboardHidClient {
     return response.params;
   }
 
+  private async openForRequest(): Promise<void> {
+    if (!this.endpoint) await this.open();
+    else if (!this.device.opened) throw new Error("Logitech keyboard disconnected.");
+  }
+
   private async request(featureIndex: number, functionId: number, params: readonly number[]): Promise<Uint8Array> {
-    await this.open();
+    await this.openForRequest();
     return this.rawRequest(featureIndex, functionId, params);
   }
 
   private async requestMode(featureIndex: number, functionId: number, params: readonly number[], long: boolean): Promise<Uint8Array> {
-    await this.open();
+    await this.openForRequest();
     return this.rawRequest(featureIndex, functionId, params, RESPONSE_TIMEOUT_MS, long);
   }
 
@@ -309,6 +337,21 @@ export class LogitechKeyboardHidClient {
       if (confirmed.hz !== hz) throw new Error("The Logitech keyboard did not confirm the report-rate change.");
       return confirmed.hz;
     });
+  }
+
+  /** Report physical brightness changes using the feature index resolved for this keyboard. */
+  watchBrightness(listener: (value: number) => void): () => void {
+    const onReport = (event: HIDInputReportEvent): void => {
+      const data = new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength);
+      const response = decodeLogitechResponse(event.reportId, data);
+      const index = this.featureIndexes.get(LOGITECH_FEATURE.brightnessControl);
+      if (!index || !response || response.errorCode !== null || response.deviceIndex !== this.deviceIndex
+        || response.featureIndex !== index || response.functionId !== 0 || response.softwareId !== 0) return;
+      const brightness = decodeLogitechBrightness(response.params);
+      if (brightness !== null) listener(brightness);
+    };
+    this.device.addEventListener("inputreport", onReport);
+    return () => this.device.removeEventListener("inputreport", onReport);
   }
 
   private async readBrightness(): Promise<LogitechBrightnessInfo | null> {
