@@ -157,6 +157,7 @@ test("requests match the MADLIONS MAD68 HE captures, and its zeroed travel-limit
     atkBuildGetFlag("gameMode"), atkBuildGetFlag("aiMatch"), atkBuildGetFlag("bottomOptimize"), atkBuildGetReportRate(),
     atkBuildGetSleep(), atkBuildGetLightConfig(),
     ...atkKeymapChunks(5, 15).map(({ offset, length }) => atkBuildGetKeymapChunk(offset, length)),
+    atkBuildGetKeyTravel(1, 1), atkBuildGetKeyRapidTrigger(1, 1),
   ];
   assert.deepEqual(captures.map((capture) => capture.request), expected.map(hex));
   for (const { request, reply } of captures) assert.ok(atkReplyMatches(bytes(request), bytes(reply)));
@@ -166,6 +167,9 @@ test("requests match the MADLIONS MAD68 HE captures, and its zeroed travel-limit
   assert.equal(atkDecodeProtocolVersion(protocol!), 9);
   assert.deepEqual(atkDecodeTravelLimits(limits!), { travelMax: 0, travelMin: 0, travelStep: 0, rtMax: 0, rtMin: 0, rtStep: 0 });
   assert.deepEqual(atkDecodeDeadZone(deadZone!), { top: 0.016, bottom: 0.016 });
+  const [travel, rapid] = captures.slice(-2).map((capture) => bytes(capture.reply));
+  assert.equal(atkDecodeKeyTravel(travel!), 0.15);
+  assert.deepEqual(atkDecodeKeyRapidTrigger(rapid!), { enabled: false, release: 0.05, press: 0.05 });
 });
 
 test("the catalog is unique, ATK-only, and leaves out the QMK-based Hex80 boards", () => {

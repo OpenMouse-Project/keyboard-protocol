@@ -144,7 +144,7 @@ test("a 2.4G variant is reported as wireless", async () => {
   assert.equal(status.connectionDetail, "2.4 GHz receiver");
 });
 
-test("a MADLIONS MAD68 HE replaying its captured replies reads as a 5x15 board with unknown travel limits", async () => {
+test("a MADLIONS MAD68 HE replaying its captured replies reads as a 5x15 board with unknown travel limits and per-key settings", async () => {
   const captures: { request: string; reply: string }[] = JSON.parse(
     readFileSync(new URL("../../atk/fixtures/mad68-he-reads.json", import.meta.url), "utf8"),
   );
@@ -178,6 +178,9 @@ test("a MADLIONS MAD68 HE replaying its captured replies reads as a 5x15 board w
   // Row 0 is Esc, 1 to 0, minus, equals, Backspace, Insert; row 4 holds Fn (0x5221) at column 10.
   assert.deepEqual(map.slice(0, 15), [0x29, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2d, 0x2e, 0x2a, 0x49]);
   assert.equal(map[4 * 15 + 10], 0x5221);
+
+  assert.equal(await client.readKeyTravel(1, 1), 0.15);
+  assert.deepEqual(await client.readKeyRapidTrigger(1, 1), { enabled: false, release: 0.05, press: 0.05 });
   assert.ok(fake.sent.every((frame) => [0x01, 0x02, 0x08, 0x12].includes(frame[0]!)));
 });
 

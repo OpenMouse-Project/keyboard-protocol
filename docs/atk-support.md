@@ -13,25 +13,28 @@ have not been exercised on hardware through this package.
 | MADLIONS MAD68 HE, firmware 1.06 | `0x105C` | Reads only (checklist step 7, and step 1 without a vendor-app comparison) |
 
 MAD68 HE notes, from a wired board on Windows through the driver's
-`readStatus()` and `readKeymap()`:
+`readStatus()`, `readKeymap()`, `readKeyTravel(1, 1)` and
+`readKeyRapidTrigger(1, 1)`:
 
 - The USB manufacturer string is "Shenzhen Yizhita Technology Co., Ltd" and
   the product string "MAD68". The config collection is interface 1,
   `0xFF60:0x61`.
-- The request and reply frames of `readStatus()` and `readKeymap()` are in
+- The request and reply frames of those four calls are in
   `src/atk/fixtures/mad68-he-reads.json`, and the codec and driver tests
   replay them.
 - Every status read answers: protocol 9, firmware 1.06, polling rate, sleep,
-  dead zone, feature block, the three flags, back-lamp lighting, and per-key
-  travel and rapid trigger.
+  dead zone, feature block, the three flags and back-lamp lighting.
+- The per-key reads answer for row 1, column 1 (the Q key): travel 0.15 mm,
+  rapid trigger off with 0.05 mm press and release. No other key was read.
 - The travel-limit channel (`0x24`) answers with all zeros on firmware 1.06.
   The driver reports that as unknown (`travelLimits: null`) rather than a 0 mm
   range.
 - The dead zone reads raw 16 for top and bottom (0.016 mm in the driver's
   units). That was not compared against the MADLIONS app, so the unit is
   unconfirmed on this firmware.
-- The keymap read matches a 5x15 matrix: layer 0 is the standard 68-key
-  layout with Fn at row 4, and the next 75 codes are the Fn layer.
+- The keymap read returns one 5x15 matrix of 75 codes. It matches the standard
+  68-key layout, with Fn (`0x5221`) at row 4, column 10. Other layers were not
+  read.
 
 No write has been sent to this board. Everything else below is implemented from
 the protocol and covered by tests against a fake board and the OpenATK request
