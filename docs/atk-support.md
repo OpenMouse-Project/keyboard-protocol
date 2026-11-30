@@ -15,9 +15,12 @@ have not been exercised on hardware through this package.
 MAD68 HE notes, from a wired board on Windows through the driver's
 `readStatus()` and `readKeymap()`:
 
-- The USB manufacturer string is "Shenzhen Yizhita Technology Co., Ltd", the
-  product string "MAD68" and the serial "MAD_HE". The config collection is
-  interface 1, `0xFF60:0x61`.
+- The USB manufacturer string is "Shenzhen Yizhita Technology Co., Ltd" and
+  the product string "MAD68". The config collection is interface 1,
+  `0xFF60:0x61`.
+- The request and reply frames of `readStatus()` and `readKeymap()` are in
+  `src/atk/fixtures/mad68-he-reads.json`, and the codec and driver tests
+  replay them.
 - Every status read answers: protocol 9, firmware 1.06, polling rate, sleep,
   dead zone, feature block, the three flags, back-lamp lighting, and per-key
   travel and rapid trigger.

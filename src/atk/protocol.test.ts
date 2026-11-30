@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   ATK_ADVANCED_MODE, ATK_COMMAND, ATK_CUSTOM_ID, ATK_FRAME_LENGTH, ATK_KEYBOARDS, ATK_LIGHT_ZONE, ATK_SLEEP_NEVER, ATK_VENDOR_ID,
@@ -146,6 +147,25 @@ test("writes reject out-of-range values", () => {
   assert.throws(() => atkBuildSetFeature({ rgbArea: 0, exchangeWasd: 0, macMode: 0, winLock: 0, nkro: 3 }), RangeError);
   assert.throws(() => atkBuildSetDks(0, [1, 2, 3, 4, 5], 1, 1), RangeError);
   assert.throws(() => atkBuildTgl(0, 4, 70000), RangeError);
+});
+
+test("requests match the MADLIONS MAD68 HE captures, and its zeroed travel-limit reply decodes as zeros", () => {
+  const captures: { request: string; reply: string }[] = JSON.parse(readFileSync(new URL("./fixtures/mad68-he-reads.json", import.meta.url), "utf8"));
+  const bytes = (text: string) => Uint8Array.from(Buffer.from(text, "hex"));
+  const expected = [
+    atkBuildGetFirmware(), atkBuildGetProtocolVersion(), atkBuildGetTravelLimits(), atkBuildGetDeadZone(), atkBuildGetFeature(),
+    atkBuildGetFlag("gameMode"), atkBuildGetFlag("aiMatch"), atkBuildGetFlag("bottomOptimize"), atkBuildGetReportRate(),
+    atkBuildGetSleep(), atkBuildGetLightConfig(),
+    ...atkKeymapChunks(5, 15).map(({ offset, length }) => atkBuildGetKeymapChunk(offset, length)),
+  ];
+  assert.deepEqual(captures.map((capture) => capture.request), expected.map(hex));
+  for (const { request, reply } of captures) assert.ok(atkReplyMatches(bytes(request), bytes(reply)));
+
+  const [firmware, protocol, limits, deadZone] = captures.map((capture) => bytes(capture.reply));
+  assert.deepEqual(atkDecodeFirmware(firmware!), { text: "1.06", value: 1.06 });
+  assert.equal(atkDecodeProtocolVersion(protocol!), 9);
+  assert.deepEqual(atkDecodeTravelLimits(limits!), { travelMax: 0, travelMin: 0, travelStep: 0, rtMax: 0, rtMin: 0, rtStep: 0 });
+  assert.deepEqual(atkDecodeDeadZone(deadZone!), { top: 0.016, bottom: 0.016 });
 });
 
 test("the catalog is unique, ATK-only, and leaves out the QMK-based Hex80 boards", () => {
