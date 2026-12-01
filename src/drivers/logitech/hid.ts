@@ -63,6 +63,9 @@ export interface LogitechKeyboardReceiverEndpoint {
   slot: number;
   productId: number;
   longReports: boolean;
+  /** Optional idempotent logical-slot lifecycle. The physical receiver is caller-owned. */
+  open?(): Promise<void>;
+  close?(): Promise<void>;
   request(reportId: number, body: Uint8Array<ArrayBuffer>, timeoutMs: number): Promise<Uint8Array>;
 }
 
@@ -121,15 +124,17 @@ export class LogitechKeyboardHidClient {
   };
 
   async open(): Promise<void> {
-    if (!this.endpoint && !LogitechKeyboardHidClient.isSupported(this.device)) throw new Error("Not a supported Logitech HID++ keyboard.");
-    if (!this.device.opened) await this.device.open();
     if (this.endpoint) {
+      if (this.endpoint.open) await this.endpoint.open();
+      else if (!this.device.opened) throw new Error("Logitech keyboard disconnected.");
       this.deviceIndex = this.endpoint.slot;
       this.keyboardProductId = this.endpoint.productId;
       this.receiver = true;
       this.longReports = this.endpoint.longReports;
       return;
     }
+    if (!LogitechKeyboardHidClient.isSupported(this.device)) throw new Error("Not a supported Logitech HID++ keyboard.");
+    if (!this.device.opened) await this.device.open();
     if (!this.listening) {
       this.device.addEventListener("inputreport", this.onInputReport);
       this.listening = true;
@@ -192,7 +197,8 @@ export class LogitechKeyboardHidClient {
     }
     if (this.listening) this.device.removeEventListener("inputreport", this.onInputReport);
     this.listening = false;
-    if (this.device.opened) await this.device.close();
+    if (this.endpoint) await this.endpoint.close?.();
+    else if (this.device.opened) await this.device.close();
   }
 
   private serialized<T>(operation: () => Promise<T>): Promise<T> {
@@ -234,18 +240,13 @@ export class LogitechKeyboardHidClient {
     return response.params;
   }
 
-  private async openForRequest(): Promise<void> {
-    if (!this.endpoint) await this.open();
-    else if (!this.device.opened) throw new Error("Logitech keyboard disconnected.");
-  }
-
   private async request(featureIndex: number, functionId: number, params: readonly number[]): Promise<Uint8Array> {
-    await this.openForRequest();
+    await this.open();
     return this.rawRequest(featureIndex, functionId, params);
   }
 
   private async requestMode(featureIndex: number, functionId: number, params: readonly number[], long: boolean): Promise<Uint8Array> {
-    await this.openForRequest();
+    await this.open();
     return this.rawRequest(featureIndex, functionId, params, RESPONSE_TIMEOUT_MS, long);
   }
 

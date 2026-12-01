@@ -413,3 +413,23 @@ test("a Logitech mouse product id is rejected", () => {
   const device = { ...new FakeLogitechKeyboard(), productId: 0xc094 };
   assert.equal(LogitechKeyboardHidClient.isSupported(device as unknown as HIDDevice), false);
 });
+
+test("the first setter initializes the receiver slot without taking ownership of the physical handle", async () => {
+  const receiver = new FakeLogitechKeyboard();
+  receiver.productId = 0xc547;
+  receiver.deviceIndex = 2;
+  receiver.opened = true;
+  const requests: number[] = [];
+  const client = new LogitechKeyboardHidClient(receiver as unknown as HIDDevice, {
+    slot: 2, productId: 0xc352, longReports: true,
+    async request(reportId, body) {
+      assert.equal(body[0], 2);
+      requests.push(reportId);
+      return new Uint8Array(receiver.reply(body[1], body[2] >> 4, Array.from(body.subarray(3))).buffer);
+    },
+  });
+  await client.setBrightness(300);
+  assert.equal(requests[0], LOGITECH_LONG_REPORT_ID);
+  await client.close();
+  assert.equal(receiver.opened, true);
+});
