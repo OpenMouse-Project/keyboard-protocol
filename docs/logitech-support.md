@@ -49,9 +49,10 @@ Coverage ledger for the Logitech HID++ 2.0 keyboard driver.
   verified profile-format layout. It does not authenticate a safe edit of
   G HUB's analog profile-header bytes.
 
-No Logitech keyboard has been exercised through this package. Tests use a fake
-HID++ endpoint that answers the documented frames; they prove framing, feature
-resolution and read-back flow, not firmware behavior on a specific model.
+The G915 X LIGHTSPEED TKL (firmware 85.00) was exercised on macOS through a
+physical C547 using the integrated OpenMouse transport. Tests also use a fake
+HID++ endpoint. Direct USB and visual confirmation of reactive Ripple remain
+pending for this model.
 
 ## Transport
 
@@ -101,8 +102,7 @@ transport.
   Also not implemented: onboard `0x8100` profile management. The header's six
   analog bytes alone do not establish profile-slot addressing, sector write
   prerequisites or full-header integrity/CRC handling.
-- Hardware verification of any catalogued model. `verified: false` means USB
-  recognition and documented HID++ support only.
+- Full hardware verification across catalogued models and transports.
 
 The driver never writes a feature the keyboard did not advertise. Setters with
 a getter read the value back before reporting success; write-only frames

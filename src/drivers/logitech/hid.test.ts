@@ -474,6 +474,20 @@ test("G915 X TKL restores LIGHTSYNC ownership after an interrupted release", asy
   await client.close();
 });
 
+test("G915 X TKL leaves a previously active host profile in host mode on close", async () => {
+  const device = new FakeLogitechKeyboard();
+  device.productId = 0xc357;
+  device.modelIds = [0xc357];
+  device.profileMode = 0;
+  device.rgbTimers = [0, 0, 0, 60, 1, 44];
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  await client.setRgbEffect("Static", { red: 255, green: 0, blue: 0 });
+  await client.close();
+  assert.equal(device.rgbControl, 0);
+  assert.equal(device.profileMode, 0);
+  assert.ok(device.writes.every(write => write.featureIndex !== 10 || write.params[0] !== 3));
+});
+
 test("G915 X TKL encodes reactive ripple with its advertised effect and explicit period", async () => {
   const device = new FakeLogitechKeyboard();
   device.productId = 0xc357;
