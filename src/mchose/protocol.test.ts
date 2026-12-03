@@ -130,6 +130,11 @@ test("key edits are range-checked against the vendor app's limits", () => {
   assert.throws(() => applyMchoseKeyTravelUpdate(key, { index: 0, actuation: 9 }), RangeError);
   assert.throws(() => applyMchoseKeyTravelUpdate(key, { index: 0, actuation: 341 }), RangeError);
   assert.throws(() => applyMchoseKeyTravelUpdate(key, { index: 0, rapidTriggerPress: 1 }), RangeError);
+  // The three key modes the M HUB trigger page writes.
+  for (const keyMode of [0, 1, 2]) assert.equal(applyMchoseKeyTravelUpdate(key, { index: 0, keyMode }).keyMode, keyMode);
+  assert.equal(applyMchoseKeyTravelUpdate(key, { index: 0, rapidTrigger: false, keyMode: 2 }).keyMode, 2, "keyMode wins");
+  assert.throws(() => applyMchoseKeyTravelUpdate(key, { index: 0, keyMode: 3 }), RangeError);
+  assert.throws(() => applyMchoseKeyTravelUpdate(key, { index: 0, keyMode: 1.5 }), RangeError);
   assert.throws(() => applyMchoseKeyTravelUpdate(key, { index: 0, releaseDeadzone: 51 }), RangeError);
   const fine = { ...key, pressPrecision: 2 };
   assert.equal(applyMchoseKeyTravelUpdate(fine, { index: 0, rapidTriggerPress: 500 }).rapidTriggerPress, 500);

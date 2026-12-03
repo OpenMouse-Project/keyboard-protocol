@@ -490,7 +490,12 @@ export function mchoseDisplayProfileName(name: string | null): string | null {
 }
 
 /** Key mode values the vendor app writes; the firmware may hold others. */
-export const MCHOSE_KEY_MODE = { normal: 0, rapidTrigger: 1 } as const;
+/**
+ * Key modes, named as the M HUB trigger page shows them: 0 is a fixed
+ * actuation point, 1 is "Quick Trigger (RT)", and 2 is Quick Trigger with the
+ * page's "Rapid trigger" switch on (the factory setting on the Ace 68 V2 III).
+ */
+export const MCHOSE_KEY_MODE = { normal: 0, rapidTrigger: 1, rapidTriggerSwitch: 2 } as const;
 
 /**
  * One 8-byte key-travel record. Distances are the firmware's own steps:
@@ -601,7 +606,10 @@ export function mchoseMmToSteps(mm: number, stepMm = MCHOSE_TRAVEL_STEP_MM): num
 export interface MchoseKeyTravelUpdate {
   index: number;
   actuation?: number;
+  /** Quick Trigger on (mode 1) or off (mode 0); `keyMode` wins when both are given. */
   rapidTrigger?: boolean;
+  /** The key mode itself, 0-2 (see `MCHOSE_KEY_MODE`). */
+  keyMode?: number;
   rapidTriggerPress?: number;
   rapidTriggerRelease?: number;
   pressDeadzone?: number;
@@ -718,6 +726,10 @@ export function applyMchoseKeyTravelUpdate(key: MchoseKeyTravel, update: MchoseK
     next.actuation = update.actuation;
   }
   if (update.rapidTrigger !== undefined) next.keyMode = update.rapidTrigger ? MCHOSE_KEY_MODE.rapidTrigger : MCHOSE_KEY_MODE.normal;
+  if (update.keyMode !== undefined) {
+    if (!Number.isInteger(update.keyMode) || update.keyMode < 0 || update.keyMode > MCHOSE_KEY_MODE.rapidTriggerSwitch) throw new RangeError("Key mode must be 0-2.");
+    next.keyMode = update.keyMode;
+  }
   if (update.rapidTriggerPress !== undefined) {
     assertRange(update.rapidTriggerPress, mchoseRapidTriggerStep(next.pressPrecision), "Rapid-trigger press");
     next.rapidTriggerPress = update.rapidTriggerPress;

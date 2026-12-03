@@ -119,13 +119,20 @@ read, then compare all 64 bytes on read-back.
 | Byte | Field |
 | --- | --- |
 | 0 | High nibble `0xA` on every captured key (kept as read), low nibble switch type |
-| 1 | Low nibble key mode (0 normal, 1 rapid trigger), high nibble priority |
+| 1 | Low nibble key mode, high nibble priority |
 | 2, 3 bit 0 | Actuation, 9 bits, stored minus one |
 | 3 bits 3-4 / 1-2 | Press / release rapid-trigger precision |
 | 4, 5 bit 0 | Rapid-trigger press, 9 bits, stored minus one |
 | 5 bits 1-7 | Press dead zone |
 | 6, 7 bit 0 | Rapid-trigger release, 9 bits, stored minus one |
 | 7 bits 1-7 | Release dead zone |
+
+Key mode, from the M HUB trigger page on an Ace 68 V2 III (each switch was
+turned on a key and the frames it wrote were read): 0 is a fixed actuation point
+(Quick Trigger off), 1 is Quick Trigger (RT) with the page's "Rapid trigger"
+switch off, and 2 is Quick Trigger with that switch on, which is how the
+keyboard ships. In the page's "Key Deadzone" the Top value is the press dead
+zone (byte 5) and Bottom is the release dead zone (byte 7).
 
 Units, from the vendor app's conversions:
 
