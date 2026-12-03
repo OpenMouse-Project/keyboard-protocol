@@ -172,6 +172,8 @@ test("the catalog and layout cover the Ace 68 Air", () => {
   assert.equal(mchoseProduct(0x41e4, 0x2132)?.verified, true);
   assert.equal(mchoseProduct(0x41e4, 0x2120)?.verified, false);
   assert.equal(mchoseProduct(0x3837, 0x2132), undefined);
+  assert.equal(mchoseProduct(0x3837, 0x3024)?.name, "Ace 68 V2 III");
+  assert.equal(mchoseProduct(0x3837, 0x3024)?.verified, false);
   assert.equal(MCHOSE_ACE68_LAYOUT.length, 68);
   const indexes = MCHOSE_ACE68_LAYOUT.map((key) => key.index);
   assert.equal(new Set(indexes).size, 68, "every key has its own slot");
