@@ -255,7 +255,6 @@ export class LogitechKeyboardHidClient {
   }
 
   async close(): Promise<void> {
-    if (this.rgbHost) await this.serialized(() => this.releaseRgbHost()).catch(() => undefined);
     this.session += 1;
     const pending = this.pending;
     this.pending = null;
@@ -263,6 +262,7 @@ export class LogitechKeyboardHidClient {
       clearTimeout(pending.timer);
       pending.reject(new Error("Logitech keyboard disconnected."));
     }
+    if (this.rgbHost) await this.serialized(() => this.releaseRgbHost()).catch(() => undefined);
     if (this.listening) this.device.removeEventListener("inputreport", this.onInputReport);
     this.listening = false;
     if (this.device.opened) await this.device.close();

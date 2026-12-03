@@ -474,6 +474,23 @@ test("G915 X TKL restores LIGHTSYNC ownership after an interrupted release", asy
   await client.close();
 });
 
+test("closing a LIGHTSYNC session cancels queued edits before releasing RGB ownership", async () => {
+  const device = new FakeLogitechKeyboard();
+  device.productId = 0xc357;
+  device.modelIds = [0xc357];
+  device.profileMode = 1;
+  device.rgbTimers = [0, 0, 0, 60, 1, 44];
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  await client.setRgbEffect("Static", { red: 0, green: 255, blue: 255 });
+
+  const queued = client.setRgbEffect("Static", { red: 255, green: 0, blue: 0 });
+  const closing = client.close();
+  await assert.rejects(queued, /keyboard disconnected/);
+  await closing;
+  assert.equal(device.rgbControl, 0);
+  assert.equal(device.writes.filter(write => write.featureIndex === 8 && write.functionId === 1).length, 1);
+});
+
 test("G915 X TKL leaves a previously active host profile in host mode on close", async () => {
   const device = new FakeLogitechKeyboard();
   device.productId = 0xc357;
