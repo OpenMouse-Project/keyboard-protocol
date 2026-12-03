@@ -7,6 +7,7 @@ import {
   MCHOSE_FUNC_CONFIG_SIZE,
   MCHOSE_INFO_SIZE,
   MCHOSE_KEY_TRAVEL_SIZE,
+  MCHOSE_CUSTOM_AREA_SIZE,
   MCHOSE_PROFILE_COUNT,
   MCHOSE_REPORT_ID,
   applyMchoseKeyTravelUpdate,
@@ -510,7 +511,7 @@ export class MchoseKeyboardHidClient {
     return this.serialized(async () => decodeMchoseProfileNames(await this.readNameBytes()));
   }
 
-  /** Rename one profile; the other names are written back as read. */
+  /** Rename one profile; the other names are written back as read, in every profile's copy of the list. */
   setProfileName(profile: number, name: string): Promise<(string | null)[]> {
     return this.serialized(async () => {
       MchoseKeyboardHidClient.assertProfile(profile);
@@ -520,10 +521,14 @@ export class MchoseKeyboardHidClient {
       const padded = encodeMchoseJson(names, MCHOSE_PROFILE_NAMES_SIZE);
       const length = Math.min(MCHOSE_PROFILE_NAMES_SIZE, MCHOSE_MAX_CHUNK * Math.ceil((padded.indexOf(0xff) + 1) / MCHOSE_MAX_CHUNK));
       const next = padded.slice(0, length);
-      await this.write(mchoseWriteFrames(MCHOSE_COMMAND.setCustomData, MCHOSE_PROFILE_NAMES_OFFSET, next));
-      const confirmed = await this.readNameBytes();
-      if (next.some((byte, index) => byte !== confirmed[index])) throw new Error("The MCHOSE keyboard did not retain the profile name.");
-      return decodeMchoseProfileNames(confirmed);
+      // The vendor app keeps the same list in every profile's custom area, so the copies stay alike.
+      for (let slot = 0; slot < MCHOSE_PROFILE_COUNT; slot += 1) {
+        const offset = MCHOSE_CUSTOM_AREA_SIZE * slot + MCHOSE_PROFILE_NAMES_OFFSET;
+        await this.write(mchoseWriteFrames(MCHOSE_COMMAND.setCustomData, offset, next));
+        const copy = await this.read(MCHOSE_COMMAND.getCustomData, offset, next.length);
+        if (next.some((byte, index) => byte !== copy[index])) throw new Error("The MCHOSE keyboard did not retain the profile name.");
+      }
+      return decodeMchoseProfileNames(await this.readNameBytes());
     });
   }
 

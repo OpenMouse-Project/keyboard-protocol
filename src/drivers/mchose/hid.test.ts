@@ -303,7 +303,9 @@ test("advanced-key slots, colours, names and calibration", async () => {
   assert.deepEqual(colors[3], { r: 1, g: 2, b: 3 });
   const names = await client.setProfileName(2, "Aim");
   assert.equal(names[2], "Aim");
-  assert.deepEqual(fake.writes(MCHOSE_COMMAND.setCustomData).map((frame) => frame[4]), [56], "only the frames the JSON needs");
+  assert.deepEqual(fake.writes(MCHOSE_COMMAND.setCustomData).map((frame) => frame[4]), [56, 56, 56, 56], "only the frames the JSON needs, once per profile's copy");
+  const copies = [0, 1, 2, 3].map((slot) => fake.custom.slice(1024 * slot + 336, 1024 * slot + 336 + 56).join(","));
+  assert.ok(copies.every((copy) => copy === copies[0]), "every profile holds the same list");
   await client.calibrate("start");
   await client.calibrate("end");
   assert.deepEqual(fake.calibration, [MCHOSE_COMMAND.startCalibration, MCHOSE_COMMAND.endCalibration]);
