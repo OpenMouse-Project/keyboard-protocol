@@ -73,7 +73,7 @@ export function encodeLogitechAnimation(animation: LogitechAnimation, uuid: Uint
       group.push(zone);
       byColor.set(color, group);
     }
-    if (!current.size || [...previous.keys()].some(zone => !current.has(zone))) throw new RangeError("Every animation frame must contain the same keys.");
+    if (!current.size || (previous.size > 0 && current.size !== previous.size) || [...previous.keys()].some(zone => !current.has(zone))) throw new RangeError("Every animation frame must contain the same keys.");
     const separate: number[] = [];
     for (const [color, zones] of byColor) {
       const rgb = [color >>> 16, (color >>> 8) & 255, color & 255];

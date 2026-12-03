@@ -21,3 +21,8 @@ test("onboard animation creates a complete RGB-only transfer and verifies each a
   }, 1, data, async () => {});
   assert.equal(count, data.length / 16);
 });
+
+test("onboard animation frames must all hold the same keys", () => {
+  const key = (zone: number) => ({ zone, red: 255, green: 0, blue: 0 });
+  assert.throws(() => encodeLogitechAnimation({ name: "Grow", frameMs: 120, frames: [{ colors: [key(1)] }, { colors: [key(1), key(2)] }] }, new Uint8Array(16)), RangeError);
+});

@@ -1176,7 +1176,10 @@ export class LogitechKeyboardHidClient {
         throw new Error("Prepare those per-key lighting zones before sending live frames.");
       }
       const groups = new Map<number, { rgb: number[]; zones: number[] }>();
+      const seen = new Set<number>();
       for (const color of frame) {
+        if (seen.has(color.zone)) throw new RangeError(`Duplicate lighting zone ${color.zone}.`);
+        seen.add(color.zone);
         const rgb = rgbChannels(color);
         const packed = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
         const group = groups.get(packed) ?? { rgb, zones: [] };

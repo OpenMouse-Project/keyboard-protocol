@@ -493,6 +493,7 @@ test("G915 X TKL claims host mode, encodes new effects, dims, turns off and repl
   await client.setZoneColors([key]);
   key.green = 255;
   await client.updateZoneColors([{ zone: 1, red: 0, green: 0, blue: 255 }]);
+  await assert.rejects(client.updateZoneColors([{ zone: 1, red: 255, green: 0, blue: 0 }, { zone: 1, red: 0, green: 0, blue: 255 }]), /Duplicate lighting zone 1/);
   const painted = device.writes.filter(write => write.featureIndex === 6 && write.functionId === 1).at(-1);
   assert.deepEqual(painted?.params.slice(0, 4), [1, 0, 0, 255]);
   await client.setRgbEffect("Static", { red: 0, green: 255, blue: 0 });
