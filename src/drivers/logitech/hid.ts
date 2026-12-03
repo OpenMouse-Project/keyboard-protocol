@@ -219,7 +219,7 @@ export class LogitechKeyboardHidClient {
     long = this.longReports,
   ): Promise<Uint8Array> {
     const { reportId, data } = encodeLogitechRequest(this.deviceIndex, featureIndex, functionId, params, long);
-    if (this.endpoint) return (await this.endpoint.request(reportId, data, timeoutMs)).subarray(3);
+    if (this.endpoint) return this.responseParams(decodeLogitechResponse(reportId, await this.endpoint.request(reportId, data, timeoutMs)));
     this.assertReportIdSupported(reportId);
     const response = await new Promise<LogitechResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -233,6 +233,11 @@ export class LogitechKeyboardHidClient {
         reject(error instanceof Error ? error : new Error(String(error)));
       });
     });
+    return this.responseParams(response);
+  }
+
+  private responseParams(response: LogitechResponse | null): Uint8Array {
+    if (!response) throw new Error("The Logitech keyboard returned an unreadable response.");
     if (response.errorCode !== null) {
       const reason = LOGITECH_HIDPP_ERRORS[response.errorCode] ?? `HID++ error 0x${response.errorCode.toString(16)}`;
       throw new Error(`The Logitech keyboard rejected that request (${reason}).`);

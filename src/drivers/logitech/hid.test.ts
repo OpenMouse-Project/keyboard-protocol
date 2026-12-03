@@ -420,16 +420,22 @@ test("the first setter initializes the receiver slot without taking ownership of
   receiver.deviceIndex = 2;
   receiver.opened = true;
   const requests: number[] = [];
+  let rejectTravel = false;
   const client = new LogitechKeyboardHidClient(receiver as unknown as HIDDevice, {
     slot: 2, productId: 0xc352, longReports: true,
     async request(reportId, body) {
       assert.equal(body[0], 2);
       requests.push(reportId);
+      if (rejectTravel && body[1] === 5 && body[2] >> 4 === 3) {
+        return Uint8Array.of(2, 0xff, body[1], body[2], 5, 0);
+      }
       return new Uint8Array(receiver.reply(body[1], body[2] >> 4, Array.from(body.subarray(3))).buffer);
     },
   });
   await client.setBrightness(300);
   assert.equal(requests[0], LOGITECH_LONG_REPORT_ID);
+  rejectTravel = true;
+  await assert.rejects(client.setKeyTravelEvents(true), /keyboard rejected that request/);
   await client.close();
   assert.equal(receiver.opened, true);
 });
