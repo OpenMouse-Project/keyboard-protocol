@@ -439,3 +439,32 @@ test("the first setter initializes the receiver slot without taking ownership of
   await client.close();
   assert.equal(receiver.opened, true);
 });
+
+test("closing a receiver endpoint discards a late feature lookup before it can send a setter", async () => {
+  const receiver = new FakeLogitechKeyboard();
+  receiver.productId = 0xc547;
+  receiver.deviceIndex = 2;
+  receiver.opened = true;
+  let markStarted!: () => void;
+  const started = new Promise<void>(resolve => { markStarted = resolve; });
+  let allowReply!: () => void;
+  const reply = new Promise<void>(resolve => { allowReply = resolve; });
+  const requests: number[] = [];
+  const client = new LogitechKeyboardHidClient(receiver as unknown as HIDDevice, {
+    slot: 2, productId: 0xc352, longReports: true,
+    async request(_reportId, body) {
+      requests.push(body[1]);
+      if (body[1] === 0) {
+        markStarted();
+        await reply;
+      }
+      return new Uint8Array(receiver.reply(body[1], body[2] >> 4, Array.from(body.subarray(3))).buffer);
+    },
+  });
+  const result = assert.rejects(client.setBrightness(300), /disconnected/);
+  await started;
+  await client.close();
+  allowReply();
+  await result;
+  assert.deepEqual(requests, [0]);
+});

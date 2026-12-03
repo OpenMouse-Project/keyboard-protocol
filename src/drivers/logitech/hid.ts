@@ -219,7 +219,12 @@ export class LogitechKeyboardHidClient {
     long = this.longReports,
   ): Promise<Uint8Array> {
     const { reportId, data } = encodeLogitechRequest(this.deviceIndex, featureIndex, functionId, params, long);
-    if (this.endpoint) return this.responseParams(decodeLogitechResponse(reportId, await this.endpoint.request(reportId, data, timeoutMs)));
+    if (this.endpoint) {
+      const session = this.session;
+      const reply = await this.endpoint.request(reportId, data, timeoutMs);
+      if (session !== this.session) throw new Error("Logitech keyboard disconnected.");
+      return this.responseParams(decodeLogitechResponse(reportId, reply));
+    }
     this.assertReportIdSupported(reportId);
     const response = await new Promise<LogitechResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -245,13 +250,14 @@ export class LogitechKeyboardHidClient {
     return response.params;
   }
 
-  private async request(featureIndex: number, functionId: number, params: readonly number[]): Promise<Uint8Array> {
-    await this.open();
-    return this.rawRequest(featureIndex, functionId, params);
+  private request(featureIndex: number, functionId: number, params: readonly number[]): Promise<Uint8Array> {
+    return this.requestMode(featureIndex, functionId, params);
   }
 
-  private async requestMode(featureIndex: number, functionId: number, params: readonly number[], long: boolean): Promise<Uint8Array> {
+  private async requestMode(featureIndex: number, functionId: number, params: readonly number[], long?: boolean): Promise<Uint8Array> {
+    const session = this.session;
     await this.open();
+    if (session !== this.session) throw new Error("Logitech keyboard disconnected.");
     return this.rawRequest(featureIndex, functionId, params, RESPONSE_TIMEOUT_MS, long);
   }
 
