@@ -85,14 +85,10 @@ class FakeLogitechKeyboard {
   private reply(featureIndex: number, functionId: number, params: number[]): DataView {
     if (featureIndex === 0 && functionId === 0) {
       const featureId = ((params[0] ?? 0) << 8) | (params[1] ?? 0);
-      const index = new Map([[0x0003, 1], [0x1004, 2], [0x8061, 3], [0x8040, 4], [0x1b08, 5], [0x1b04, 7], [0x8071, this.supportsRgbEffects ? 8 : 0]]).get(featureId)
-        ?? (this.profileMode !== null && featureId === 0x8101 ? 10 : this.supportsPerKeyLighting && featureId === 0x8081 ? 6 : this.supportsLegacyLighting && featureId === 0x8070 ? 9 : 0);
-});
-
       const unifiedBattery = this.batteryVoltageMv === null ? 2 : 0;
       const voltageBattery = this.batteryVoltageMv === null ? 0 : 2;
-      const index = new Map([[0x0003, 1], [0x1004, unifiedBattery], [0x1001, voltageBattery], [0x8061, 3], [0x8040, 4], [0x1b08, 5], [0x1b04, 7], [0x8071, 8]]).get(featureId)
-        ?? (this.supportsPerKeyLighting && featureId === 0x8081 ? 6 : this.supportsLegacyLighting && featureId === 0x8070 ? 9 : 0);
+      const index = new Map([[0x0003, 1], [0x1004, unifiedBattery], [0x1001, voltageBattery], [0x8061, 3], [0x8040, 4], [0x1b08, 5], [0x1b04, 7], [0x8071, this.supportsRgbEffects ? 8 : 0]]).get(featureId)
+        ?? (this.profileMode !== null && featureId === 0x8101 ? 10 : this.supportsPerKeyLighting && featureId === 0x8081 ? 6 : this.supportsLegacyLighting && featureId === 0x8070 ? 9 : 0);
       return response(0x00, 0, [index, 0x00, 0x01], this.deviceIndex);
     }
     if (featureIndex === 1) {
