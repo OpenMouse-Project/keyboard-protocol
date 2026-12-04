@@ -382,3 +382,45 @@ test("closing while the device is still opening leaves it closed", async () => {
   fake.open = async () => { fake.opened = true; };
   assert.ok((await client.readBase()).profileCount > 0, "a later open starts a new session");
 });
+
+test("a profile is added as a copy and removed again, in the order the page writes", async () => {
+  const fake = new FakeMchoseKeyboard();
+  fake.base = [0, 2, 0, 2, 1, 3, 0xaa, 0xbb, ...new Array(48).fill(0xa2)];
+  // Give profile 0 recognisable data in every block that is copied.
+  fake.config[0]![20] = 9;
+  fake.config[0]![1] = 0x50 | 0x01; // the Windows Fn layer is showing
+  fake.colors.splice(0, 3, 1, 2, 3);
+  fake.travel[0]!.splice(8, 8, 0xa1, 0x02, 0x4a, 0x00, 0x4a, 0x1e, 0x4a, 0x1e);
+  fake.keymap.splice(3, 3, 0x10, 0x00, 0x14);
+  fake.keymap.splice(512 * 3 + 6, 3, 0x10, 0x00, 0x15);
+  fake.dks.splice(0, 2, 7, 8);
+  fake.modTap.splice(0, 2, 5, 6);
+  fake.toggle.splice(0, 2, 3, 4);
+  fake.custom.splice(700, 2, 0x41, 0x42);
+  const client = new MchoseKeyboardHidClient(fake.hid);
+
+  const created = await client.createProfile(0, "Copy");
+  assert.deepEqual([created.activeProfile, created.profileCount], [1, 3], "slot 1 is the first free one and becomes active");
+  assert.equal(fake.config[1]![20], 9, "settings are copied");
+  assert.equal(fake.config[1]![1] & 0x0f, 4, "the layer nibble follows the slot and the copy starts on its base layer");
+  assert.deepEqual(fake.colors.slice(512, 515), [1, 2, 3]);
+  assert.deepEqual(fake.travel[1]!.slice(8, 16), fake.travel[0]!.slice(8, 16));
+  assert.deepEqual(fake.keymap.slice(2048 + 3, 2048 + 6), [0x10, 0x00, 0x14], "layer 0 of the new slot");
+  assert.deepEqual(fake.keymap.slice(2048 + 512 * 3 + 6, 2048 + 512 * 3 + 9), [0x10, 0x00, 0x15], "layer 3 of the new slot");
+  assert.deepEqual([fake.dks[768], fake.modTap[256], fake.toggle[128]], [7, 5, 3]);
+  assert.deepEqual(fake.custom.slice(1024 + 700, 1024 + 702), [0x41, 0x42]);
+  assert.equal((await client.readProfileNames())[1], "Copy");
+  // The profile table is written last.
+  const order = fake.sent.filter((frame) => frame[0] === 0x55).map((frame) => frame[1]);
+  assert.equal(order.lastIndexOf(MCHOSE_COMMAND.setBase) > order.lastIndexOf(MCHOSE_COMMAND.setKeyTravel), true);
+  await assert.rejects(client.createProfile(0, "Fourth"), RangeError, "three is the most");
+  await assert.rejects(client.createProfile(0, ""), RangeError);
+  await assert.rejects(client.createProfile(0, "x".repeat(16)), RangeError);
+
+  // Removing a profile other than the active one.
+  await assert.rejects(client.deleteProfile(1), RangeError, "the active profile stays");
+  await client.setActiveProfile(0);
+  const left = await client.deleteProfile(2);
+  assert.deepEqual([left.activeProfile, left.profileCount, [...left.order]], [0, 2, [0, 1, 2, 3]]);
+  assert.equal((await client.readProfileNames())[2], null, "its name is cleared");
+});

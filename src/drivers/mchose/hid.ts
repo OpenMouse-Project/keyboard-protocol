@@ -18,6 +18,8 @@ import {
   decodeMchoseReply,
   encodeMchoseKeyTravel,
   mchoseBaseWithActiveProfile,
+  mchoseBaseWithNewProfile,
+  mchoseBaseWithoutProfile,
   mchoseChangedWriteFrames,
   mchoseConfigWithPollingRate,
   mchoseConfigWithWinLock,
@@ -71,6 +73,7 @@ import {
   mchoseLayoutFromDefaults,
   mchoseModel,
   mchoseMacroRegionLength,
+  MCHOSE_KEYMAP_LAYER_SIZE,
   MCHOSE_LAYER_COUNT,
   type MchoseAction,
   type MchoseAdvancedKeys,
@@ -89,6 +92,10 @@ const RESET_WAIT_MS = 5000;
 const REPLY_RETRIES = 2;
 /** Quiet time after a timeout, so a late reply arrives while nothing waits for it and is dropped. */
 const SETTLE_MS = 200;
+/** Pause before a profile block that read back wrong is written again. */
+const PROFILE_COPY_RETRY_MS = 2500;
+/** Longest profile name the vendor page accepts. */
+const MCHOSE_PROFILE_NAME_LENGTH = 15;
 
 /** MCHOSE magnetic keyboards (Ace 68 Air) on their vendor collection (usage page 0x0001, usage 0). */
 export class MchoseKeyboardHidClient {
@@ -513,22 +520,103 @@ export class MchoseKeyboardHidClient {
 
   /** Rename one profile; the other names are written back as read, in every profile's copy of the list. */
   setProfileName(profile: number, name: string): Promise<(string | null)[]> {
+    return this.serialized(() => this.writeProfileName(profile, name));
+  }
+
+  private async writeProfileName(profile: number, name: string): Promise<(string | null)[]> {
+    MchoseKeyboardHidClient.assertProfile(profile);
+    const names = decodeMchoseProfileNames(await this.readNameBytes()).map((entry) => entry ?? "");
+    names[profile] = name;
+    // Like the vendor app, send only the 56-byte frames the JSON and its first 0xFF pad need.
+    const padded = encodeMchoseJson(names, MCHOSE_PROFILE_NAMES_SIZE);
+    const length = Math.min(MCHOSE_PROFILE_NAMES_SIZE, MCHOSE_MAX_CHUNK * Math.ceil((padded.indexOf(0xff) + 1) / MCHOSE_MAX_CHUNK));
+    const next = padded.slice(0, length);
+    // The vendor app keeps the same list in every profile's custom area, so the copies stay alike.
+    for (let slot = 0; slot < MCHOSE_PROFILE_COUNT; slot += 1) {
+      const offset = MCHOSE_CUSTOM_AREA_SIZE * slot + MCHOSE_PROFILE_NAMES_OFFSET;
+      await this.write(mchoseWriteFrames(MCHOSE_COMMAND.setCustomData, offset, next));
+      const copy = await this.read(MCHOSE_COMMAND.getCustomData, offset, next.length);
+      if (next.some((byte, index) => byte !== copy[index])) throw new Error("The MCHOSE keyboard did not retain the profile name.");
+    }
+    return decodeMchoseProfileNames(await this.readNameBytes());
+  }
+
+  /**
+   * Writes a block and reads it back. A key-table write made soon after a
+   * settings write can come out garbled, so a block that differs is written
+   * again after a pause, up to three times.
+   */
+  private async writeChecked(write: MchoseCommand, read: MchoseCommand, offset: number, data: readonly number[]): Promise<void> {
+    for (let attempt = 0; ; attempt += 1) {
+      await this.write(mchoseWriteFrames(write, offset, data));
+      const back = await this.read(read, offset, data.length);
+      if (data.every((byte, index) => byte === back[index])) return;
+      if (attempt >= 2) throw new Error("The MCHOSE keyboard did not retain a profile block.");
+      await new Promise((resolve) => setTimeout(resolve, PROFILE_COPY_RETRY_MS));
+    }
+  }
+
+  /**
+   * Add a profile that starts as a copy of `from` (settings, lighting, per-key
+   * colours, travel, all four keymap layers, advanced keys and the custom
+   * area), under `name`. The new profile's data is written before the profile
+   * table lists it, so the keyboard never shows a half-written one.
+   */
+  createProfile(from: number, name: string, activate = true): Promise<MchoseBase> {
+    return this.serialized(async () => {
+      MchoseKeyboardHidClient.assertProfile(from);
+      if (typeof name !== "string" || name.trim() === "" || [...name].length > MCHOSE_PROFILE_NAME_LENGTH) {
+        throw new RangeError(`A profile name must be 1-${MCHOSE_PROFILE_NAME_LENGTH} characters.`);
+      }
+      const baseBytes = await this.readBaseBytes();
+      const source = decodeMchoseBase(baseBytes);
+      if (!source || source.order.indexOf(from) < 0 || source.order.indexOf(from) >= source.profileCount) {
+        throw new RangeError(`Profile ${from + 1} is not one of this keyboard's enabled profiles.`);
+      }
+      const { bytes: table, slot } = mchoseBaseWithNewProfile(baseBytes, activate);
+      const config = Array.from(await this.readFuncConfig(from));
+      // The low nibble of byte 1 holds the profile's layer: four per profile, two more for Mac.
+      config[1] = (config[1]! & 0xf0) | ((4 * slot + (((config[1]! & 0x0f) % 4) >= 2 ? 2 : 0)) & 0x0f);
+      await this.writeChecked(MCHOSE_COMMAND.setFuncConfig, MCHOSE_COMMAND.getFuncConfig, MCHOSE_FUNC_CONFIG_SIZE * slot, config);
+      const copies: [MchoseCommand, MchoseCommand, number, number][] = [
+        [MCHOSE_COMMAND.setKeyColors, MCHOSE_COMMAND.getKeyColors, MCHOSE_LIGHT_PROFILE_SIZE, MCHOSE_LIGHT_PROFILE_SIZE],
+        [MCHOSE_COMMAND.setKeyTravel, MCHOSE_COMMAND.getKeyTravel, MCHOSE_KEY_TRAVEL_SIZE, MCHOSE_KEY_TRAVEL_SIZE],
+        ...Array.from({ length: MCHOSE_LAYER_COUNT }, (_, layer): [MchoseCommand, MchoseCommand, number, number] =>
+          [MCHOSE_COMMAND.setKeymap, MCHOSE_COMMAND.getKeymap, mchoseKeymapOffset(from, layer), mchoseKeymapOffset(slot, layer)]),
+        ...(Object.values(MCHOSE_ADVANCED_TABLE) as { read: number; write: number; stride: number }[])
+          .map((spec): [MchoseCommand, MchoseCommand, number, number] => [spec.write as MchoseCommand, spec.read as MchoseCommand, spec.stride, spec.stride]),
+        [MCHOSE_COMMAND.setCustomData, MCHOSE_COMMAND.getCustomData, MCHOSE_CUSTOM_AREA_SIZE, MCHOSE_CUSTOM_AREA_SIZE],
+      ];
+      for (const [write, read, fromOffset, toOffset] of copies) {
+        // Per-profile blocks sit at `size * profile`; keymap layers carry their own offsets.
+        const isKeymap = write === MCHOSE_COMMAND.setKeymap;
+        const source = isKeymap ? fromOffset : fromOffset * from;
+        const target = isKeymap ? toOffset : toOffset * slot;
+        const size = isKeymap ? MCHOSE_KEYMAP_LAYER_SIZE : fromOffset;
+        await this.writeChecked(write, read, target, Array.from(await this.read(read, source, size)));
+      }
+      await this.writeProfileName(slot, name.trim());
+      await this.write(mchoseWriteFrames(MCHOSE_COMMAND.setBase, 0, table));
+      const confirmed = await this.readBaseValue();
+      if (confirmed.profileCount !== source.profileCount + 1) throw new Error("The MCHOSE keyboard did not add the profile.");
+      return confirmed;
+    });
+  }
+
+  /**
+   * Take a profile off the keyboard's list and clear its name. Its stored data
+   * stays in the slot until a new profile is written over it. The active
+   * profile and the last one cannot be removed.
+   */
+  deleteProfile(profile: number): Promise<MchoseBase> {
     return this.serialized(async () => {
       MchoseKeyboardHidClient.assertProfile(profile);
-      const names = decodeMchoseProfileNames(await this.readNameBytes()).map((entry) => entry ?? "");
-      names[profile] = name;
-      // Like the vendor app, send only the 56-byte frames the JSON and its first 0xFF pad need.
-      const padded = encodeMchoseJson(names, MCHOSE_PROFILE_NAMES_SIZE);
-      const length = Math.min(MCHOSE_PROFILE_NAMES_SIZE, MCHOSE_MAX_CHUNK * Math.ceil((padded.indexOf(0xff) + 1) / MCHOSE_MAX_CHUNK));
-      const next = padded.slice(0, length);
-      // The vendor app keeps the same list in every profile's custom area, so the copies stay alike.
-      for (let slot = 0; slot < MCHOSE_PROFILE_COUNT; slot += 1) {
-        const offset = MCHOSE_CUSTOM_AREA_SIZE * slot + MCHOSE_PROFILE_NAMES_OFFSET;
-        await this.write(mchoseWriteFrames(MCHOSE_COMMAND.setCustomData, offset, next));
-        const copy = await this.read(MCHOSE_COMMAND.getCustomData, offset, next.length);
-        if (next.some((byte, index) => byte !== copy[index])) throw new Error("The MCHOSE keyboard did not retain the profile name.");
-      }
-      return decodeMchoseProfileNames(await this.readNameBytes());
+      const next = mchoseBaseWithoutProfile(await this.readBaseBytes(), profile);
+      await this.write(mchoseWriteFrames(MCHOSE_COMMAND.setBase, 0, next));
+      const confirmed = await this.readBaseValue();
+      if (confirmed.order.slice(0, confirmed.profileCount).includes(profile)) throw new Error("The MCHOSE keyboard did not remove the profile.");
+      await this.writeProfileName(profile, "");
+      return confirmed;
     });
   }
 
