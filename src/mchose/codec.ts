@@ -281,11 +281,14 @@ export function mchoseBaseWithNewProfile(data: Uint8Array, activate = true): { b
  * their order, the freed slot goes first among the unused ones, and the active
  * position follows its profile (the vendor page writes the table this way:
  * `[0, 2, 1, 3]` with 3 profiles becomes `[0, 1, 2, 3]` with 2 when slot 2
- * goes). The active profile and the last profile cannot be removed.
+ * goes). The active profile and the last profile cannot be removed, and a
+ * table without a valid order list is refused rather than rebuilt from a guess.
  */
 export function mchoseBaseWithoutProfile(data: Uint8Array, profile: number): number[] {
   const base = decodeMchoseBase(data);
-  if (!base) throw new Error("The MCHOSE keyboard reported an unreadable profile table.");
+  if (!base || base.profileCount !== data[1] || base.order.some((slot, index) => slot !== data[2 + index])) {
+    throw new Error("The MCHOSE keyboard reported an unreadable profile table.");
+  }
   const position = base.order.indexOf(profile);
   if (!Number.isInteger(profile) || position < 0 || position >= base.profileCount) {
     throw new RangeError(`Profile ${profile + 1} is not one of this keyboard's ${base.profileCount} enabled profiles.`);

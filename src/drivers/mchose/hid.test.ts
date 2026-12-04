@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MCHOSE_COMMAND, mchoseChecksum } from "../../mchose/index.ts";
+import { MCHOSE_COMMAND, MCHOSE_CUSTOM_AREA_SIZE, MCHOSE_PROFILE_NAMES_OFFSET, MCHOSE_PROFILE_NAMES_SIZE, encodeMchoseJson, mchoseChecksum } from "../../mchose/index.ts";
 import { MchoseKeyboardHidClient } from "./hid.ts";
 import { createSupportedClient, deviceBrand } from "../registry.ts";
 import { MCHOSE_HID_FILTERS, SUPPORTED_HID_FILTERS, VENDOR_ID } from "../vendors.ts";
@@ -446,4 +446,27 @@ test("a profile is exported and imported into another profile, keeping that prof
   assert.deepEqual([fake.dks[768], fake.modTap[256], fake.toggle[128]], [7, 5, 3]);
   await assert.rejects(client.importProfile(1, { ...snapshot, format: "other" }), RangeError);
   await assert.rejects(client.importProfile(1, { ...snapshot, travel: "zz" }), RangeError);
+});
+
+test("a new profile keeps the other names from profile 0's list, not from the copied profile's", async () => {
+  const fake = new FakeMchoseKeyboard();
+  fake.base = [0, 1, 2, 0, 1, 3, 0xaa, 0xbb, ...new Array(48).fill(0xa2)];
+  const names = (list: string[], slot: number) =>
+    fake.custom.splice(MCHOSE_CUSTOM_AREA_SIZE * slot + MCHOSE_PROFILE_NAMES_OFFSET, MCHOSE_PROFILE_NAMES_SIZE, ...encodeMchoseJson(list, MCHOSE_PROFILE_NAMES_SIZE));
+  names(["", "", "Game", ""], 0);
+  names(["", "", "Old", ""], 2);
+  const client = new MchoseKeyboardHidClient(fake.hid);
+
+  await client.createProfile(2, "New");
+  assert.deepEqual((await client.readProfileNames()).slice(0, 3), ["New", null, "Game"]);
+});
+
+test("an import with a missing keymap layer is refused before anything is written", async () => {
+  const fake = new FakeMchoseKeyboard();
+  fake.base = [0, 2, 0, 2, 1, 3, 0xaa, 0xbb, ...new Array(48).fill(0xa2)];
+  const client = new MchoseKeyboardHidClient(fake.hid);
+  const snapshot = await client.exportProfile(0);
+  const sent = fake.sent.length;
+  await assert.rejects(client.importProfile(1, { ...snapshot, keymap: new Array(4) }), RangeError);
+  assert.equal(fake.sent.slice(sent).filter((frame) => frame[0] === 0x55 && frame[1] !== MCHOSE_COMMAND.getFuncConfig).length, 0);
 });

@@ -537,9 +537,9 @@ export class MchoseKeyboardHidClient {
     return this.serialized(() => this.writeProfileName(profile, name));
   }
 
-  private async writeProfileName(profile: number, name: string): Promise<(string | null)[]> {
+  private async writeProfileName(profile: number, name: string, current?: (string | null)[]): Promise<(string | null)[]> {
     MchoseKeyboardHidClient.assertProfile(profile);
-    const names = decodeMchoseProfileNames(await this.readNameBytes()).map((entry) => entry ?? "");
+    const names = (current ?? decodeMchoseProfileNames(await this.readNameBytes())).map((entry) => entry ?? "");
     names[profile] = name;
     // Like the vendor app, send only the 56-byte frames the JSON and its first 0xFF pad need.
     const padded = encodeMchoseJson(names, MCHOSE_PROFILE_NAMES_SIZE);
@@ -588,6 +588,7 @@ export class MchoseKeyboardHidClient {
         throw new RangeError(`Profile ${from + 1} is not one of this keyboard's enabled profiles.`);
       }
       const { bytes: table, slot } = mchoseBaseWithNewProfile(baseBytes, activate);
+      const names = decodeMchoseProfileNames(await this.readNameBytes());
       const config = Array.from(await this.readFuncConfig(from));
       // The low nibble of byte 1 holds the profile's layer: four per profile, two more for Mac.
       config[1] = (config[1]! & 0xf0) | ((4 * slot + (((config[1]! & 0x0f) % 4) >= 2 ? 2 : 0)) & 0x0f);
@@ -609,7 +610,7 @@ export class MchoseKeyboardHidClient {
         const size = isKeymap ? MCHOSE_KEYMAP_LAYER_SIZE : fromOffset;
         await this.writeChecked(write, read, target, Array.from(await this.read(read, source, size)));
       }
-      await this.writeProfileName(slot, name.trim());
+      await this.writeProfileName(slot, name.trim(), names);
       await this.write(mchoseWriteFrames(MCHOSE_COMMAND.setBase, 0, table));
       const confirmed = await this.readBaseValue();
       if (confirmed.profileCount !== source.profileCount + 1) throw new Error("The MCHOSE keyboard did not add the profile.");
@@ -662,13 +663,14 @@ export class MchoseKeyboardHidClient {
         throw new RangeError("That is not a profile saved by this app.");
       }
       const config = bytes(snapshot.config, MCHOSE_FUNC_CONFIG_SIZE);
+      const layers = Array.from(snapshot.keymap, (layer) => bytes(layer, MCHOSE_KEYMAP_LAYER_SIZE));
       const own = Array.from(await this.readFuncConfig(profile));
       config[1] = (config[1]! & 0xf0) | (own[1]! & 0x0f);
       const blocks: [MchoseCommand, MchoseCommand, number, number[]][] = [
         [MCHOSE_COMMAND.setKeyColors, MCHOSE_COMMAND.getKeyColors, MCHOSE_LIGHT_PROFILE_SIZE * profile, bytes(snapshot.colours, MCHOSE_LIGHT_PROFILE_SIZE)],
         [MCHOSE_COMMAND.setKeyTravel, MCHOSE_COMMAND.getKeyTravel, MCHOSE_KEY_TRAVEL_SIZE * profile, bytes(snapshot.travel, MCHOSE_KEY_TRAVEL_SIZE)],
-        ...snapshot.keymap.map((layer, index): [MchoseCommand, MchoseCommand, number, number[]] =>
-          [MCHOSE_COMMAND.setKeymap, MCHOSE_COMMAND.getKeymap, mchoseKeymapOffset(profile, index), bytes(layer, MCHOSE_KEYMAP_LAYER_SIZE)]),
+        ...layers.map((layer, index): [MchoseCommand, MchoseCommand, number, number[]] =>
+          [MCHOSE_COMMAND.setKeymap, MCHOSE_COMMAND.getKeymap, mchoseKeymapOffset(profile, index), layer]),
         ...(["dks", "modTap", "toggle"] as const).map((table): [MchoseCommand, MchoseCommand, number, number[]] => {
           const spec = MCHOSE_ADVANCED_TABLE[table];
           return [spec.write as MchoseCommand, spec.read as MchoseCommand, spec.stride * profile, bytes(snapshot[table], spec.stride)];

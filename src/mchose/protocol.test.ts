@@ -223,4 +223,5 @@ test("the profile table is edited the way the M HUB page writes it", async () =>
   assert.throws(() => mchoseBaseWithoutProfile(table(0, 1, [0, 1, 2, 3]), 0), RangeError, "the last profile stays");
   assert.throws(() => mchoseBaseWithoutProfile(table(0, 2, [0, 1, 2, 3]), 3), RangeError, "an unused slot is not a profile");
   assert.throws(() => mchoseBaseWithNewProfile(table(0, 3, [0, 1, 2, 3])), RangeError, "three is the most");
+  assert.throws(() => mchoseBaseWithoutProfile(table(0, 3, [0, 0, 1, 2]), 1), /unreadable/, "a guessed table is not rebuilt");
 });
