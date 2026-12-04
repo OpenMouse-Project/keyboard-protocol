@@ -98,6 +98,20 @@ const PROFILE_COPY_RETRY_MS = 2500;
 const MCHOSE_PROFILE_NAME_LENGTH = 15;
 
 /** MCHOSE magnetic keyboards (Ace 68 Air) on their vendor collection (usage page 0x0001, usage 0). */
+/** Marks a file made by `exportProfile`. */
+export const MCHOSE_PROFILE_FORMAT = "openmouse-mchose-profile-1";
+
+export interface MchoseProfileSnapshot {
+  format: string;
+  config: string;
+  colours: string;
+  travel: string;
+  keymap: string[];
+  dks: string;
+  modTap: string;
+  toggle: string;
+}
+
 export class MchoseKeyboardHidClient {
   readonly device: HIDDevice;
   private queue: Promise<unknown> = Promise.resolve();
@@ -600,6 +614,62 @@ export class MchoseKeyboardHidClient {
       const confirmed = await this.readBaseValue();
       if (confirmed.profileCount !== source.profileCount + 1) throw new Error("The MCHOSE keyboard did not add the profile.");
       return confirmed;
+    });
+  }
+
+  /**
+   * Everything a profile holds apart from its name, as hex strings: settings,
+   * lighting, per-key colours, travel, the four keymap layers and the advanced
+   * keys. Macros are shared by all profiles and are not part of it.
+   */
+  exportProfile(profile: number): Promise<MchoseProfileSnapshot> {
+    return this.serialized(async () => {
+      MchoseKeyboardHidClient.assertProfile(profile);
+      const hex = (bytes: ArrayLike<number>) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+      const block = async (command: MchoseCommand, offset: number, size: number) => hex(await this.read(command, offset, size));
+      return {
+        format: MCHOSE_PROFILE_FORMAT,
+        config: hex(await this.readFuncConfig(profile)),
+        colours: await block(MCHOSE_COMMAND.getKeyColors, MCHOSE_LIGHT_PROFILE_SIZE * profile, MCHOSE_LIGHT_PROFILE_SIZE),
+        travel: await block(MCHOSE_COMMAND.getKeyTravel, MCHOSE_KEY_TRAVEL_SIZE * profile, MCHOSE_KEY_TRAVEL_SIZE),
+        keymap: await Promise.all(Array.from({ length: MCHOSE_LAYER_COUNT }, (_, layer) =>
+          block(MCHOSE_COMMAND.getKeymap, mchoseKeymapOffset(profile, layer), MCHOSE_KEYMAP_LAYER_SIZE))),
+        dks: await block(MCHOSE_COMMAND.getDks, MCHOSE_ADVANCED_TABLE.dks.stride * profile, MCHOSE_ADVANCED_TABLE.dks.stride),
+        modTap: await block(MCHOSE_COMMAND.getModTap, MCHOSE_ADVANCED_TABLE.modTap.stride * profile, MCHOSE_ADVANCED_TABLE.modTap.stride),
+        toggle: await block(MCHOSE_COMMAND.getToggle, MCHOSE_ADVANCED_TABLE.toggle.stride * profile, MCHOSE_ADVANCED_TABLE.toggle.stride),
+      };
+    });
+  }
+
+  /**
+   * Replace the contents of an existing profile with an exported snapshot.
+   * The profile keeps its name, and its own layer number in the settings.
+   */
+  importProfile(profile: number, snapshot: MchoseProfileSnapshot): Promise<void> {
+    return this.serialized(async () => {
+      MchoseKeyboardHidClient.assertProfile(profile);
+      const bytes = (text: string, size: number): number[] => {
+        if (typeof text !== "string" || !/^([0-9a-f]{2})*$/i.test(text) || text.length !== size * 2) throw new RangeError("That profile file is damaged.");
+        return Array.from({ length: size }, (_, i) => Number.parseInt(text.slice(2 * i, 2 * i + 2), 16));
+      };
+      if (!snapshot || snapshot.format !== MCHOSE_PROFILE_FORMAT || !Array.isArray(snapshot.keymap) || snapshot.keymap.length !== MCHOSE_LAYER_COUNT) {
+        throw new RangeError("That is not a profile saved by this app.");
+      }
+      const config = bytes(snapshot.config, MCHOSE_FUNC_CONFIG_SIZE);
+      const own = Array.from(await this.readFuncConfig(profile));
+      config[1] = (config[1]! & 0xf0) | (own[1]! & 0x0f);
+      const blocks: [MchoseCommand, MchoseCommand, number, number[]][] = [
+        [MCHOSE_COMMAND.setKeyColors, MCHOSE_COMMAND.getKeyColors, MCHOSE_LIGHT_PROFILE_SIZE * profile, bytes(snapshot.colours, MCHOSE_LIGHT_PROFILE_SIZE)],
+        [MCHOSE_COMMAND.setKeyTravel, MCHOSE_COMMAND.getKeyTravel, MCHOSE_KEY_TRAVEL_SIZE * profile, bytes(snapshot.travel, MCHOSE_KEY_TRAVEL_SIZE)],
+        ...snapshot.keymap.map((layer, index): [MchoseCommand, MchoseCommand, number, number[]] =>
+          [MCHOSE_COMMAND.setKeymap, MCHOSE_COMMAND.getKeymap, mchoseKeymapOffset(profile, index), bytes(layer, MCHOSE_KEYMAP_LAYER_SIZE)]),
+        ...(["dks", "modTap", "toggle"] as const).map((table): [MchoseCommand, MchoseCommand, number, number[]] => {
+          const spec = MCHOSE_ADVANCED_TABLE[table];
+          return [spec.write as MchoseCommand, spec.read as MchoseCommand, spec.stride * profile, bytes(snapshot[table], spec.stride)];
+        }),
+      ];
+      await this.writeChecked(MCHOSE_COMMAND.setFuncConfig, MCHOSE_COMMAND.getFuncConfig, MCHOSE_FUNC_CONFIG_SIZE * profile, config);
+      for (const [write, read, offset, data] of blocks) await this.writeChecked(write, read, offset, data);
     });
   }
 

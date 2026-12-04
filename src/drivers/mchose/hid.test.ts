@@ -424,3 +424,26 @@ test("a profile is added as a copy and removed again, in the order the page writ
   assert.deepEqual([left.activeProfile, left.profileCount, [...left.order]], [0, 2, [0, 1, 2, 3]]);
   assert.equal((await client.readProfileNames())[2], null, "its name is cleared");
 });
+
+test("a profile is exported and imported into another profile, keeping that profile's own layer", async () => {
+  const fake = new FakeMchoseKeyboard();
+  fake.base = [0, 2, 0, 2, 1, 3, 0xaa, 0xbb, ...new Array(48).fill(0xa2)];
+  fake.config[0]![20] = 9;
+  fake.config[1]![1] = 0x50 | 0x04;
+  fake.colors.splice(0, 3, 1, 2, 3);
+  fake.keymap.splice(3, 3, 0x10, 0x00, 0x14);
+  fake.dks.splice(0, 2, 7, 8);
+  fake.modTap.splice(0, 2, 5, 6);
+  fake.toggle.splice(0, 2, 3, 4);
+  const client = new MchoseKeyboardHidClient(fake.hid);
+  const snapshot = await client.exportProfile(0);
+  // A saved file goes through JSON.
+  await client.importProfile(1, JSON.parse(JSON.stringify(snapshot)));
+  assert.equal(fake.config[1]![20], 9);
+  assert.equal(fake.config[1]![1] & 0x0f, 4, "profile 1 keeps its own layer");
+  assert.deepEqual(fake.colors.slice(512, 515), [1, 2, 3]);
+  assert.deepEqual(fake.keymap.slice(2048 + 3, 2048 + 6), [0x10, 0x00, 0x14]);
+  assert.deepEqual([fake.dks[768], fake.modTap[256], fake.toggle[128]], [7, 5, 3]);
+  await assert.rejects(client.importProfile(1, { ...snapshot, format: "other" }), RangeError);
+  await assert.rejects(client.importProfile(1, { ...snapshot, travel: "zz" }), RangeError);
+});
