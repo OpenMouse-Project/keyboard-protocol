@@ -220,6 +220,20 @@ The delay follows the step; under 5 ms is written as 4, meaning none.
 Writing the first frame takes a flash erase (180 ms measured); the driver
 resends a frame that gets no answer, twice at most, as the vendor app does.
 
+### Profiles on the keyboard
+
+`createProfile(from, name, activate)` adds a profile as a copy of another: its
+data goes into the first free slot, then the name, and the profile table last,
+so the keyboard never lists a half-written profile (three at most).
+`deleteProfile(profile)` takes a profile off the table and clears its name; the
+active and the last profile stay. `factoryReset(profile | "all")` is the vendor
+app's restore (the keyboard reboots). `exportProfile` and `importProfile` move a
+profile's settings, lighting, colours, travel, keymap layers and advanced keys
+as hex strings (format `openmouse-mchose-profile-1`, not the vendor's JSON);
+the target keeps its own name and layer number, and macros are not included.
+Table writes made soon after a settings write can come out garbled, so every
+block is read back and rewritten after a pause if it differs.
+
 ### Lighting
 
 In the function config: backlight effect, brightness (0-100), `4 - speed`,
