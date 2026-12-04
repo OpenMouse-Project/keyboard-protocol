@@ -632,8 +632,14 @@ export class MchoseKeyboardHidClient {
         config: hex(await this.readFuncConfig(profile)),
         colours: await block(MCHOSE_COMMAND.getKeyColors, MCHOSE_LIGHT_PROFILE_SIZE * profile, MCHOSE_LIGHT_PROFILE_SIZE),
         travel: await block(MCHOSE_COMMAND.getKeyTravel, MCHOSE_KEY_TRAVEL_SIZE * profile, MCHOSE_KEY_TRAVEL_SIZE),
-        keymap: await Promise.all(Array.from({ length: MCHOSE_LAYER_COUNT }, (_, layer) =>
-          block(MCHOSE_COMMAND.getKeymap, mchoseKeymapOffset(profile, layer), MCHOSE_KEYMAP_LAYER_SIZE))),
+        keymap: await (async () => {
+          // One request at a time: the keyboard answers a single command at once.
+          const layers: string[] = [];
+          for (let layer = 0; layer < MCHOSE_LAYER_COUNT; layer += 1) {
+            layers.push(await block(MCHOSE_COMMAND.getKeymap, mchoseKeymapOffset(profile, layer), MCHOSE_KEYMAP_LAYER_SIZE));
+          }
+          return layers;
+        })(),
         dks: await block(MCHOSE_COMMAND.getDks, MCHOSE_ADVANCED_TABLE.dks.stride * profile, MCHOSE_ADVANCED_TABLE.dks.stride),
         modTap: await block(MCHOSE_COMMAND.getModTap, MCHOSE_ADVANCED_TABLE.modTap.stride * profile, MCHOSE_ADVANCED_TABLE.modTap.stride),
         toggle: await block(MCHOSE_COMMAND.getToggle, MCHOSE_ADVANCED_TABLE.toggle.stride * profile, MCHOSE_ADVANCED_TABLE.toggle.stride),
