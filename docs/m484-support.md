@@ -118,11 +118,11 @@ bits at offsets 17 and 18.
 | Polling | Polling menu gated by status bit 3, which is clear on this firmware | Reads configured rate despite flag because the model-specific query works. Offers physically tested rates | 8 → 4 kHz persisted across USB reconnect and restored to 8 kHz |
 | Dead zones | Controls gated by status bit 4 | Omitted | Flag clear. Vendor uses `26 00` in both the read routine and the reset UI, so it was not safe to treat as a generic read-write capability |
 | Calibration | General calibration page has separate all-key and per-key paths. Clear per-key bit selects the all-key variant | Omitted | Per-key option not advertised. All-key path has no reversible read-back of original calibration |
-| Base and Fn mappings | Generic editor and per-product browser cache. Default immediately runs Apply and can stop keyboard input | Fn mask read only. Explicit binding restoration is covered by offline tests | `18 80` and `18 82` were silent in the vendor setup capture and the isolated probe. An isolated binding write still needs validation |
+| Base and Fn mappings | Generic editor and per-product browser cache. Default immediately runs Apply and can stop keyboard input | Fn mask read only. Explicit binding restoration is covered by offline tests | `18 80` and `18 82` were silent in the vendor setup capture and both isolated probes. An isolated binding write still needs validation |
 | Rotary knob | Layout code creates a separate knob visual label. The matrix trigger sweep includes a placeholder for its slot | Geometry displayed. Knob excluded from travel editing | Knob turn/push assignment format and writable support are unverified |
 | Macros | Generic editor, browser-local profile data, and ten slot queries `19 80`–`19 89` | Omitted | No slot replies in the vendor initialization capture |
 | DKS, MT, TGL | General advanced editor for magnetic models with 40 records referenced from the base/Fn map | Shared codecs and restoration tests for both layers. Device editing is gated | Owner confirmed MT tap B and hold A on X with 150 ms. `22 80` returned an unflagged, zero-length reply in both traces. DKS and TGL remain unverified |
-| SOCD and paired-key functions | PRCS, RS and RKRT use separate capability gates and two command families | Decode advertisements and PRCS reply formats for diagnostics. No controls | Flags clear in 67 status replies. No PRCS requests in the original capture. Firmware behavior remains unresolved |
+| SOCD and paired-key functions | PRCS, RS and RKRT use separate capability gates and two command families | Decode advertisements and PRCS reply formats for diagnostics. No controls | Flags clear. The live PRCS power and pair reads were silent. RS and RKRT have no confirmed slot read-back |
 | Profiles | Five browser-local profiles. Vendor switches via `21 12` when firmware reports a preset; otherwise it reapplies cached bindings, lighting and triggers | No hardware profile switch or profile import | The active-preset command `21 11` was silent in both traces. Browser-local presets are not evidence of five onboard slots |
 | Analog gamepad | Firmware-gated mode | Omitted | Clear gamepad flag and no gamepad collection on this USB configuration |
 
@@ -240,8 +240,22 @@ instead of key order and is stored in the `22` bank. RKRT uses the same bank
 for a press/release behavior. Status payload byte 14 equals `01` for the
 PRCS editor, and bits `08` and `10` at payload byte 18 advertise RS and
 RKRT. As with polling, a clear flag is only an advertisement result. The
-original vendor capture omitted `24` entirely, and the unflagged `22`
-reply does not identify any slot or establish that RS or RKRT are absent.
+original vendor capture omitted `24` entirely. A subsequent Linux hidraw
+capture on the identified `V1_13_00` device explicitly tried both `24`
+reads with one second per query. Status and the Fn-protection mask replied,
+and the two `24` queries and both `18` mapping queries were silent. The
+sole `22` reply was opcode `22` followed by 62 zero bytes, identical to the
+original capture. It carries no identified slot. The results characterize
+these query paths, including PRCS with its flag clear. They cannot establish
+an empty bank, the absence of native behavior, or a safe rollback.
+
+After the reads, the Redragon initialization path can fill empty in-memory
+maps from its browser profile. This accounts for a populated editor even
+with silent map reads. The related Womier `X82HERGB` investigation found an
+upload sequence that stages referenced records before their map pages. Its
+notes still list device keymap read-back as unresolved. That different
+firmware and the Redragon browser cache give no authoritative snapshot for
+the tested M82.
 
 For hardware validation, first capture both mapping planes, the Fn mask,
 and all advanced records with reads. Check any PRCS replies separately.

@@ -83,6 +83,13 @@ test("reads complete sparse base, Fn and advanced tables amid unrelated reports"
   assert.equal(decodeM484KeymapSnapshot([...frames, encodeM484Request([0x18, 0x82, 0, 9, 56])]), undefined);
 });
 
+test("the live Fn protection reply and unflagged advanced acknowledgment carry no keymap snapshot", () => {
+  const mask = encodeM484Request([0x0e, 0, 0, 0, 22,
+    9, 0x20, 1, 1, 1, 1, 0x20, 1, 1, 1, 5, 0x2d, 0x0d, 0x21, 0x33, 0x38, 1, 1, 1, 1, 1, 1]);
+  const advancedAck = encodeM484Request([0x22]);
+  assert.equal(decodeM484KeymapSnapshot([mask, advancedAck]), undefined);
+});
+
 test("restores an ordinary factory binding explicitly at its sparse base address", async () => {
   const initial = fixture();
   const device = simulation(initial);
