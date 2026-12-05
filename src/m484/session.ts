@@ -225,10 +225,10 @@ export class M484Session {
     };
     return this.serialized(async () => {
       const { identity } = await this.identifyDevice();
-      const verified = m484WritableLighting(identity);
-      if (!verified.fields.length) throw new Error("M484 writes require the verified firmware.");
+      if (!canWriteM484Configuration(identity)) throw new Error("M484 writes require the verified firmware.");
       const modes = await this.request([M484_COMMAND.lightingModes], decodeM484LightingModes);
       const current = await this.request([M484_COMMAND.lighting, 1], decodeM484Lighting);
+      const verified = m484WritableLighting(identity, current.effect);
       const expected = patchM484LightingRegister(current.raw, modes, update, verified.fields, verified.effects);
       const packet = encodeM484LightingWrite(expected);
       const matches = (settings: typeof current) => settings.raw.length === expected.length

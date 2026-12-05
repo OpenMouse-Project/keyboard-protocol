@@ -92,6 +92,21 @@ Main RGB brightness uses the `07` write with flag 0 and length `0e`. The
 all other bytes and verifies the returned register. Brightness zero left the
 keyboard dark even though the register's power flag allowed illumination.
 
+A later hardware batch checked Wave power, speed, direction, colour mode,
+and both RGB colours individually. Each changed register matched in full
+and the original configuration was restored. The driver gates these
+additional fields on the current Wave effect. The batch also wrote and
+restored 1 and 2 kHz using the same command as the verified 4 and 8 kHz
+settings. Only the earlier 8 to 4 kHz trial included a reconnect. The rate
+read-back establishes the configured setting.
+
+Eight other lighting effects accepted their effect identifier with the
+other fields preserved from the tested Wave register. Five effects also
+accepted the identifier but changed direction, colour mode, or speed in
+the read-back. The whole-register restoration succeeded in every case.
+Mode switching needs evidence for these coupled fields before the driver
+offers it from arbitrary current settings.
+
 The live travel probe armed only D with `21` subcommand 2 and a column
 mask. Four presses produced 206 samples, reached 40 steps and returned to
 zero. Subcommand 3 acknowledged disarm, and repeating D presses produced
@@ -109,13 +124,13 @@ bits at offsets 17 and 18.
 | Feature | Vendor configurator on this product | Driver and OpenMouse | Hardware evidence |
 | --- | --- | --- | --- |
 | Identity and firmware | Product match and firmware display | Read and display | Live identity and reference capture agree |
-| Actuation and independent rapid trigger | Per-key, multiple keys, all-key edits | Single-key and selection edits, using verified one-key writes per target | F2 actuation, enable/disable, press and release validated and restored |
-| Linked rapid trigger | Offers linked thresholds in mode `0c` | Read-only until a linked write is validated | Vendor capture includes mode `0c` and an ACK, but no follow-up read |
+| Actuation and independent rapid trigger | Per-key, multiple keys, all-key edits | Single-key and selection edits, using verified one-key writes per target | F2 actuation, enable/disable, press and release validated and restored. A separate two-key mask test also passed for equal settings |
+| Linked rapid trigger | Offers linked thresholds in mode `0c` | Read-only | A linked-mode write on F1 read back equal press and release thresholds and was restored |
 | Live travel | Travel test sends an arm mask, with explicit disarm | Selected keys have live meters | 206 D samples while armed, none after stop. The earlier capture contains 2,607 samples across 16 slots with the full layout armed |
-| Main lighting | Mode list from firmware, brightness, power, speed, direction and colour controls chosen by mode | Named read-back, brightness edit | Physical brightness changed and was restored. Other register fields require their own write validation |
+| Main lighting | Mode list from firmware, brightness, power, speed, direction and colour controls chosen by mode | Named read-back, brightness edit, and Wave power, speed, direction and colour controls | Brightness was visually confirmed. The Wave fields passed full-register read-back and restoration |
 | Side lighting | Side-effect menu hidden when the device list is empty | Omitted | Side effect list is empty. A generic register reply exists |
 | Per-key RGB | Custom mode inserted in the generic effect list, but custom register reads gated by status bit 1. UI also hides the custom tile when this bit is clear | Omitted | Model has clear custom-lighting flag and no `0x0a` custom effect in its main effect reply |
-| Polling | Polling menu gated by status bit 3, which is clear on this firmware | Reads configured rate despite flag because the model-specific query works. Offers physically tested rates | 8 → 4 kHz persisted across USB reconnect and restored to 8 kHz |
+| Polling | Polling menu gated by status bit 3, which is clear on this firmware | Read and write the configured 1, 2, 4 and 8 kHz rates | All four read back and restored. The 8 → 4 kHz change persisted across USB reconnect |
 | Dead zones | Controls gated by status bit 4 | Omitted | Flag clear. Vendor uses `26 00` in both the read routine and the reset UI, so it was not safe to treat as a generic read-write capability |
 | Calibration | General calibration page has separate all-key and per-key paths. Clear per-key bit selects the all-key variant | Omitted | Per-key option not advertised. All-key path has no reversible read-back of original calibration |
 | Base and Fn mappings | Generic editor and per-product browser cache. Default immediately runs Apply and can stop keyboard input | Fn mask read only. Explicit binding restoration is covered by offline tests | `18 80` and `18 82` were silent in the vendor setup capture and both isolated probes. An isolated binding write still needs validation |

@@ -12,8 +12,9 @@ export const M484_MODELS = [{
   makerCode: "FR",
   product: "7272USZAXNHJHERGB",
   writeFirmware: "V1_13_00",
-  verifiedPollingRates: [4000, 8000],
+  verifiedPollingRates: [1000, 2000, 4000, 8000],
   verifiedLightingFields: ["brightness"],
+  verifiedLightingFieldsByEffect: { 2: ["enabled", "speed", "direction", "multicolor", "foreground", "background"] },
   verifiedLightingEffects: [],
   layout: REDRAGON_K721WRB_LAYOUT,
 }] as const;
@@ -39,12 +40,13 @@ export function m484WritablePollingRates(identity: M484Identity): readonly numbe
 }
 
 
-export function m484WritableLighting(identity: M484Identity): {
+export function m484WritableLighting(identity: M484Identity, effect?: number): {
   fields: readonly (keyof M484LightingPatch)[];
   effects: readonly number[];
 } {
   const model = identifyM484Model(identity);
-  return model?.writeFirmware === identity.firmware
-    ? { fields: model.verifiedLightingFields, effects: model.verifiedLightingEffects }
-    : { fields: [], effects: [] };
+  if (model?.writeFirmware !== identity.firmware) return { fields: [], effects: [] };
+  const byEffect: Partial<Record<number, readonly (keyof M484LightingPatch)[]>> = model.verifiedLightingFieldsByEffect;
+  const effectFields = effect === undefined ? [] : byEffect[effect] ?? [];
+  return { fields: [...model.verifiedLightingFields, ...effectFields], effects: model.verifiedLightingEffects };
 }

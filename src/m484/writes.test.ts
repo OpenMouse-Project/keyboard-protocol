@@ -157,17 +157,18 @@ test("bulk updates preflight every target and preserve independent thresholds fo
   assert.equal(transport.anotherKey.actuationSteps, 6);
 });
 
-test("polling verifies the 4 and 8 kHz settings and rejects unverified or unrestorable rates", async () => {
+test("polling verifies all four hardware-tested rates and rejects unverified targets", async () => {
   const transport = new Transport();
   const session = new M484Session(transport);
-  assert.equal(await session.setPollingRate(4000), 4000);
+  for (const rate of [1000, 2000, 4000, 8000]) {
+    assert.equal(await session.setPollingRate(rate), rate);
+    assert.equal(transport.pollingRate, rate / 1000);
+  }
   assert.equal(await session.setPollingRate(8000), 8000);
-  await assert.rejects(session.setPollingRate(1000), /not been verified/);
+  await assert.rejects(session.setPollingRate(16000), /not been verified/);
   transport.ignoreChange = true;
   await assert.rejects(session.setPollingRate(4000), /did not confirm/);
-  transport.pollingRate = 2;
-  await assert.rejects(session.setPollingRate(4000), /cannot be restored/);
-  assert.equal(transport.pollingWrites, 3);
+  assert.equal(transport.pollingWrites, 5);
 });
 
 
@@ -181,8 +182,36 @@ test("main lighting patches preserve untouched fields and require model and effe
   assert.throws(() => patchM484LightingRegister(lightRegister, modes, { effect: 10 }, full, [0, 2]), /not available/);
   assert.throws(() => patchM484LightingRegister(lightRegister, modes, { effect: 0, speed: 4 }, full, [0, 2]), /does not accept/);
   assert.throws(() => patchM484LightingRegister(lightRegister, modes, { background: { r: 1, g: 2, b: 3 } }, [], []), /not been verified/);
+});
+
+test("the verified firmware can write and restore Wave parameters through read-back", async () => {
   const transport = new Transport();
   const session = new M484Session(transport);
+  const expected = lightRegister.slice();
+  const changes = [
+    { patch: { enabled: false }, offset: 11, bytes: [1] },
+    { patch: { speed: 4 }, offset: 2, bytes: [4] },
+    { patch: { direction: 2 }, offset: 9, bytes: [2] },
+    { patch: { multicolor: false }, offset: 10, bytes: [0] },
+    { patch: { foreground: { r: 32, g: 211, b: 73 } }, offset: 3, bytes: [32, 211, 73] },
+    { patch: { background: { r: 61, g: 42, b: 196 } }, offset: 6, bytes: [61, 42, 196] },
+  ];
+  for (const { patch, offset, bytes } of changes) {
+    expected.splice(offset, bytes.length, ...bytes);
+    assert.deepEqual((await session.updateLighting(patch)).raw, expected);
+    assert.deepEqual(transport.lightingWrites.at(-1), frame([7, 0, 0, 0, 14, ...expected]));
+  }
+  assert.deepEqual((await session.updateLighting({ enabled: true, speed: 3, direction: 5, multicolor: true,
+    foreground: { r: 255, g: 0, b: 0 }, background: { r: 0, g: 0, b: 0 } })).raw, lightRegister);
+  assert.equal(transport.lightingWrites.length, 7);
+});
+
+test("Wave verification does not authorize edits to the same parameters in other effects", async () => {
+  const transport = new Transport();
+  transport.lighting[0] = 4;
+  const session = new M484Session(transport);
   await assert.rejects(session.updateLighting({ enabled: false }), /not been verified/);
+  await assert.rejects(session.updateLighting({ direction: 0 }), /not been verified/);
   assert.equal(transport.lightingWrites.length, 0);
+  assert.equal((await session.setLightingBrightness(1)).brightness, 1);
 });
