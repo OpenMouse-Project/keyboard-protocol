@@ -11,6 +11,8 @@ import { GloriousKeyboardHidClient } from "./glorious/hid.ts";
 import { ViaHidClient } from "./via/hid.ts";
 import { MchoseKeyboardHidClient } from "./mchose/hid.ts";
 
+import { M484HidClient } from "./m484/hid.ts";
+
 export type SupportedClient =
   | WootingHidClient
   | WuqueHidClient
@@ -22,6 +24,7 @@ export type SupportedClient =
   | ArbiterKeyboardHidClient
   | AtkKeyboardHidClient
   | MchoseKeyboardHidClient
+  | M484HidClient
   | GloriousKeyboardHidClient
   | ViaHidClient;
 
@@ -43,6 +46,7 @@ export const DEVICE_DRIVERS: readonly DeviceDriver[] = [
   { brand: "Arbiter Studio", supports: (device) => ArbiterKeyboardHidClient.isSupported(device), create: (device) => new ArbiterKeyboardHidClient(device), score: () => 6 },
   { brand: "ATK", supports: (device) => AtkKeyboardHidClient.isSupported(device), create: (device) => new AtkKeyboardHidClient(device), score: () => 6 },
   { brand: "MCHOSE", supports: (device) => MchoseKeyboardHidClient.isSupported(device), create: (device) => new MchoseKeyboardHidClient(device), score: () => 6 },
+  { brand: "M484", supports: (device) => M484HidClient.isCandidate(device), create: (device) => new M484HidClient(device), score: () => 6 },
   // Ahead of VIA: the GMMK Eternal's stock firmware uses QMK's raw HID page.
   { brand: "Glorious", supports: (device) => GloriousKeyboardHidClient.isSupported(device), create: (device) => new GloriousKeyboardHidClient(device), score: () => 6 },
   // Last: VIA matches any board with a raw-HID collection, so brand drivers win.

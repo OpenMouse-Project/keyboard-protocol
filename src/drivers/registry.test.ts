@@ -15,6 +15,7 @@ import {
   ARBITER_HID_FILTERS,
   ATK_HID_FILTERS,
   MCHOSE_HID_FILTERS,
+  M484_HID_FILTERS,
   GLORIOUS_HID_FILTERS,
   SUPPORTED_HID_FILTERS,
   KEYCHRON_HID_FILTERS,
@@ -91,7 +92,7 @@ const LOGITECH_RECEIVER_DEVICE = (): HIDDevice =>
 test("DEVICE_DRIVERS lists one branded entry per supported protocol", () => {
   assert.deepEqual(
     DEVICE_DRIVERS.map((driver) => driver.brand),
-    ["Kochi", "Wooting", "Wuque Studio", "Razer", "Logitech", "SteelSeries", "Keychron", "Arbiter Studio", "ATK", "MCHOSE", "Glorious", "VIA"],
+    ["Kochi", "Wooting", "Wuque Studio", "Razer", "Logitech", "SteelSeries", "Keychron", "Arbiter Studio", "ATK", "MCHOSE", "M484", "Glorious", "VIA"],
   );
 });
 
@@ -239,6 +240,7 @@ test("SUPPORTED_HID_FILTERS concatenates the vendor filter sets with no duplicat
     ...ATK_HID_FILTERS,
     ...MCHOSE_HID_FILTERS,
     ...GLORIOUS_HID_FILTERS,
+    ...M484_HID_FILTERS,
     ...VIA_HID_FILTERS,
   ]);
   const seen = new Set(SUPPORTED_HID_FILTERS.map((f) => `${f.vendorId}:${f.productId}:${f.usagePage}:${f.usage}`));

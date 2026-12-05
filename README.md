@@ -49,9 +49,16 @@ filters, the driver registry, and shared status types live under
 | Keychron (Hall-effect) | `@openmouse/keyboard-protocol/keychron` |
 | Arbiter Studio | `@openmouse/keyboard-protocol/arbiter` |
 | ATK (Hall-effect and RS series) | `@openmouse/keyboard-protocol/atk` |
+| Redragon K721WRB (M484, read-only) | `@openmouse/keyboard-protocol/m484` |
 | Glorious (stock firmware) | `@openmouse/keyboard-protocol/glorious` |
 | VIA (QMK/VIA firmware, any vendor) | `@openmouse/keyboard-protocol/via` |
 | MCHOSE (Ace 68 Air, Ace 68 V2 III, Mix 87 III) | `@openmouse/keyboard-protocol/mchose` |
+
+The M484 driver selects the Redragon K721WRB by its complete identity on the
+shared `0416:7372` vendor collection. It reads firmware, lighting and per-key
+actuation and rapid trigger settings. Read-back has been replayed against
+the owner-supplied capture. See the [M484 protocol notes](docs/m484-support.md)
+for identifiers, evidence and hardware validation status.
 
 The VIA driver matches the raw-HID collection (`0xFF60:0x61`) on any board and
 covers keymaps, keycode names, encoders, macros and custom-menu lighting. Layout

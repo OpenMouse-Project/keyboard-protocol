@@ -1,0 +1,176 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { encodeM484Request as frame, M484Session, type M484ReportTransport } from "../../m484/index.ts";
+import { createSupportedClient } from "../registry.ts";
+import { M484HidClient } from "./hid.ts";
+
+const IDENTITY = frame([13, 0, 0, 0, 50, ...Buffer.from("M484,22,KB,FR,7272USZAXNHJHERGB,V1_13_00")]);
+const BUILD = frame([13, 0, 0, 1, 50, ...Buffer.from("Aug 19 2024,13:42:28")]);
+const HEARTBEAT = frame([1, 0, 0, 0, 6, 0, 2, 1, 0, 100]);
+const TRAVEL = frame([0x21, 0, 0, 0, 3, 1, 3, 2, 27]);
+
+const report = { reportId: 1, items: [{ reportSize: 8, reportCount: 63 }] };
+const collection: HIDCollectionInfo = {
+  usagePage: 0xff1b, usage: 0x91, inputReports: [report], outputReports: [report], children: [], featureReports: [],
+};
+
+class Device {
+  readonly vendorId = 0x0416;
+  readonly productId = 0x7372;
+  readonly productName = "USB gaming keyboard";
+  opened = false;
+  sent: Uint8Array[] = [];
+  listener?: (event: HIDInputReportEvent) => void;
+
+  constructor(readonly collections: HIDCollectionInfo[], readonly reply: (device: Device, request: Uint8Array) => void) {}
+
+  async open() { this.opened = true; }
+  async close() { this.opened = false; }
+
+  async sendReport(id: number, request: Uint8Array) {
+    assert.equal(id, 1);
+    assert.ok(this.listener, "listener installed before the output report");
+    this.sent.push(request);
+    this.reply(this, request);
+  }
+
+  addEventListener(_type: string, handler: (event: HIDInputReportEvent) => void) { this.listener = handler; }
+  removeEventListener() { this.listener = undefined; }
+  emit(frame: Uint8Array, reportId = 1) {
+    const buffer = new ArrayBuffer(frame.length + 2);
+    new Uint8Array(buffer).set(frame, 2);
+    this.listener?.({ device: this, reportId, data: new DataView(buffer, 2, frame.length) } as unknown as HIDInputReportEvent);
+  }
+  asHid(): HIDDevice { return this as unknown as HIDDevice; }
+}
+
+test("an exact input/output collection is only an M484 candidate before identification", async () => {
+  const boot = { ...collection, usagePage: 1, usage: 6 };
+  const features = { ...collection, outputReports: [], featureReports: [report] };
+  const tooShort = { ...collection, outputReports: [{ ...report, items: [{ reportSize: 8, reportCount: 62 }] }] };
+  for (const descriptor of [boot, features, tooShort]) {
+    const device = new Device([descriptor], () => assert.fail("ordinary HID collections should never send"));
+    assert.equal(createSupportedClient(device.asHid()), null);
+  }
+
+  const other = frame([13, 0, 0, 0, 50, ...Buffer.from("M484,20,KB,FQ,X82HERGB,V1_11_05")]);
+  const device = new Device([collection], (device) => { device.emit(other); device.emit(BUILD); });
+  const client = createSupportedClient(device.asHid());
+  assert.ok(client instanceof M484HidClient);
+  await assert.rejects(client.readConfiguration(), /unsupported M484 keyboard product: X82HERGB/i);
+  assert.equal(device.opened, false);
+  assert.deepEqual(device.sent.map(request => request[0]), [13]);
+});
+
+test("read-only configuration follows sparse addresses and rejects asynchronous and malformed frames", async () => {
+  let reportPolling = false;
+  const device = new Device([collection], (device, request) => {
+    switch (request[0]) {
+      case 13:
+        device.emit(TRAVEL);
+        device.emit(IDENTITY, 2);
+        device.emit(IDENTITY.subarray(0, 61));
+        device.emit(BUILD);
+        device.emit(IDENTITY);
+        return;
+      case 1: {
+        const status = HEARTBEAT.slice();
+        if (reportPolling) status[17] = 8;
+        device.emit(status);
+        return;
+      }
+      case 0x0e: device.emit(frame([0x0e, 0, 0, 0, 22, 1])); return;
+      case 0x0a: device.emit(frame([0x0a, 0, 0, 0, 5, 2, 0xa5, 0x5a, 4, 4])); return;
+      case 2: device.emit(frame([2, 0, 0, 0, 4, 0xa5, 0x5a, 4, 4])); return;
+      case 7:
+        assert.deepEqual(request, frame([7, 1]));
+        device.emit(frame([7, 0, 0, 0, 12, 2, 0, 3, 255, 0, 0, 0, 0, 0, 0, 1, 0]));
+        return;
+      case 0x21: {
+        device.emit(TRAVEL);
+        device.emit(frame([0x21, 0, 0, 0, 1]));
+        if (request[5] === 4) {
+          device.emit(frame([0x21, 0, 0, 0, 2, 4, 40]));
+        } else if (request[5] === 9) {
+          assert.deepEqual(request, frame([0x21, 0, 0, 0, 1, 9]));
+          device.emit(frame([0x21, 0, 0, 0, 2, 9, 4]));
+        } else {
+          assert.equal(request[5], 5);
+          const actuation = request[6] === 2 && request[7] === 2 ? 1 : 5;
+          device.emit(frame([0x21, 0, 0, 0, 4, 5, 13, actuation, actuation, 1, 2]));
+        }
+        return;
+      }
+    }
+    assert.fail(`unexpected command ${request[0]}`);
+  });
+  const client = new M484HidClient(device.asHid());
+  await Promise.all([client.open(), client.open()]);
+  const { m484 } = await client.readStatus();
+  assert.equal(m484?.identity.product, "7272USZAXNHJHERGB");
+  assert.equal(m484?.configuration.pollingRateHz, null);
+  assert.equal(m484?.configuration.sideLighting, null);
+  assert.deepEqual(m484?.configuration.fnMask, [0]);
+  assert.equal(m484?.configuration.keys.length, 81);
+  assert.equal(m484?.configuration.keys.find(key => key.index === 46)?.actuationSteps, 1);
+  assert.equal(m484?.configuration.keys.find(key => key.index === 68)?.actuationSteps, 5);
+  assert.equal(device.sent.filter(request => request[0] === 13).length, 1);
+  const slots = device.sent.filter(request => request[0] === 0x21 && request[5] === 5)
+    .map(request => request[6]! * 22 + request[7]!);
+  assert.equal(slots.length, 82);
+  assert.ok(slots.includes(15) && !slots.includes(1));
+  assert.ok(!device.sent.some(request => request[0] === 0x21 && request[5] === 9));
+  reportPolling = true;
+  const secondRead = await client.readConfiguration();
+  assert.equal(secondRead.pollingRateHz, 4000);
+  assert.deepEqual(secondRead.keys, m484?.configuration.keys);
+  assert.deepEqual(secondRead.lighting, m484?.configuration.lighting);
+  assert.equal(device.listener, undefined);
+  await client.close();
+  assert.equal(device.opened, false);
+});
+
+test("a missing identification page faults the session and prevents sending a second request", async () => {
+  const device = new Device([collection], device => device.emit(IDENTITY));
+  const client = new M484HidClient(device.asHid());
+  await assert.rejects(client.open(), /timed out/);
+  assert.equal(client.faulted, true);
+  assert.equal(device.opened, false);
+  assert.equal(device.listener, undefined);
+  await assert.rejects(client.readConfiguration(), /reconnect/i);
+  assert.equal(device.sent.length, 1);
+});
+
+test("a matching reply cannot hide a stuck transport send", async () => {
+  let listener: Parameters<M484ReportTransport["onInputReport"]>[0] | undefined;
+  const session = new M484Session({
+    onInputReport: handle => { listener = handle; return () => { listener = undefined; }; },
+    sendReport: async () => {
+      listener?.(1, IDENTITY);
+      listener?.(1, BUILD);
+      return new Promise(() => {});
+    },
+  }, 20);
+  await assert.rejects(session.identify(), /timed out/);
+  assert.equal(listener, undefined);
+  assert.equal(session.faulted, true);
+});
+
+test("transport close cancels the pending reply and stops queued transactions", async () => {
+  let sent = 0;
+  let listening = false;
+  let onSend!: () => void;
+  const sending = new Promise<void>(resolve => { onSend = resolve; });
+  const session = new M484Session({
+    onInputReport() { listening = true; return () => { listening = false; }; },
+    async sendReport() { sent++; onSend(); },
+  });
+  const first = session.identify();
+  const second = session.readConfiguration();
+  await sending;
+  session.close();
+  await assert.rejects(first, /closed/i);
+  await assert.rejects(second, /reconnect/i);
+  assert.equal(listening, false);
+  assert.equal(sent, 1);
+});

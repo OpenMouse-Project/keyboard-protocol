@@ -15,6 +15,7 @@
     "docs/glorious-support.md",
     "docs/via-support.md",
     "docs/mchose-support.md",
+    "docs/m484-support.md",
     "README.md",
     "CONTRIBUTING.md"
   ],
@@ -74,6 +75,10 @@
     "./via": {
       "types": "./dist/via/index.d.ts",
       "import": "./dist/via/index.js"
+    },
+    "./m484": {
+      "types": "./dist/m484/index.d.ts",
+      "import": "./dist/m484/index.js"
     },
     "./mchose": {
       "types": "./dist/mchose/index.d.ts",

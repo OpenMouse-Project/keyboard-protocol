@@ -1,0 +1,23 @@
+import type { M484Identity } from "./identity.ts";
+import { REDRAGON_K721WRB_LAYOUT } from "./layout.ts";
+
+export const M484_MODELS = [{
+  name: "Redragon K721WRB",
+  databaseName: "M82",
+  oem: "fengrun_redragon",
+  board: "M484",
+  hardwareCode: "22",
+  deviceClass: "KB",
+  makerCode: "FR",
+  product: "7272USZAXNHJHERGB",
+  capturedFirmware: "V1_13_00",
+  layout: REDRAGON_K721WRB_LAYOUT,
+}] as const;
+
+export type M484Model = (typeof M484_MODELS)[number];
+
+export function identifyM484Model(identity: M484Identity): M484Model | undefined {
+  return M484_MODELS.find(model => model.board === identity.board
+    && model.hardwareCode === identity.hardwareCode && model.product === identity.product
+    && model.deviceClass === identity.deviceClass && model.makerCode === identity.makerCode);
+}
