@@ -149,14 +149,17 @@ export class M484Session {
 
   private prepareKeyUpdate(current: M484KeySettings, update: M484KeyPatch, limits: M484Configuration["travelLimits"]): M484KeySettings {
     if (!isM484WritableTriggerMode(current.mode)) throw new Error("This M484 trigger mode is read-only.");
-    const { actuationSteps, rapidTrigger, rapidPressSteps, rapidReleaseSteps } = update;
+    const { actuationSteps, rapidTrigger, rapidLinked, rapidPressSteps, rapidReleaseSteps } = update;
     if (actuationSteps !== undefined && current.actuationSteps !== current.secondaryActuationSteps) {
       throw new Error("The keyboard reports two distinct actuation fields.");
     }
-    const mode = rapidTrigger === undefined ? current.mode : rapidTrigger ? M484_TRIGGER_MODE.independent : M484_TRIGGER_MODE.off;
-    if (mode === M484_TRIGGER_MODE.off && (rapidPressSteps !== undefined || rapidReleaseSteps !== undefined)) {
-      throw new RangeError("Enable rapid trigger before changing its thresholds.");
+    let mode = current.mode;
+    if (rapidTrigger === false) mode = M484_TRIGGER_MODE.off;
+    if (rapidTrigger === true && mode === M484_TRIGGER_MODE.off) mode = M484_TRIGGER_MODE.independent;
+    if (mode === M484_TRIGGER_MODE.off && (rapidLinked !== undefined || rapidPressSteps !== undefined || rapidReleaseSteps !== undefined)) {
+      throw new RangeError("Enable rapid trigger before changing its mode or thresholds.");
     }
+    if (rapidLinked !== undefined) mode = rapidLinked ? M484_TRIGGER_MODE.linked : M484_TRIGGER_MODE.independent;
     const inRange = (value: number | undefined, min: number, max: number) => value === undefined
       || (Number.isInteger(value) && value >= min && value <= max);
     const ranges = m484TriggerRanges(limits);
@@ -165,14 +168,25 @@ export class M484Session {
       || !inRange(rapidReleaseSteps, ranges.rapidMin, ranges.rapidMax)) {
       throw new RangeError("M484 thresholds are outside the device's travel range.");
     }
-    const expected = {
+    const linked = mode === M484_TRIGGER_MODE.linked;
+    if (linked && rapidPressSteps !== undefined && rapidReleaseSteps !== undefined && rapidPressSteps !== rapidReleaseSteps) {
+      throw new RangeError("Linked M484 rapid trigger requires equal thresholds.");
+    }
+    if (linked && current.mode === mode && rapidPressSteps === undefined && rapidReleaseSteps === undefined
+      && current.rapidPressSteps !== current.rapidReleaseSteps) {
+      throw new Error("The keyboard reports two distinct linked thresholds.");
+    }
+    const shared = rapidPressSteps ?? rapidReleaseSteps ?? current.rapidPressSteps;
+    if (linked && !inRange(shared, ranges.rapidMin, ranges.rapidMax)) {
+      throw new RangeError("M484 thresholds are outside the device's travel range.");
+    }
+    return {
       mode,
       actuationSteps: actuationSteps ?? current.actuationSteps,
       secondaryActuationSteps: actuationSteps ?? current.secondaryActuationSteps,
-      rapidPressSteps: rapidPressSteps ?? current.rapidPressSteps,
-      rapidReleaseSteps: rapidReleaseSteps ?? current.rapidReleaseSteps,
+      rapidPressSteps: linked ? shared : rapidPressSteps ?? current.rapidPressSteps,
+      rapidReleaseSteps: linked ? shared : rapidReleaseSteps ?? current.rapidReleaseSteps,
     };
-    return expected;
   }
 
   updateKeySettings(index: number, patch: M484KeyPatch): Promise<M484KeySettings> {
@@ -227,18 +241,30 @@ export class M484Session {
       const { identity } = await this.identifyDevice();
       if (!canWriteM484Configuration(identity)) throw new Error("M484 writes require the verified firmware.");
       const modes = await this.request([M484_COMMAND.lightingModes], decodeM484LightingModes);
-      const current = await this.request([M484_COMMAND.lighting, 1], decodeM484Lighting);
+      const readLighting = () => this.request([M484_COMMAND.lighting, 1], decodeM484Lighting);
+      const current = await readLighting();
       const verified = m484WritableLighting(identity, current.effect);
       const expected = patchM484LightingRegister(current.raw, modes, update, verified.fields, verified.effects);
-      const packet = encodeM484LightingWrite(expected);
-      const matches = (settings: typeof current) => settings.raw.length === expected.length
-        && settings.raw.every((value, index) => value === expected[index]);
-      if (matches(current)) return current;
-      await this.request(packet);
-      await new Promise(resolve => setTimeout(resolve, 100));
-      const confirmed = await this.request([M484_COMMAND.lighting, 1], decodeM484Lighting);
-      if (!matches(confirmed)) throw new Error("M484 lighting did not confirm the requested register.");
-      return confirmed;
+      const matches = (actual: readonly number[], register: readonly number[]) => actual.length === register.length
+        && actual.every((value, index) => value === register[index]);
+      if (matches(current.raw, expected)) return current;
+      const writeRegister = async (register: readonly number[]) => {
+        await this.request(encodeM484LightingWrite(register));
+        await new Promise(resolve => setTimeout(resolve, 100));
+        return readLighting();
+      };
+      const confirmed = await writeRegister(expected);
+      if (matches(confirmed.raw, expected)) return confirmed;
+      if (!matches(confirmed.raw, current.raw)) {
+        try {
+          const restored = await writeRegister(current.raw);
+          if (!matches(restored.raw, current.raw)) throw new Error("Restored register differs from the original.");
+        } catch (error) {
+          throw new Error("M484 lighting did not confirm the edit or verify restoration.", { cause: error });
+        }
+        throw new Error("M484 lighting did not confirm the requested register. Original lighting restored.");
+      }
+      throw new Error("M484 lighting did not confirm the requested register.");
     });
   }
 

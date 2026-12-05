@@ -23,6 +23,7 @@ class Transport implements M484ReportTransport {
   pollingRate = 8;
   pollingWrites = 0;
   lighting = lightRegister.slice();
+  normalizeEffect?: number;
   keyWrites: Uint8Array[] = [];
   lightingWrites: Uint8Array[] = [];
   ignoreChange = false;
@@ -71,12 +72,15 @@ class Transport implements M484ReportTransport {
       reply([0x21, 0, 0, 0, 3, 1, 3, 2, 24]);
       reply([0x21, 0, 0, 0, 1, 0]);
     } else if (opcode === 0x0a) {
-      reply([0x0a, 0, 0, 0, 5, 2, 0xa5, 0x5a, 4, 4]);
+      reply([0x0a, 0, 0, 0, 9, 0, 1, 2, 3, 4, 0xa5, 0x5a, 4, 4]);
     } else if (opcode === 7 && request[1] === 1) {
       reply([7, 0, 0, 0, 12, ...this.lighting]);
     } else if (opcode === 7) {
       this.lightingWrites.push(request);
-      if (!this.ignoreChange) this.lighting = [...request.slice(5, 17)];
+      if (!this.ignoreChange) {
+        this.lighting = [...request.slice(5, 17)];
+        if (this.lighting[0] === this.normalizeEffect) this.lighting[9] = 6;
+      }
     } else {
       assert.fail(`unexpected opcode ${opcode}`);
     }
@@ -99,12 +103,30 @@ test("key updates target one slot and read-modify-write independent thresholds",
   await assert.rejects(session.updateKeySettings(15, { actuationSteps: 6 }), /choose positions/i);
   await assert.rejects(session.updateKeySettings(3, { rapidReleaseSteps: 50 }), /outside/);
   await assert.rejects(session.updateKeySettings(3, { rapidTrigger: false, rapidReleaseSteps: 2 }), /enable rapid trigger/i);
-  transport.key.mode = 0x0c;
+  transport.key.mode = 0x0b;
   await assert.rejects(session.updateKeySettings(3, { actuationSteps: 6 }), /read-only/);
   transport.key.mode = 0x0d;
   transport.key.secondaryActuationSteps = 7;
   await assert.rejects(session.updateKeySettings(3, { actuationSteps: 6 }), /distinct actuation/);
   assert.equal(transport.keyWrites.length, 5);
+});
+
+test("linked rapid trigger uses the saved press sensitivity for both directions and preserves the other key", async () => {
+  const transport = new Transport();
+  const session = new M484Session(transport);
+  const other = { ...transport.anotherKey };
+  const linked = { ...original, mode: 0x0c, rapidReleaseSteps: original.rapidPressSteps };
+  assert.deepEqual(await session.updateKeySettings(3, { rapidLinked: true }), linked);
+  assert.deepEqual(transport.keyWrites[0], frame(encodeM484KeyWrite(3, linked)));
+  assert.deepEqual(await session.updateKeySettings(3, { rapidTrigger: true }), linked);
+  assert.equal(transport.keyWrites.length, 1);
+  assert.deepEqual(await session.updateKeySettings(3, { rapidPressSteps: 3 }),
+    { ...linked, rapidPressSteps: 3, rapidReleaseSteps: 3 });
+  await assert.rejects(session.updateKeySettings(3, { rapidPressSteps: 1, rapidReleaseSteps: 2 }), /equal thresholds/);
+  await assert.rejects(session.updateKeySettings(3, { rapidTrigger: false, rapidLinked: true }), /enable rapid trigger/i);
+  assert.equal(transport.keyWrites.length, 2);
+  assert.deepEqual(await session.updateKeySettings(3, { rapidLinked: false, rapidPressSteps: 1, rapidReleaseSteps: 2 }), original);
+  assert.deepEqual(transport.anotherKey, other);
 });
 
 test("ACK alone cannot verify a key write, and a mismatch can be checked without faulting", async () => {
@@ -214,4 +236,25 @@ test("Wave verification does not authorize edits to the same parameters in other
   await assert.rejects(session.updateLighting({ direction: 0 }), /not been verified/);
   assert.equal(transport.lightingWrites.length, 0);
   assert.equal((await session.setLightingBrightness(1)).brightness, 1);
+});
+
+test("verified lighting modes can switch without changing the other fields", async () => {
+  const transport = new Transport();
+  transport.lighting[9] = 0;
+  const start = transport.lighting.slice();
+  const session = new M484Session(transport);
+  assert.deepEqual((await session.updateLighting({ effect: 3 })).raw, [3, ...start.slice(1)]);
+  await assert.rejects(session.updateLighting({ effect: 4 }), /not available/);
+  assert.deepEqual((await session.updateLighting({ effect: 2 })).raw, start);
+  assert.equal(transport.lightingWrites.length, 2);
+});
+
+test("if an effect changes an unrelated register field, restore and verify the original lighting", async () => {
+  const transport = new Transport();
+  transport.normalizeEffect = 3;
+  const session = new M484Session(transport);
+  await assert.rejects(session.updateLighting({ effect: 3 }), /original lighting restored/i);
+  assert.deepEqual(transport.lighting, lightRegister);
+  assert.deepEqual(transport.lightingWrites[1], frame([7, 0, 0, 0, 14, ...lightRegister]));
+  assert.equal(transport.lightingWrites.length, 2);
 });

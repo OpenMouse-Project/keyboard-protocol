@@ -82,8 +82,10 @@ Key writes use `21 00 00 00 18 <mode>`, a 22-byte per-column row-bit mask,
 then the four threshold low bytes followed by their four high bytes. The
 driver sets one bit per request, reads the current key first and preserves both
 rapid thresholds unless changed. It changes both actuation fields together
-when their original values agree. The reference firmware confirmed mode 0
-and independent mode `0d`. The generic `21 00 00 00 01 00` ACK arrived
+when their original values agree. The reference firmware confirmed mode 0,
+linked mode `0c`, and independent mode `0d`. Switching to linked mode uses
+the press threshold for both directions unless a shared threshold is given.
+The generic `21 00 00 00 01 00` ACK arrived
 roughly 50–62 ms after sampled writes. The driver then reads the entire key
 record to verify the result.
 
@@ -101,11 +103,13 @@ settings. Only the earlier 8 to 4 kHz trial included a reconnect. The rate
 read-back establishes the configured setting.
 
 Eight other lighting effects accepted their effect identifier with the
-other fields preserved from the tested Wave register. Five effects also
-accepted the identifier but changed direction, colour mode, or speed in
-the read-back. The whole-register restoration succeeded in every case.
-Mode switching needs evidence for these coupled fields before the driver
-offers it from arbitrary current settings.
+other fields preserved from the tested Wave register. The driver allows
+selecting those effects and Wave when the current effect also belongs to
+that set. It verifies the complete new register and restores the snapshot
+if the keyboard returns a changed register that differs from the request.
+Five other effects changed direction, colour mode, or speed in the hardware
+test. The whole-register restoration succeeded in those trials. The driver
+keeps those effect selections disabled pending evidence for the coupled fields.
 
 The live travel probe armed only D with `21` subcommand 2 and a column
 mask. Four presses produced 206 samples, reached 40 steps and returned to
@@ -125,9 +129,9 @@ bits at offsets 17 and 18.
 | --- | --- | --- | --- |
 | Identity and firmware | Product match and firmware display | Read and display | Live identity and reference capture agree |
 | Actuation and independent rapid trigger | Per-key, multiple keys, all-key edits | Single-key and selection edits, using verified one-key writes per target | F2 actuation, enable/disable, press and release validated and restored. A separate two-key mask test also passed for equal settings |
-| Linked rapid trigger | Offers linked thresholds in mode `0c` | Read-only | A linked-mode write on F1 read back equal press and release thresholds and was restored |
+| Linked rapid trigger | Offers linked thresholds in mode `0c` | Toggle linked mode or edit a shared threshold with full record confirmation | A linked-mode write on F1 read back equal press and release thresholds and was restored |
 | Live travel | Travel test sends an arm mask, with explicit disarm | Selected keys have live meters | 206 D samples while armed, none after stop. The earlier capture contains 2,607 samples across 16 slots with the full layout armed |
-| Main lighting | Mode list from firmware, brightness, power, speed, direction and colour controls chosen by mode | Named read-back, brightness edit, and Wave power, speed, direction and colour controls | Brightness was visually confirmed. The Wave fields passed full-register read-back and restoration |
+| Main lighting | Mode list from firmware, brightness, power, speed, direction and colour controls chosen by mode | Named read-back, nine verified effect selections, brightness edit, and Wave power, speed, direction and colour controls | Brightness was visually confirmed. The Wave fields and eight additional effect changes passed full-register read-back and restoration |
 | Side lighting | Side-effect menu hidden when the device list is empty | Omitted | Side effect list is empty. A generic register reply exists |
 | Per-key RGB | Custom mode inserted in the generic effect list, but custom register reads gated by status bit 1. UI also hides the custom tile when this bit is clear | Omitted | Model has clear custom-lighting flag and no `0x0a` custom effect in its main effect reply |
 | Polling | Polling menu gated by status bit 3, which is clear on this firmware | Read and write the configured 1, 2, 4 and 8 kHz rates | All four read back and restored. The 8 → 4 kHz change persisted across USB reconnect |
@@ -271,6 +275,35 @@ upload sequence that stages referenced records before their map pages. Its
 notes still list device keymap read-back as unresolved. That different
 firmware and the Redragon browser cache give no authoritative snapshot for
 the tested M82.
+
+### Windows transport comparison
+
+The related Womier Windows startup trace reads `0d`, `15` for serial, `07 01`
+and `0a` for lighting, then side lighting, Hall settings, Fn protection and
+sleep. Where the commands overlap, this uses the same 64-byte ID-1 frame as
+the Redragon WebHID session. The Redragon capture runs `01` and `0e` before
+the `19`, `22` and `18` table queries, then reads lighting and Hall settings.
+The Womier app compiles its base and Fn uploads from XML and the Windows
+trace does not show a corresponding table read. The SDK's generic feature
+and input APIs do not identify a table download. The M82 USB configuration
+has no feature report item in any of its three HID report descriptors.
+
+The Womier trace also shows a `17` frame associated with lighting sessions.
+The M82 vendor WebHID bundle uses its `17` sender to change music-lighting
+state. There is no evidence that sending it would unlock a keymap read.
+The Womier SDK remaps application IDs before HID output, so its internal
+command numbers are not wire opcodes. Base and Fn page flags and advanced
+slot indices must be kept distinct from application IDs and HID report IDs.
+That SDK's documented remapping table contains no wire `24` case. Its
+Senior Keys notes cover DKS, MT, and TGL. The available Windows evidence
+adds no PRCS, RS, or RKRT read-back path for this device.
+
+These observations support treating keymap and advanced-bank configuration
+as unavailable for read-modify-write on the observed M82 paths. They cannot
+establish that every firmware entry point is write-only. The official K721
+Windows download must be identified by its supported product, not the shared
+retail name. Differences from WebHID need an exact M82 application or trace
+before they can justify a new device probe. [Redragon software downloads](https://redragon.com/pages/software-download) · [Womier Windows session notes](https://github.com/gtalusan/womier-m68-webhid/blob/main/notes/09-session-flow.md)
 
 For hardware validation, first capture both mapping planes, the Fn mask,
 and all advanced records with reads. Check any PRCS replies separately.

@@ -15,7 +15,7 @@ export const M484_MODELS = [{
   verifiedPollingRates: [1000, 2000, 4000, 8000],
   verifiedLightingFields: ["brightness"],
   verifiedLightingFieldsByEffect: { 2: ["enabled", "speed", "direction", "multicolor", "foreground", "background"] },
-  verifiedLightingEffects: [],
+  verifiedLightingEffects: [1, 2, 3, 6, 8, 9, 11, 14, 16],
   layout: REDRAGON_K721WRB_LAYOUT,
 }] as const;
 
@@ -47,6 +47,9 @@ export function m484WritableLighting(identity: M484Identity, effect?: number): {
   const model = identifyM484Model(identity);
   if (model?.writeFirmware !== identity.firmware) return { fields: [], effects: [] };
   const byEffect: Partial<Record<number, readonly (keyof M484LightingPatch)[]>> = model.verifiedLightingFieldsByEffect;
+  const effects: readonly number[] = model.verifiedLightingEffects;
   const effectFields = effect === undefined ? [] : byEffect[effect] ?? [];
-  return { fields: [...model.verifiedLightingFields, ...effectFields], effects: model.verifiedLightingEffects };
+  const fields: (keyof M484LightingPatch)[] = [...model.verifiedLightingFields, ...effectFields];
+  if (effect !== undefined && effects.includes(effect)) fields.push("effect");
+  return { fields, effects };
 }

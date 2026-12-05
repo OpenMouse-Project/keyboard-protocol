@@ -22,6 +22,7 @@ export function decodeM484MagneticAck(frame: Uint8Array): true | undefined {
 export interface M484KeyPatch {
   actuationSteps?: number;
   rapidTrigger?: boolean;
+  rapidLinked?: boolean;
   rapidPressSteps?: number;
   rapidReleaseSteps?: number;
 }

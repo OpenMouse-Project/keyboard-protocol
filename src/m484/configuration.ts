@@ -5,7 +5,7 @@ export const M484_POLLING_RATES = [1000, 2000, 4000, 8000] as const;
 export const M484_TRIGGER_MODE = { off: 0, linked: 0x0c, independent: 0x0d } as const;
 
 export function isM484WritableTriggerMode(mode: number): boolean {
-  return mode === M484_TRIGGER_MODE.off || mode === M484_TRIGGER_MODE.independent;
+  return mode === M484_TRIGGER_MODE.off || mode === M484_TRIGGER_MODE.linked || mode === M484_TRIGGER_MODE.independent;
 }
 
 const WAVE_DIRECTIONS = [0, 1, 2, 3, 4, 5] as const;
