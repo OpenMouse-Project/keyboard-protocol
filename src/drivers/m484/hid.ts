@@ -1,25 +1,26 @@
 import {
   M484_PAYLOAD_SIZE, M484_REPORT_ID, M484_USB_PRODUCT_ID, M484_USAGE, M484_USAGE_PAGE, M484_VENDOR_ID,
-  M484Session, type M484Configuration, type M484Identification,
+  canWriteM484Configuration, M484Session, type M484Configuration, type M484Identification, type M484KeyPatch, type M484TravelSample,
 } from "../../m484/index.ts";
 import type { KeyboardStatus } from "../keyboard-types.ts";
 
 function hasM484Report(reports: readonly HIDReportInfo[]): boolean {
   return reports.some(report => report.reportId === M484_REPORT_ID
-    && report.items.reduce((bits, item) => bits + item.reportSize * item.reportCount, 0) === M484_PAYLOAD_SIZE * 8);
+    && report.items?.reduce((bits, item) => bits + item.reportSize * item.reportCount, 0) === M484_PAYLOAD_SIZE * 8);
 }
 
 function hasConfigCollection(collections: readonly HIDCollectionInfo[]): boolean {
   return collections.some(collection => (
     collection.usagePage === M484_USAGE_PAGE && collection.usage === M484_USAGE
     && hasM484Report(collection.inputReports) && hasM484Report(collection.outputReports)
-  ) || hasConfigCollection(collection.children));
+  ) || hasConfigCollection(collection.children ?? []));
 }
 
 export class M484HidClient {
   private readonly session: M484Session;
   private opening?: Promise<void>;
   private closing?: Promise<void>;
+  private travel?: { abort: AbortController; finished: Promise<void> };
 
   constructor(readonly device: HIDDevice) {
     this.session = new M484Session({
@@ -50,7 +51,7 @@ export class M484HidClient {
   }
 
   private async identify(): Promise<M484Identification> {
-    if (this.faulted) throw new Error("Reconnect the keyboard before opening an M484 session.");
+    if (this.faulted || this.closing) throw new Error("Reconnect the keyboard before opening an M484 session.");
     const opening = this.opening ??= this.openHandle();
     try {
       await opening;
@@ -64,8 +65,13 @@ export class M484HidClient {
   async open(): Promise<void> { await this.identify(); }
 
   close(): Promise<void> {
-    this.session.close();
-    return this.closing ??= (async () => {
+    if (this.closing) return this.closing;
+    const travel = this.travel;
+    if (travel) travel.abort.abort();
+    else this.session.close();
+    return this.closing = (async () => {
+      await travel?.finished.catch(() => undefined);
+      this.session.close();
       await this.opening?.catch(() => undefined);
       if (this.device.opened && this.opening) await this.device.close();
     })();
@@ -73,13 +79,44 @@ export class M484HidClient {
 
   async readIdentity(): Promise<M484Identification> { return this.identify(); }
 
-  async readConfiguration(): Promise<M484Configuration> {
+  private async run<T>(operation: () => Promise<T>): Promise<T> {
     await this.identify();
     try {
-      return await this.session.readConfiguration();
+      return await operation();
     } catch (error) {
-      await this.close().catch(() => undefined);
+      if (this.faulted) await this.close().catch(() => undefined);
       throw error;
+    }
+  }
+
+  readConfiguration(): Promise<M484Configuration> {
+    return this.run(() => this.session.readConfiguration());
+  }
+
+  updateKeySettings(index: number, patch: M484KeyPatch) {
+    return this.run(() => this.session.updateKeySettings(index, patch));
+  }
+
+  setLightingBrightness(brightness: number) {
+    return this.run(() => this.session.setLightingBrightness(brightness));
+  }
+
+  async monitorTravel(index: number, signal: AbortSignal, listener: (sample: M484TravelSample) => void): Promise<void> {
+    if (this.travel) throw new Error("An M484 travel monitor is already running.");
+    await this.identify();
+    if (this.closing || signal.aborted) return;
+    if (this.travel) throw new Error("An M484 travel monitor is already running.");
+    const abort = new AbortController();
+    const finished = this.session.monitorTravel(index, AbortSignal.any([signal, abort.signal]), listener);
+    this.travel = { abort, finished };
+    try {
+      await finished;
+    } catch (error) {
+      this.travel = undefined;
+      if (this.faulted) await this.close().catch(() => undefined);
+      throw error;
+    } finally {
+      this.travel = undefined;
     }
   }
 
@@ -90,7 +127,7 @@ export class M484HidClient {
       brand: "Redragon", name: model.name, connectionType: "Wired", connectionDetail: "USB",
       firmware: [identity.firmware, identity.build], firmwareVersion: identity.firmware, serial: null, layout: "ANSI",
       activeProfile: null, profileCount: null, profileNames: [], ui: { family: "m484" },
-      m484: { identity, model, configuration },
+      m484: { identity, model, configuration, writable: canWriteM484Configuration(identity) },
     };
   }
 }

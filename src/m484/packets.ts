@@ -18,6 +18,8 @@ export const M484_COMMAND = {
 
 export const M484_MAGNETIC = {
   travelSample: 0x01,
+  startTravel: 0x02,
+  stopTravel: 0x03,
   travelLimits: 0x04,
   keySettings: 0x05,
   pollingRate: 0x09,

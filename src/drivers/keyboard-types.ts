@@ -207,7 +207,7 @@ export interface ViaStatus {
 }
 
 export interface KeyboardStatus {
-  m484?: M484Identification & { configuration: M484Configuration };
+  m484?: M484Identification & { configuration: M484Configuration; writable: boolean };
   /** HB68 Windows/Mac mode, verified through both mode queries. */
   kochi?: { systemMode: import("../kochi/index.js").KochiSystemMode };
   brand: string;

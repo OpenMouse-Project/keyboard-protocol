@@ -10,7 +10,7 @@ export const M484_MODELS = [{
   deviceClass: "KB",
   makerCode: "FR",
   product: "7272USZAXNHJHERGB",
-  capturedFirmware: "V1_13_00",
+  writeFirmware: "V1_13_00",
   layout: REDRAGON_K721WRB_LAYOUT,
 }] as const;
 
@@ -20,4 +20,10 @@ export function identifyM484Model(identity: M484Identity): M484Model | undefined
   return M484_MODELS.find(model => model.board === identity.board
     && model.hardwareCode === identity.hardwareCode && model.product === identity.product
     && model.deviceClass === identity.deviceClass && model.makerCode === identity.makerCode);
+}
+
+
+/** Firmware range on which the catalog's configuration writes have been verified. */
+export function canWriteM484Configuration(identity: M484Identity): boolean {
+  return identifyM484Model(identity)?.writeFirmware === identity.firmware;
 }

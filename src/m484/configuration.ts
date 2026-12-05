@@ -1,6 +1,13 @@
 import { M484_MATRIX_COLUMNS, M484_MATRIX_ROWS } from "./matrix.ts";
 import { m484ReplyBody, matchesM484Reply, M484_COMMAND, M484_MAGNETIC } from "./packets.ts";
 
+export const M484_POLLING_RATES = [1000, 2000, 4000, 8000] as const;
+export const M484_TRIGGER_MODE = { off: 0, linked: 0x0c, independent: 0x0d } as const;
+
+export function isM484WritableTriggerMode(mode: number): boolean {
+  return mode === M484_TRIGGER_MODE.off || mode === M484_TRIGGER_MODE.independent;
+}
+
 export interface M484Capabilities {
   /** Raw status flags. The older status has a nominal length of six. */
   flags: number;
@@ -11,6 +18,7 @@ export interface M484Capabilities {
   pollingRate: boolean;
   deadZones: boolean;
   highPrecision: boolean;
+  nativeGamepad: boolean;
 }
 
 export function decodeM484Capabilities(frame: Uint8Array): M484Capabilities | undefined {
@@ -23,7 +31,7 @@ export function decodeM484Capabilities(frame: Uint8Array): M484Capabilities | un
   return {
     flags, extendedFlags, perKeyCalibration: Boolean(flags & 1), customLighting: Boolean(flags & 2),
     switchSelection: Boolean(flags & 4), pollingRate: Boolean(flags & 8), deadZones: Boolean(flags & 16),
-    highPrecision: Boolean(extendedFlags & 1),
+    highPrecision: Boolean(extendedFlags & 1), nativeGamepad: Boolean(extendedFlags & 4),
   };
 }
 
@@ -71,6 +79,11 @@ export function decodeM484TravelLimits(frame: Uint8Array, highPrecision: boolean
   return { maximumSteps, stepMm, minimumReportedSteps: frame[10] || null };
 }
 
+export function m484TriggerRanges(limits: NonNullable<ReturnType<typeof decodeM484TravelLimits>>) {
+  return { actuationMin: limits.minimumReportedSteps ?? 1, actuationMax: limits.maximumSteps,
+    rapidMin: 1, rapidMax: Math.ceil(limits.maximumSteps / 2) };
+}
+
 export interface M484KeySettings {
   mode: number;
   actuationSteps: number;
@@ -98,7 +111,6 @@ export function decodeM484TravelSample(frame: Uint8Array) {
 }
 
 export function decodeM484PollingRate(frame: Uint8Array) {
-  if (!matchesM484Reply(frame, M484_COMMAND.magnetic) || frame[5] !== M484_MAGNETIC.pollingRate) return;
-  const code = frame[6]!;
-  if (code === 1 || code === 2 || code === 4 || code === 8) return code * 1000;
+  if (!magneticReply(frame, M484_MAGNETIC.pollingRate, 2)) return;
+  return M484_POLLING_RATES.find(hz => hz === frame[6]! * 1000);
 }

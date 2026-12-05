@@ -93,7 +93,7 @@ test("read-only configuration follows sparse addresses and rejects asynchronous 
           device.emit(frame([0x21, 0, 0, 0, 2, 4, 40]));
         } else if (request[5] === 9) {
           assert.deepEqual(request, frame([0x21, 0, 0, 0, 1, 9]));
-          device.emit(frame([0x21, 0, 0, 0, 2, 9, 4]));
+          device.emit(frame([0x21, 0, 0, 0, 2, 9, reportPolling ? 4 : 8]));
         } else {
           assert.equal(request[5], 5);
           const actuation = request[6] === 2 && request[7] === 2 ? 1 : 5;
@@ -108,7 +108,8 @@ test("read-only configuration follows sparse addresses and rejects asynchronous 
   await Promise.all([client.open(), client.open()]);
   const { m484 } = await client.readStatus();
   assert.equal(m484?.identity.product, "7272USZAXNHJHERGB");
-  assert.equal(m484?.configuration.pollingRateHz, null);
+  assert.equal(m484?.configuration.capabilities.pollingRate, false);
+  assert.equal(m484?.configuration.pollingRateHz, 8000);
   assert.equal(m484?.configuration.sideLighting, null);
   assert.deepEqual(m484?.configuration.fnMask, [0]);
   assert.equal(m484?.configuration.keys.length, 81);
@@ -119,7 +120,7 @@ test("read-only configuration follows sparse addresses and rejects asynchronous 
     .map(request => request[6]! * 22 + request[7]!);
   assert.equal(slots.length, 82);
   assert.ok(slots.includes(15) && !slots.includes(1));
-  assert.ok(!device.sent.some(request => request[0] === 0x21 && request[5] === 9));
+  assert.ok(device.sent.some(request => request[0] === 0x21 && request[5] === 9));
   reportPolling = true;
   const secondRead = await client.readConfiguration();
   assert.equal(secondRead.pollingRateHz, 4000);
@@ -173,4 +174,32 @@ test("transport close cancels the pending reply and stops queued transactions", 
   await assert.rejects(second, /reconnect/i);
   assert.equal(listening, false);
   assert.equal(sent, 1);
+});
+
+
+test("close disarms an active travel stream before releasing the WebHID handle", async () => {
+  let arm!: () => void;
+  const armed = new Promise<void>(resolve => { arm = resolve; });
+  const commands: number[] = [];
+  const device = new Device([collection], (device, request) => {
+    if (request[0] === 13) {
+      device.emit(IDENTITY);
+      device.emit(BUILD);
+      return;
+    }
+    assert.equal(request[0], 0x21);
+    commands.push(request[5]!);
+    device.emit(frame([0x21, 0, 0, 0, 1, 0]));
+    if (request[5] === 2) arm();
+    if (request[5] === 3) assert.equal(device.opened, true);
+  });
+  const client = new M484HidClient(device.asHid());
+  const sink = new AbortController();
+  const running = client.monitorTravel(68, sink.signal, () => undefined);
+  await armed;
+  await client.close();
+  await running;
+  assert.deepEqual(commands, [2, 3]);
+  assert.equal(device.listener, undefined);
+  assert.equal(device.opened, false);
 });

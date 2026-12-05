@@ -72,12 +72,13 @@ test("status and lighting respect lengths, capture flags and the empty side-effe
   const status = encodeM484Request([1, 0, 0, 0, 6, 0, 2, 1, 0, 100]);
   assert.deepEqual(decodeM484Capabilities(status), {
     flags: 0, extendedFlags: 0, perKeyCalibration: false, customLighting: false, switchSelection: false,
-    pollingRate: false, deadZones: false, highPrecision: false,
+    pollingRate: false, deadZones: false, highPrecision: false, nativeGamepad: false,
   });
   status[17] = 0x1f;
-  status[18] = 1;
+  status[18] = 5;
   assert.equal(decodeM484Capabilities(status)?.pollingRate, true);
   assert.equal(decodeM484Capabilities(status)?.highPrecision, true);
+  assert.equal(decodeM484Capabilities(status)?.nativeGamepad, true);
   status[4] = 5;
   assert.equal(decodeM484Capabilities(status), undefined);
   assert.deepEqual(decodeM484LightingModes(encodeM484Request([2, 0, 0, 0, 4, 0xa5, 0x5a, 4, 4]), true),
