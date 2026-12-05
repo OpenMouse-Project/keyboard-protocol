@@ -1,3 +1,8 @@
+import {
+  decodeM484AdvancedRecord, encodeM484AdvancedRecord, M484_ADVANCED_BINDING_TAG, M484_ADVANCED_RECORD_SIZE,
+  M484_ADVANCED_SLOT_COUNT, type M484AdvancedAssignment,
+} from "./advanced-record.ts";
+import { decodeM484FnMask } from "./configuration.ts";
 import type { M484PhysicalKey } from "./layout.ts";
 import { M484_MATRIX_COLUMNS, M484_MATRIX_ROWS, m484MatrixAddress } from "./matrix.ts";
 import { M484_COMMAND, M484_PAYLOAD_SIZE } from "./packets.ts";
@@ -6,17 +11,13 @@ const bindingSize = 4;
 const planeSize = M484_MATRIX_ROWS * M484_MATRIX_COLUMNS * bindingSize;
 const pageSize = 56;
 const pageCount = Math.ceil(planeSize / pageSize);
-const slotCount = 40;
-const slotSize = 50;
-const advancedBinding = 0x17;
-const modTapType = 2;
-
 type Layer = "base" | "fn";
 type Key = { layer: Layer; index: number };
 
 type Snapshot = {
   base: Uint8Array;
   fn: Uint8Array;
+  fnProtected: readonly number[];
   advanced: readonly Uint8Array[];
 };
 
@@ -33,12 +34,13 @@ type Edit =
 
 type Step = { edit: Edit; before: Snapshot; after: Snapshot };
 
-function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
+function equalBytes(a: Uint8Array | readonly number[], b: Uint8Array | readonly number[]): boolean {
   return a.length === b.length && a.every((byte, i) => byte === b[i]);
 }
 
 function copySnapshot(snapshot: Snapshot): Snapshot {
-  return { base: snapshot.base.slice(), fn: snapshot.fn.slice(), advanced: snapshot.advanced.map(record => record.slice()) };
+  return { base: snapshot.base.slice(), fn: snapshot.fn.slice(), fnProtected: snapshot.fnProtected.slice(),
+    advanced: snapshot.advanced.map(record => record.slice()) };
 }
 
 /** Require every page and slot. The unflagged empty ACK carries no slot data. */
@@ -48,6 +50,7 @@ export function decodeM484KeymapSnapshot(replies: Iterable<Uint8Array>): Snapsho
   const basePages = new Set<number>();
   const fnPages = new Set<number>();
   const records = new Map<number, Uint8Array>();
+  let fnProtected: number[] | undefined;
   for (const reply of replies) {
     if (reply.length !== M484_PAYLOAD_SIZE) continue;
     const [command, flag, indexHigh, indexLow, length] = reply;
@@ -63,16 +66,21 @@ export function decodeM484KeymapSnapshot(replies: Iterable<Uint8Array>): Snapsho
       pages.add(index);
     }
     if (command === M484_COMMAND.advancedKeys && flag === 0x80) {
-      if (index >= slotCount || length !== slotSize) return;
-      const body = reply.subarray(5, 5 + slotSize);
+      if (index >= M484_ADVANCED_SLOT_COUNT || length !== M484_ADVANCED_RECORD_SIZE) return;
+      const body = reply.subarray(5, 5 + M484_ADVANCED_RECORD_SIZE);
       const previous = records.get(index);
       if (previous && !equalBytes(previous, body)) return;
       records.set(index, Uint8Array.from(body));
     }
+    if (command === M484_COMMAND.fnMask) {
+      const mask = decodeM484FnMask(reply);
+      if (!mask || (fnProtected && !equalBytes(fnProtected, mask))) return;
+      fnProtected = mask;
+    }
   }
-  if (basePages.size !== pageCount || fnPages.size !== pageCount || records.size !== slotCount) return;
-  const advanced = Array.from({ length: slotCount }, (_, index) => records.get(index)!);
-  return { base, fn, advanced };
+  if (!fnProtected || basePages.size !== pageCount || fnPages.size !== pageCount || records.size !== M484_ADVANCED_SLOT_COUNT) return;
+  const advanced = Array.from({ length: M484_ADVANCED_SLOT_COUNT }, (_, index) => records.get(index)!);
+  return { base, fn, fnProtected, advanced };
 }
 
 function applyEdit(before: Snapshot, edit: Edit): Step {
@@ -87,55 +95,57 @@ function applyEdit(before: Snapshot, edit: Edit): Step {
   return { edit, before, after: { ...before, [layer]: plane } };
 }
 
-function makeModTapRecord(tapUsage: number, holdUsage: number, holdMs: number): Uint8Array {
-  const units = holdMs / 10;
-  if (![tapUsage, holdUsage, units].every(value => Number.isInteger(value) && value >= 1 && value <= 255)) {
-    throw new RangeError("Invalid M484 Mod-Tap usage or duration.");
-  }
-  const record = new Uint8Array(slotSize);
-  record.set([modTapType, 0, holdUsage, 0, 0, 0, tapUsage, 0, 0, units]);
-  return record;
-}
-
 function readBinding(snapshot: Snapshot, key: Key): Uint8Array {
   m484MatrixAddress(key.index);
   const offset = key.index * bindingSize;
   return snapshot[key.layer].slice(offset, offset + bindingSize);
 }
 
-function referencesSlot(snapshot: Snapshot, slot: number): boolean {
-  return [snapshot.base, snapshot.fn].some(plane => {
+export function m484AdvancedReferences(snapshot: Snapshot): ReadonlyMap<number, readonly Key[]> {
+  const references = new Map<number, Key[]>();
+  for (const layer of ["base", "fn"] as const) {
+    const plane = snapshot[layer];
     for (let offset = 0; offset < plane.length; offset += bindingSize) {
-      if (plane[offset] === advancedBinding && plane[offset + 1] === slot) return true;
+      if (plane[offset] !== M484_ADVANCED_BINDING_TAG) continue;
+      const slot = plane[offset + 1]!;
+      const key = { layer, index: offset / bindingSize };
+      const keys = references.get(slot);
+      if (keys) keys.push(key);
+      else references.set(slot, [key]);
     }
-    return false;
-  });
+  }
+  return references;
 }
 
 function requireExplicitBinding(bytes: Uint8Array): void {
-  if (bytes.length !== bindingSize || bytes[0] === advancedBinding || bytes.every(byte => byte === 0)) {
+  if (bytes.length !== bindingSize || bytes[0] === M484_ADVANCED_BINDING_TAG || bytes.every(byte => byte === 0)) {
     throw new Error("An explicit original M484 binding is required.");
   }
 }
 
-function requireInstalledModTap(snapshot: Snapshot, point: RestorePoint): void {
+function requireInstalledAssignment(snapshot: Snapshot, point: RestorePoint): void {
   requireExplicitBinding(point.original);
   const binding = readBinding(snapshot, point.key);
   const record = snapshot.advanced[binding[1]!];
-  if (binding[0] !== advancedBinding || record?.[0] !== modTapType
+  if (binding[0] !== M484_ADVANCED_BINDING_TAG || !record || !decodeM484AdvancedRecord(record)
     || !equalBytes(binding, point.binding) || !equalBytes(record, point.record)) {
-    throw new Error("The M484 Mod-Tap binding does not match the saved restore point.");
+    throw new Error("The M484 advanced binding does not match the saved restore point.");
   }
 }
 
+function requireUnprotectedKey(snapshot: Snapshot, key: Key): void {
+  if (key.layer === "fn" && snapshot.fnProtected.includes(key.index)) throw new Error("This M484 Fn binding is protected.");
+}
+
 function planBindingRestore(snapshot: Snapshot, key: Key, original: Uint8Array): readonly Step[] {
+  requireUnprotectedKey(snapshot, key);
   requireExplicitBinding(original);
   if (equalBytes(original, readBinding(snapshot, key))) return [];
   return [applyEdit(copySnapshot(snapshot), { kind: "binding", key: { ...key }, bytes: original.slice() })];
 }
 
 export function planM484OrdinaryBindingRestore(snapshot: Snapshot, key: Key, original: Uint8Array): readonly Step[] {
-  if (readBinding(snapshot, key)[0] === advancedBinding) {
+  if (readBinding(snapshot, key)[0] === M484_ADVANCED_BINDING_TAG) {
     throw new Error("An existing M484 advanced binding requires its original restore point.");
   }
   return planBindingRestore(snapshot, key, original);
@@ -151,28 +161,30 @@ export function planM484FactoryBindingRestore(snapshot: Snapshot, physicalKey: M
 }
 
 /** Internal transition logic. Hardware editing requires verified read-back and isolated writes. */
-export function planM484ModTap(
+export function planM484AdvancedAssignment(
   snapshot: Snapshot,
   key: Key,
-  options: { tapUsage: number; holdUsage: number; holdMs: number },
+  assignment: M484AdvancedAssignment,
   previous?: RestorePoint,
 ): { steps: readonly Step[]; restorePoint: RestorePoint } {
   const binding = readBinding(snapshot, key);
-  const record = makeModTapRecord(options.tapUsage, options.holdUsage, options.holdMs);
+  requireUnprotectedKey(snapshot, key);
+  const record = encodeM484AdvancedRecord(assignment);
   if (previous) {
     if (previous.key.layer !== key.layer || previous.key.index !== key.index) {
       throw new Error("The M484 restore point belongs to a different key.");
     }
-    requireInstalledModTap(snapshot, previous);
+    requireInstalledAssignment(snapshot, previous);
     if (equalBytes(previous.record, record)) return { steps: [], restorePoint: previous };
   } else {
     requireExplicitBinding(binding);
   }
 
-  const slot = snapshot.advanced.findIndex((bytes, index) => bytes.every(byte => byte === 0) && !referencesSlot(snapshot, index));
+  const references = m484AdvancedReferences(snapshot);
+  const slot = snapshot.advanced.findIndex((bytes, index) => bytes.every(byte => byte === 0) && !references.has(index));
   if (slot < 0) throw new Error("The M484 advanced bank has no verified free slot.");
   const advanced = applyEdit(copySnapshot(snapshot), { kind: "record", slot, bytes: record });
-  const replacement = Uint8Array.of(advancedBinding, slot, slot, 0);
+  const replacement = Uint8Array.of(M484_ADVANCED_BINDING_TAG, slot, slot, 0);
   const mapping = applyEdit(advanced.after, { kind: "binding", key: { ...key }, bytes: replacement });
   return {
     steps: [advanced, mapping],
@@ -182,11 +194,24 @@ export function planM484ModTap(
   };
 }
 
-export function planM484ModTapRemoval(snapshot: Snapshot, restorePoint: RestorePoint): readonly Step[] {
-  requireInstalledModTap(snapshot, restorePoint);
+export function planM484AdvancedRemoval(snapshot: Snapshot, restorePoint: RestorePoint): readonly Step[] {
+  requireInstalledAssignment(snapshot, restorePoint);
   // Restore the binding with the bank untouched. Clearing a slot is a separate,
   // unverified operation, and the same slot may still be in use on either layer.
   return planBindingRestore(snapshot, restorePoint.key, restorePoint.original);
+}
+
+/** Restore a slot that was empty before allocation, after every binding change has been verified. */
+export function planM484AdvancedSlotRestore(snapshot: Snapshot, restorePoint: RestorePoint): readonly Step[] {
+  const slot = restorePoint.binding[1]!;
+  const record = snapshot.advanced[slot];
+  if (!record || restorePoint.binding[0] !== M484_ADVANCED_BINDING_TAG || !decodeM484AdvancedRecord(restorePoint.record)) {
+    throw new Error("Invalid M484 advanced slot restore point.");
+  }
+  if (m484AdvancedReferences(snapshot).has(slot)) throw new Error("The M484 advanced slot is still referenced.");
+  if (record.every(byte => byte === 0)) return [];
+  if (!equalBytes(record, restorePoint.record)) throw new Error("The M484 advanced slot changed since allocation.");
+  return [applyEdit(copySnapshot(snapshot), { kind: "record", slot, bytes: new Uint8Array(M484_ADVANCED_RECORD_SIZE) })];
 }
 
 type IsolatedKeymapIO = {
@@ -199,6 +224,7 @@ export async function executeM484KeymapSteps(io: IsolatedKeymapIO, steps: readon
   async function check(expected: Snapshot) {
     const actual = decodeM484KeymapSnapshot(await io.readReplies());
     if (!actual || !equalBytes(actual.base, expected.base) || !equalBytes(actual.fn, expected.fn)
+      || !equalBytes(actual.fnProtected, expected.fnProtected)
       || !actual.advanced.every((record, index) => equalBytes(record, expected.advanced[index]!))) {
       throw new Error("M484 keymap or advanced bank read-back failed verification.");
     }

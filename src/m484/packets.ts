@@ -16,6 +16,7 @@ export const M484_COMMAND = {
   keymap: 0x18,
   magnetic: 0x21,
   advancedKeys: 0x22,
+  prcs: 0x24,
 } as const;
 
 export const M484_MAGNETIC = {

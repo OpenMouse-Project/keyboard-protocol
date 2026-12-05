@@ -35,6 +35,9 @@ export interface M484Capabilities {
   deadZones: boolean;
   highPrecision: boolean;
   nativeGamepad: boolean;
+  advertisedPrcs: boolean;
+  advertisedRs: boolean;
+  advertisedRkrt: boolean;
 }
 
 export function decodeM484Capabilities(frame: Uint8Array): M484Capabilities | undefined {
@@ -48,6 +51,8 @@ export function decodeM484Capabilities(frame: Uint8Array): M484Capabilities | un
     flags, extendedFlags, perKeyCalibration: Boolean(flags & 1), customLighting: Boolean(flags & 2),
     switchSelection: Boolean(flags & 4), pollingRate: Boolean(flags & 8), deadZones: Boolean(flags & 16),
     highPrecision: Boolean(extendedFlags & 1), nativeGamepad: Boolean(extendedFlags & 4),
+    advertisedPrcs: frame[14] === 1, advertisedRs: Boolean(extendedFlags & 0x08),
+    advertisedRkrt: Boolean(extendedFlags & 0x10),
   };
 }
 

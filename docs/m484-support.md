@@ -121,8 +121,8 @@ bits at offsets 17 and 18.
 | Base and Fn mappings | Generic editor and per-product browser cache. Default immediately runs Apply and can stop keyboard input | Fn mask read only. Explicit binding restoration is covered by offline tests | `18 80` and `18 82` were silent in the vendor setup capture and the isolated probe. An isolated binding write still needs validation |
 | Rotary knob | Layout code creates a separate knob visual label. The matrix trigger sweep includes a placeholder for its slot | Geometry displayed. Knob excluded from travel editing | Knob turn/push assignment format and writable support are unverified |
 | Macros | Generic editor, browser-local profile data, and ten slot queries `19 80`–`19 89` | Omitted | No slot replies in the vendor initialization capture |
-| DKS, MT, TGL | General advanced editor for magnetic models with 40 records referenced from the base/Fn map | No device editing. MT transitions are covered by offline tests | Owner confirmed MT tap B and hold A on X with 150 ms. `22 80` returned an unflagged, zero-length reply in both traces. DKS and TGL remain unverified |
-| SOCD and paired rapid functions | PRCS governed by payload byte 14. RS and RKRT use bits 3 and 4 of byte 18 | Omitted | All three gates were clear |
+| DKS, MT, TGL | General advanced editor for magnetic models with 40 records referenced from the base/Fn map | Shared codecs and restoration tests for both layers. Device editing is gated | Owner confirmed MT tap B and hold A on X with 150 ms. `22 80` returned an unflagged, zero-length reply in both traces. DKS and TGL remain unverified |
+| SOCD and paired-key functions | PRCS, RS and RKRT use separate capability gates and two command families | Decode advertisements and PRCS reply formats for diagnostics. No controls | Flags clear in 67 status replies. No PRCS requests in the original capture. Firmware behavior remains unresolved |
 | Profiles | Five browser-local profiles. Vendor switches via `21 12` when firmware reports a preset; otherwise it reapplies cached bindings, lighting and triggers | No hardware profile switch or profile import | The active-preset command `21 11` was silent in both traces. Browser-local presets are not evidence of five onboard slots |
 | Analog gamepad | Firmware-gated mode | Omitted | Clear gamepad flag and no gamepad collection on this USB configuration |
 
@@ -194,15 +194,64 @@ the same whole-table sequence, so its hardware safety remains unverified.
 
 The internal transition tests use an isolated-write simulator. Factory
 restore uses a known model usage on the base layer. Restoring a saved
-ordinary or MT assignment uses the four explicit bytes from the original
+ordinary or advanced assignment uses the four explicit bytes from the original
 binding. Unknown assignments and the all-zero form are rejected as
 restoration targets. Both layers and the advanced bank must be read back
-in full. MT creation verifies a new record before binding it, MT replacement
-stages a separate record, and removal restores the prior binding with the
-bank untouched. Reclaiming unused records needs separate evidence. A live
-adapter needs complete read-back, exclusive access, and validation that an
-isolated binding write can preserve the other entries. OpenMouse currently
-exposes no M484 keymap or advanced-key writes.
+in full, along with the Fn protection mask. An assignment verifies its new
+record before binding it. Replacement stages a separate record, and removal
+restores the prior binding with the bank untouched. The simulator tests
+restoring an allocated slot to its original empty state as a separate step
+after read-back, only when every base and Fn reference is gone and the record
+still matches. A live adapter needs exclusive access and verification that
+isolated binding, record, and slot restoration writes preserve their peers.
+OpenMouse currently exposes no M484 keymap or advanced-key writes.
+
+### Advanced records and native key pairs
+
+An advanced keymap entry uses tag `17` and carries the slot number in byte 1
+of its four-byte entry. The vendor also sets byte 2 to the slot for new MT,
+DKS, and TGL links. The `22 80` reader accepts the slot as a big-endian value
+in payload bytes 2–3. The sender writes each slot with its index at payload
+byte 1 and a 50-byte record starting at payload byte 5. Offsets in this table
+are relative to the **record**, whose first byte is its type.
+
+| Type | Payload layout and behavior from the vendor code |
+| --- | --- |
+| `01` DKS | Offsets 1–4 are shallow press, deep press, deep release, and shallow release in 0.1 mm units. The editor links the two shallow depths and initializes the deep pair from model travel. Four rows at offsets 5, 13, 21, and 29 each contain a four-byte output action and four stage bytes. The browser uses 0 for no action, 1 for a tap, and 2 or 3 for sustained actions and overlapping stage markers. Timing at the thresholds still needs physical validation. |
+| `02` MT | Hold action at 1–4, tap at 5–8, and hold time in 10 ms units at 9. |
+| `03` TGL | Toggle output action at 1–4. |
+| `04` RS | Two four-byte physical-key descriptors at 1–4 and 7–10, followed by each key's matrix row and column at 5–6 and 11–12. The help text describes reporting the more deeply pressed key. Tie handling and hysteresis are unknown. |
+| `05` RKRT | Two actions at 1–4 and 7–10. The help text describes a single physical key sending another key on release. This differs from two-key priority. |
+
+The shared codecs interpret ordinary keyboard-page outputs for MT, DKS,
+and TGL. Other action types and slot bytes remain opaque. Each implemented
+50-byte record matched an independent mock-HID run of the vendor serializer.
+That comparison establishes packet layout. Physical behavior is separately
+confirmed only for the owner's MT example.
+
+PRCS has its own `24` command. The vendor polls `24 02` for power and a
+two-usage shortcut, and `24 01` for two pages of ten pair records. Each
+pair record is four bytes containing a state, mode, and two keyboard usages.
+Based on the English, Chinese, and Japanese descriptions, mode 0 is
+last-input priority, modes 1 and 2 favor a fixed key, and mode 3 neutralizes
+the pair while both are active. Some translations disagree, and release
+fallback and simultaneous events need physical validation. RS uses depth
+instead of key order and is stored in the `22` bank. RKRT uses the same bank
+for a press/release behavior. Status payload byte 14 equals `01` for the
+PRCS editor, and bits `08` and `10` at payload byte 18 advertise RS and
+RKRT. As with polling, a clear flag is only an advertisement result. The
+original vendor capture omitted `24` entirely, and the unflagged `22`
+reply does not identify any slot or establish that RS or RKRT are absent.
+
+For hardware validation, first capture both mapping planes, the Fn mask,
+and all advanced records with reads. Check any PRCS replies separately.
+Once isolated writes and restoration can be verified, validate one function
+at a time on an unprotected key with a saved explicit binding. Check MT tap
+and hold separately, DKS shallow and deep actions in both directions, and
+two presses for TGL to verify activation and release. Repeat on the Fn
+layer, check USB reconnect behavior against read-back, then restore and
+compare both maps and the full bank to the starting snapshot. The vendor
+Default handler is outside this procedure.
 
 ## Native gamepad and a separate Bridge contribution
 
@@ -215,12 +264,13 @@ evidence of native analog gamepad output. No undocumented gamepad-mode switch
 was sent, since it can change USB enumeration.
 
 A separate OpenMouse Bridge contribution could accept normalized analog key
-samples from any supported driver and map them to virtual gamepad axes and
-buttons. A Linux prototype could use the kernel's uinput interface.
-It would need explicit user-selected mappings, calibrated travel ranges,
-axis centering and virtual-device cleanup on stream loss, and separate
-platform adapters. The keyboard's native report stream and this host-side
-output would have independent lifecycles. [OpenMouse Bridge](https://github.com/OpenMouse-Project/OpenMouse-Bridge) · [Linux uinput](https://docs.kernel.org/input/uinput.html)
+samples from any driver that exposes travel. It could implement software
+SOCD neutralization, last-input and fixed-key priority, depth-based priority
+with hysteresis, and virtual gamepad axes and buttons. A Linux prototype
+could use uinput for the virtual devices and would need a way to suppress
+duplicate output from mapped physical keys. The proposal requires explicit
+profiles, calibrated ranges, deterministic tie rules, release and centering
+on stream loss, and platform-specific output adapters. [OpenMouse Bridge](https://github.com/OpenMouse-Project/OpenMouse-Bridge) · [Linux uinput](https://docs.kernel.org/input/uinput.html)
 
 ## Provenance and verification
 
