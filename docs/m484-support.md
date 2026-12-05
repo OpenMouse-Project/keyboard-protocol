@@ -53,6 +53,7 @@ the reply looks like a placeholder and gives no rotary behavior.
 | `21 00 00 00 18 04` | With reply byte 4 equal to 2, maximum steps are low at payload 6 and high at 9. Unit code at 7 uses 10 when encoded as zero, divided by 100 or 1000 depending on high precision. Minimum at 10 can be unspecified (zero). The capture gives 40 steps of 0.1 mm. |
 | `21 00 00 00 18 05 <row> <col>` | With reply byte 4 equal to 4, mode at 6 and four unsigned 16-bit values with split low/high bytes at 7/11, 8/12, 9/13, 10/14. Values are actuation, second actuation field, rapid press and rapid release. The capture has identical first and second actuation fields. The vendor uses modes 0 (rapid trigger off), `0c` and `0d` (rapid trigger on), and displays the press and release values separately. |
 | `21 00 00 00 01 09` | Polling query. Reply `21 00 00 00 02 09 08` reports a configured 8 kHz. The setting is in kHz at byte 6. |
+| `21 00 00 00 18 0a 00` | Global anti-shake query. One matching ID-1 reply began `21 00 00 00 02 0a 03`. Byte 6 contains the setting value. Units, range and write behavior remain unverified. |
 | asynchronous `21 00 00 00 03 01` | Row and column at 6 and 7, with little-endian travel at 8–9 in the reported travel units. This family produced 2,607 frames in the capture, with a peak of 40 steps. A generic capture ACK was `21 00 00 00 01 00`. |
 
 Reference read-back includes main effect 2, brightness step 0, speed step 3,
@@ -177,7 +178,8 @@ bits at offsets 17 and 18.
 | Dead zones | Controls gated by status bit 4 | Omitted | Flag clear. Vendor uses `26 00` in both the read routine and the reset UI, so it was not safe to treat as a generic read-write capability |
 | Calibration | General calibration page has separate all-key and per-key paths. Clear per-key bit selects the all-key variant | Omitted | Per-key option not advertised. All-key path has no reversible read-back of original calibration |
 | Base and Fn mappings | Generic editor and per-product browser cache. Default immediately runs Apply and can stop keyboard input | Fn mask read only. Explicit binding restoration is covered by offline tests | `18 80` and `18 82` were silent in the vendor setup capture and both isolated probes. An isolated binding write still needs validation |
-| Rotary knob | Layout code creates a separate knob visual label. The matrix trigger sweep includes a placeholder for its slot | Geometry displayed. Knob excluded from travel editing | Knob turn/push assignment format and writable support are unverified |
+| Rotary knob | Geometry 15, with reserved records at sparse slots 16–21. Both vendor compilers emit the same six fixed records. | Geometry displayed. The offline binding planner protects slots 15–21 in both planes | Three records match mute, volume down and volume up in the vendor action table. Native rebinding remains unverified |
+| Anti-shake | Windows names a global one-byte setting and uses distinct read and write selectors | Read-only diagnostic decoder | Query returned the raw value 3 |
 | Macros | Generic editor, browser-local profile data, and ten slot queries `19 80`–`19 89` | Omitted | No slot replies in the vendor initialization capture |
 | DKS, MT, TGL | General advanced editor for magnetic models with 40 records referenced from the base/Fn map | Shared codecs and restoration tests for both layers. Device editing is gated | Owner confirmed MT tap B and hold A on X with 150 ms. `22 80` returned an unflagged, zero-length reply in both traces. DKS and TGL remain unverified |
 | SOCD and paired-key functions | PRCS, RS and RKRT use separate capability gates and two command families | Decode advertisements and PRCS reply formats for diagnostics. No controls | Flags clear. The live PRCS power and pair reads were silent. RS and RKRT have no confirmed slot read-back |
@@ -229,7 +231,14 @@ The model's X is physical slot 91 (row 4, column 3), page 6, entry 7, at
 payload offset 33. Its factory keyboard-page usage is `1b`. An omitted
 ordinary base override gives `00 00 00 00` at that address. An explicit X
 assignment serializes as `00 1b 00 00`. The rotary path additionally supplies
-fixed entries in six base slots. The serializers have no read-modify-write
+fixed entries in six base slots. The Windows compiler at `0049dc80` emits
+the same values in both plane iterations for this product. Slots 16 through
+21 are `07 12 00 00`, `07 11 00 00`, `07 10 00 00`, `02 02 00 00`,
+`03 01 00 00` and `03 00 00 00`. The first three match mute, volume down
+and volume up in the vendor action dictionary. The final three are opaque.
+The WebHID Fn serializer has no rotary block. The Windows Fn-plane defaults
+provide no evidence of independently editable encoder actions.
+The serializers have no read-modify-write
 step to preserve raw bytes the browser never read.
 
 With a mock HID device, the downloaded handlers generated 20 keymap, 50
@@ -288,7 +297,7 @@ That comparison establishes packet layout. Physical behavior is separately
 confirmed only for the owner's MT example.
 
 PRCS has its own `24` command. The vendor polls `24 02` for power and a
-two-usage shortcut, and `24 01` for two pages of ten pair records. Each
+two-usage shortcut, and `24 01` for two pages of ten pair records each. Each
 pair record is four bytes containing a state, mode, and two keyboard usages.
 Based on the English, Chinese, and Japanese descriptions, mode 0 is
 last-input priority, modes 1 and 2 favor a fixed key, and mode 3 neutralizes
@@ -382,7 +391,7 @@ the corresponding WebHID paths and native support unresolved.
 | Snap Tap pairs | The compiler stages two 40-byte pages, each with ten PRCS entries from local Snap Tap XML. This Windows path does not acquire the current pairs from the keyboard. |
 | Switch selection | `25 00 00 00 01 00` at `00484e40` queries the switch catalogue. The response handler reads the count at payload 6 and the IDs from 7. It then asks for switch assignments using flag `02`. The Windows editor consumes the switch-advertisement bit at payload 17, bit 2. |
 | Dead zones | `26 00 00 00 01 00` at `00484f40` is the Windows query when the dead-zone flag is set. Its dispatcher accepts flag 0 and top/bottom pairs in up to five pages. WebHID uses the same opcode and flag with length zero for both read and Reset. The Windows variant has not been sent to this firmware. |
-| Anti-shake | Windows sends `21 00 00 00 18 0a 00` and treats the byte at payload 6 of the response as the setting. The write variant uses selector 1. This control is absent from the bundled WebHID implementation. Support on this firmware has not been established. |
+| Anti-shake | Windows query at `00484bc0` sends `21 00 00 00 18 0a 00` and treats the byte at payload 6 of the response as the setting. The writer at `00499a20` uses selector 1 and one setting byte. Qt calls it Key anti shake. The read returned 3 on this firmware. |
 | Calibration | Windows has selected-key and all-key workflows. The outbound Hall subcommands include `07` and `08`, and the input parser handles calibration progress for `08` and `0f`. The payloads are stateful operations, separate from ordinary per-key settings reads. No calibration request was sent. |
 
 The follow-up hidraw capture identified `7272USZAXNHJHERGB` running
@@ -419,7 +428,7 @@ adds no PRCS, RS, or RKRT read-back path for this device.
 These observations support treating keymap and advanced-bank configuration
 as unavailable for read-modify-write on the observed M82 paths. They cannot
 establish that every firmware entry point is write-only. The Windows-format
-read-only diagnostic has a separate option for the untried anti-shake query.
+read-only diagnostic has a separate option for the captured anti-shake query.
 Dead-zone and calibration remain outside these diagnostics. [Redragon software downloads](https://redragon.com/pages/software-download) · [Womier Windows session notes](https://github.com/gtalusan/womier-m68-webhid/blob/main/notes/09-session-flow.md)
 
 For hardware validation, first capture both mapping planes, the Fn mask,

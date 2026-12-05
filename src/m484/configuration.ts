@@ -135,3 +135,9 @@ export function decodeM484PollingRate(frame: Uint8Array) {
   if (!magneticReply(frame, M484_MAGNETIC.pollingRate, 2)) return;
   return M484_POLLING_RATES.find(hz => hz === frame[6]! * 1000);
 }
+
+/** Global anti-shake setting byte. Units and supported settings are model-specific. */
+export function decodeM484AntiShake(frame: Uint8Array): number | undefined {
+  if (!magneticReply(frame, M484_MAGNETIC.antiShake, 2)) return;
+  return frame[6];
+}

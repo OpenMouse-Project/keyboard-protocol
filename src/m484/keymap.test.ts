@@ -7,7 +7,7 @@ import {
 } from "./keymap.ts";
 import type { M484AdvancedAssignment } from "./advanced-record.ts";
 import { m484MatrixAddress } from "./matrix.ts";
-import { REDRAGON_K721WRB_LAYOUT } from "./layout.ts";
+import { REDRAGON_K721WRB_LAYOUT, REDRAGON_K721WRB_ROTARY_SLOTS } from "./layout.ts";
 import { encodeM484Request } from "./packets.ts";
 
 type Snapshot = NonNullable<ReturnType<typeof decodeM484KeymapSnapshot>>;
@@ -37,6 +37,17 @@ function fixture(): Snapshot {
   advanced[39]![49] = 0xff; // Preserve unrecognized record bytes.
   return { base, fn, fnProtected: [121], advanced };
 }
+
+test("ordinary and advanced transitions preserve the K721WRB rotary region on both planes", () => {
+  const state = fixture();
+  for (const layer of ["base", "fn"] as const) {
+    for (const index of REDRAGON_K721WRB_ROTARY_SLOTS) {
+      state[layer].set(bBinding, index * 4);
+      assert.throws(() => planM484OrdinaryBindingRestore(state, { layer, index }, xBinding), /rotary position is reserved/);
+      assert.throws(() => planM484AdvancedAssignment(state, { layer, index }, mt), /rotary position is reserved/);
+    }
+  }
+});
 
 function reports(snapshot: Snapshot): Uint8Array[] {
   const mask = new Uint8Array(22);

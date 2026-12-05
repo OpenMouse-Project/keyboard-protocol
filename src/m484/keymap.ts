@@ -3,7 +3,7 @@ import {
   M484_ADVANCED_SLOT_COUNT, type M484AdvancedAssignment,
 } from "./advanced-record.ts";
 import { decodeM484FnMask } from "./configuration.ts";
-import type { M484PhysicalKey } from "./layout.ts";
+import { REDRAGON_K721WRB_ROTARY_SLOTS, type M484PhysicalKey } from "./layout.ts";
 import { M484_MATRIX_COLUMNS, M484_MATRIX_ROWS, m484MatrixAddress } from "./matrix.ts";
 import { M484_COMMAND, M484_PAYLOAD_SIZE } from "./packets.ts";
 
@@ -134,6 +134,7 @@ function requireInstalledAssignment(snapshot: Snapshot, point: RestorePoint): vo
 }
 
 function requireUnprotectedKey(snapshot: Snapshot, key: Key): void {
+  if (REDRAGON_K721WRB_ROTARY_SLOTS.includes(key.index)) throw new Error("This K721WRB rotary position is reserved.");
   if (key.layer === "fn" && snapshot.fnProtected.includes(key.index)) throw new Error("This M484 Fn binding is protected.");
 }
 
@@ -232,6 +233,7 @@ export async function executeM484KeymapSteps(io: IsolatedKeymapIO, steps: readon
 
   for (const step of steps) {
     await check(step.before);
+    if (step.edit.kind === "binding") requireUnprotectedKey(step.before, step.edit.key);
     await io.writeEdit(step.edit);
     await check(step.after);
   }

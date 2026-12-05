@@ -13,6 +13,9 @@ export interface M484PhysicalKey {
   factoryUsage: number | null;
 }
 
+/** Knob geometry placeholder plus the six entries reserved by both vendor compilers. */
+export const REDRAGON_K721WRB_ROTARY_SLOTS: readonly number[] = [15, 16, 17, 18, 19, 20, 21];
+
 type KeyGeometry = readonly [index: number, code: string, label: string, usage: number | null,
   x: number, y: number, width?: number, height?: number];
 

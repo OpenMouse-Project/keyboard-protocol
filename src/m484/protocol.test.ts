@@ -1,10 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  decodeM484Capabilities, decodeM484IdentityPage, decodeM484KeySettings, decodeM484Lighting,
+  decodeM484AntiShake, decodeM484Capabilities, decodeM484IdentityPage, decodeM484KeySettings, decodeM484Lighting,
   decodeM484LightingModes, decodeM484TravelLimits, decodeM484TravelSample, encodeM484Request,
   m484MatrixAddress, REDRAGON_K721WRB_LAYOUT,
 } from "./index.ts";
+
+test("the captured global anti-shake reply returns an opaque value", () => {
+  const frame = encodeM484Request([0x21, 0, 0, 0, 2, 0x0a, 3]);
+  assert.equal(decodeM484AntiShake(frame), 3);
+  assert.equal(decodeM484AntiShake(frame.subarray(0, 7)), undefined);
+  for (const prefix of [[0x21, 0, 0, 0, 1, 0], [0x21, 0, 0, 0, 2, 9, 3], [0x21, 0, 0, 1, 2, 0x0a, 3]]) {
+    assert.equal(decodeM484AntiShake(encodeM484Request(prefix)), undefined);
+  }
+});
 
 test("reports have exactly 63 payload bytes and reject overflow or non-bytes", () => {
   const request = encodeM484Request([0x21, 0, 0, 0, 0x18, 5, 2, 2]);
