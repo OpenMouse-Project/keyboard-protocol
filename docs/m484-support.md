@@ -311,6 +311,15 @@ addresses are from the extracted x86 images at their preferred load bases.
 | Advanced serializer at `004b03e0` | Types 1, 2 and 3 build DKS, MT and TGL records with the same 50-byte shape. Windows map links emit `17 <slot> 00 00`. WebHID also repeats the slot in byte 2. Both choose the record using byte 1 of the map entry. This difference is another reason to preserve the entire original entry on restoration. |
 | Macro upload at `0049dc80` and `004b0250` | Local XML supplies key bindings and macro event data. Ten 256-byte slots are sent in up to five chunks of 58, 58, 58, 58 and 24 bytes each. The app supplies the records for a full upload. The generic `19` response is used only as confirmation. |
 
+The macro record builder at `004af530` starts the events after an eight-byte
+header. Both clients use four-byte events containing the output code,
+press/release and event-type nibbles, and a two-byte delay. The Windows
+builder sets the first header byte to zero and uses mouse button values
+1, 4, and 2 for left, middle, and right. WebHID carries a macro identifier
+and reuse bit in that header byte and its parser uses 0, 1, and 2 for those
+buttons. The shared `19` envelope is insufficient to assume that records
+can be exchanged between the two applications byte for byte.
+
 The exact Windows app therefore provides no complete base/Fn, advanced or
 macro snapshot for rollback. Its explicit factory format and ordering offer
 useful wire evidence, while any isolated write and full restoration still
