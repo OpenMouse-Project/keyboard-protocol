@@ -13,7 +13,9 @@ export const M484_COMMAND = {
   lightingModes: 0x0a,
   identity: 0x0d,
   fnMask: 0x0e,
+  keymap: 0x18,
   magnetic: 0x21,
+  advancedKeys: 0x22,
 } as const;
 
 export const M484_MAGNETIC = {

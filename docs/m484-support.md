@@ -118,10 +118,10 @@ bits at offsets 17 and 18.
 | Polling | Polling menu gated by status bit 3, which is clear on this firmware | Reads configured rate despite flag because the model-specific query works. Offers physically tested rates | 8 → 4 kHz persisted across USB reconnect and restored to 8 kHz |
 | Dead zones | Controls gated by status bit 4 | Omitted | Flag clear. Vendor uses `26 00` in both the read routine and the reset UI, so it was not safe to treat as a generic read-write capability |
 | Calibration | General calibration page has separate all-key and per-key paths. Clear per-key bit selects the all-key variant | Omitted | Per-key option not advertised. All-key path has no reversible read-back of original calibration |
-| Base and Fn mappings | Generic editor and per-product browser cache. Fn mask marks keys the Fn editor protects | Fn mask read only | `18 80` and `18 82` were silent in the vendor setup capture and the isolated probe |
+| Base and Fn mappings | Generic editor and per-product browser cache. Default immediately runs Apply and can stop keyboard input | Fn mask read only. Explicit binding restoration is covered by offline tests | `18 80` and `18 82` were silent in the vendor setup capture and the isolated probe. An isolated binding write still needs validation |
 | Rotary knob | Layout code creates a separate knob visual label. The matrix trigger sweep includes a placeholder for its slot | Geometry displayed. Knob excluded from travel editing | Knob turn/push assignment format and writable support are unverified |
 | Macros | Generic editor, browser-local profile data, and ten slot queries `19 80`–`19 89` | Omitted | No slot replies in the vendor initialization capture |
-| DKS, MT, TGL | General advanced editor for magnetic models. It builds 40 slot records, then binds them via the base/Fn map | Omitted | `22 80` returned a zero-length `22` reply without the requested flag in both traces |
+| DKS, MT, TGL | General advanced editor for magnetic models with 40 records referenced from the base/Fn map | No device editing. MT transitions are covered by offline tests | Owner confirmed MT tap B and hold A on X with 150 ms. `22 80` returned an unflagged, zero-length reply in both traces. DKS and TGL remain unverified |
 | SOCD and paired rapid functions | PRCS governed by payload byte 14. RS and RKRT use bits 3 and 4 of byte 18 | Omitted | All three gates were clear |
 | Profiles | Five browser-local profiles. Vendor switches via `21 12` when firmware reports a preset; otherwise it reapplies cached bindings, lighting and triggers | No hardware profile switch or profile import | The active-preset command `21 11` was silent in both traces. Browser-local presets are not evidence of five onboard slots |
 | Analog gamepad | Firmware-gated mode | Omitted | Clear gamepad flag and no gamepad collection on this USB configuration |
@@ -150,6 +150,59 @@ responses with that flag and a slot index, which the captured zero-length
 reply lacks. The calibration handler uses subcommands `0f` and `10` for the
 per-key mode and `08` for all-key mode. Entering calibration is not part of a
 read-only inspection.
+
+### Vendor Default and explicit binding restoration
+
+On `V1_13_00` the owner observed loss of keyboard input after **Default →
+Apply**, including with an ordinary assignment. An earlier reproduction with
+MT also failed. The Default handler in `wmIndex.min.js` updates the display,
+clears the pending key combination, drops the selected index from the active
+layer's override map, and removes that index from the shared macro assignment
+map. For MT it leaves the advanced record in the browser's bank. Default
+then dispatches a click on Apply immediately, with no separate hardware
+reset opcode. The Apply handler persists its browser state and calls
+`setKeyValue`, `setFnKeyValue`, `setMacroValue`, and `setAdvancedKeys` in order.
+
+The mapping serializers in `agreement.min.js` build both 132-entry tables
+from zero-filled buffers, model metadata, and the browser's override maps.
+They write 10 base pages and 10 Fn pages, including holes and their default
+encodings. There are 14 entries per page except the last, which has six.
+The model's X is physical slot 91 (row 4, column 3), page 6, entry 7, at
+payload offset 33. Its factory keyboard-page usage is `1b`. An omitted
+ordinary base override gives `00 00 00 00` at that address. An explicit X
+assignment serializes as `00 1b 00 00`. The rotary path additionally supplies
+fixed entries in six base slots. The serializers have no read-modify-write
+step to preserve raw bytes the browser never read.
+
+With a mock HID device, the downloaded handlers generated 20 keymap, 50
+macro, and 40 advanced output reports for the Default click itself. A
+separate Apply generated a byte-for-byte identical sequence in both the
+ordinary X-to-B and X-to-MT fixtures, which had no macros configured. There
+was no special final commit frame. The macro path waits briefly for each
+acknowledgment and continues after a timeout, while the keymap and advanced
+writers wait for the sends to resolve. None reads back the changed bindings. With macros
+present, the keymap writers can use the previous macro slot indices because
+`setMacroValue` rebuilds that lookup after both planes were sent.
+
+The reset-to-zero encoding, the full-table rewrite, and when the firmware
+makes individual writes active are separate questions. The captured `18`
+reads provide no table data, and the offline comparison cannot identify the
+first write that stops keyboard input or establish whether a second Apply
+is needed on hardware. An explicit factory assignment avoids the zero
+encoding for the target slot. Using the vendor's normal Apply still invokes
+the same whole-table sequence, so its hardware safety remains unverified.
+
+The internal transition tests use an isolated-write simulator. Factory
+restore uses a known model usage on the base layer. Restoring a saved
+ordinary or MT assignment uses the four explicit bytes from the original
+binding. Unknown assignments and the all-zero form are rejected as
+restoration targets. Both layers and the advanced bank must be read back
+in full. MT creation verifies a new record before binding it, MT replacement
+stages a separate record, and removal restores the prior binding with the
+bank untouched. Reclaiming unused records needs separate evidence. A live
+adapter needs complete read-back, exclusive access, and validation that an
+isolated binding write can preserve the other entries. OpenMouse currently
+exposes no M484 keymap or advanced-key writes.
 
 ## Native gamepad and a separate Bridge contribution
 
