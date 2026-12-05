@@ -278,6 +278,67 @@ the tested M82.
 
 ### Windows transport comparison
 
+#### Redragon K721 installer V2.06.02
+
+The official ZIP contains the V2.06.02 installer and a separate updater for
+`7502USHEXYXREHJARGB`. The updater was excluded from inspection. Static
+extraction verified all 122 installer members against their stored SHA-1
+digests. The 32-bit Qt application imports `witmodSdk.dll` for the vendor
+interface. The SDK's built-in USB list includes `0416:7372` and its product
+database includes the exact M82 identifier `7272USZAXNHJHERGB`. The bundled
+layout agrees with the WebHID file on 81 physical slots and usage values.
+Both place Fn at 121. Windows encodes Fn as a special `-10` layout marker.
+The layout's onboard-profile UI flags do not describe device read-back.
+The proprietary installer, extracted files and decompilation remain local.
+
+The exact Windows app opens the HID interface, reads identity, obtains a
+serial with `15`, and uses the serial and layout to open its local XML
+profiles, including base, Fn, Senior Keys, macros and Snap Tap. Its device
+receive dispatcher processes status, lighting, the Fn mask and Hall settings.
+This differs from Redragon WebHID's early `19`, `22` and `18` table queries
+before it reads lighting and Hall settings. Both ultimately use host profile
+data for mappings. The Windows SDK uses `ReadFile` and `WriteFile` for
+normal report traffic. The apparent extra raw `ReadFile` and `WriteFile`
+imports in the application are used for file transfers. The following
+addresses are from the extracted x86 images at their preferred load bases.
+
+| Windows path | Static finding for read-back and preservation |
+| --- | --- |
+| HID serializer at SDK `100083a0` | Internal IDs `17`, `18`, `2a`, `90`, `91`, `92` map to wire `18`, `19`, `22`, `24`, `25`, `26`. Reports are 64 bytes with report ID 1 on the M82 collection. Internal IDs are not HID commands. |
+| Receive dispatcher at `00485c70` | For `18` and `19`, it emits completion signals with no arguments, leaving all reply payload bytes unused. There is no `22` record parser in this dispatcher. It processes `24` status and write acknowledgment, but skips subtype `01`, the web protocol's pair-table reply. |
+| Profile compiler at `0049dc80` | Builds the base and Fn planes from local XML and the product layout, sends them as `18` segments 0 and 2, and writes four-byte entries in 14-entry pages. It places referenced macro and advanced records before the corresponding map pages and fills unused bank slots afterward. It has no read-modify-write pass. |
+| Factory fallback in the Windows compiler | For ordinary physical keys without an XML override, the compiler uses an explicit usage. For X at sparse slot 91 that is `00 1b 00 00`. Holes use zero-filled entries except the model's special rotary slots. This differs from WebHID's ordinary default encoding, but the Windows upload still rewrites both planes and the slot banks. |
+| Advanced serializer at `004b03e0` | Types 1, 2 and 3 build DKS, MT and TGL records with the same 50-byte shape. Windows map links emit `17 <slot> 00 00`. WebHID also repeats the slot in byte 2. Both choose the record using byte 1 of the map entry. This difference is another reason to preserve the entire original entry on restoration. |
+| Macro upload at `0049dc80` and `004b0250` | Local XML supplies key bindings and macro event data. Ten 256-byte slots are sent in up to five chunks of 58, 58, 58, 58 and 24 bytes each. The app supplies the records for a full upload. The generic `19` response is used only as confirmation. |
+
+The exact Windows app therefore provides no complete base/Fn, advanced or
+macro snapshot for rollback. Its explicit factory format and ordering offer
+useful wire evidence, while any isolated write and full restoration still
+need verification. The client's lack of a download path does not rule out
+an undocumented firmware read.
+
+#### Paired-key and Hall commands in Windows
+
+The Windows Snap Tap pane is the same command family as WebHID PRCS. The
+UI gate uses the same status byte at payload offset 14, with a separate
+allowlist for four product IDs that excludes this M82. Windows shows
+last-input, two directional-priority modes and neutral. The explanatory
+copy for directional priority differs between the two clients. Actual
+release behavior still needs hardware evidence. The Windows build does not
+encode RS or RKRT as Senior Keys records. Its lack of those editors leaves
+the corresponding WebHID paths and native support unresolved.
+
+| Operation | Exact Windows evidence, shown without report ID |
+| --- | --- |
+| Snap Tap power query | `24 02 00 00 01 00` at `0049bac0`. WebHID previously sent the same opcode and flag with length byte zero. The Windows parser consumes power at payload 5 and two shortcut usages at 9–10. This is a new read hypothesis for the silent WebHID path. |
+| Snap Tap pairs | The compiler stages two 40-byte pages, each with ten PRCS entries from local Snap Tap XML. This Windows path does not acquire the current pairs from the keyboard. |
+| Switch selection | `25 00 00 00 01 00` at `00484e40` queries the switch catalogue. The response handler reads the count at payload 6 and the IDs from 7. It then asks for switch assignments using flag `02`. The Windows editor consumes the switch-advertisement bit at payload 17, bit 2. |
+| Dead zones | `26 00 00 00 01 00` at `00484f40` is the Windows query when the dead-zone flag is set. Its dispatcher accepts flag 0 and top/bottom pairs in up to five pages. WebHID uses the same opcode and flag with length zero for both read and Reset. The Windows variant has not been sent to this firmware. |
+| Anti-shake | Windows sends `21 00 00 00 18 0a 00` and treats the byte at payload 6 of the response as the setting. The write variant uses selector 1. This control is absent from the bundled WebHID implementation. Support on this firmware has not been established. |
+| Calibration | Windows has selected-key and all-key workflows. The outbound Hall subcommands include `07` and `08`, and the input parser handles calibration progress for `08` and `0f`. The payloads are stateful operations, separate from ordinary per-key settings reads. No calibration request was sent. |
+
+#### Related Womier Windows implementation
+
 The related Womier Windows startup trace reads `0d`, `15` for serial, `07 01`
 and `0a` for lighting, then side lighting, Hall settings, Fn protection and
 sleep. Where the commands overlap, this uses the same 64-byte ID-1 frame as
@@ -300,10 +361,10 @@ adds no PRCS, RS, or RKRT read-back path for this device.
 
 These observations support treating keymap and advanced-bank configuration
 as unavailable for read-modify-write on the observed M82 paths. They cannot
-establish that every firmware entry point is write-only. The official K721
-Windows download must be identified by its supported product, not the shared
-retail name. Differences from WebHID need an exact M82 application or trace
-before they can justify a new device probe. [Redragon software downloads](https://redragon.com/pages/software-download) · [Womier Windows session notes](https://github.com/gtalusan/womier-m68-webhid/blob/main/notes/09-session-flow.md)
+establish that every firmware entry point is write-only. The Windows-format
+read-only diagnostic is limited to the Snap Tap status and switch catalogue
+queries above. It leaves out the ambiguous dead-zone command and every
+calibration or write operation. [Redragon software downloads](https://redragon.com/pages/software-download) · [Womier Windows session notes](https://github.com/gtalusan/womier-m68-webhid/blob/main/notes/09-session-flow.md)
 
 For hardware validation, first capture both mapping planes, the Fn mask,
 and all advanced records with reads. Check any PRCS replies separately.

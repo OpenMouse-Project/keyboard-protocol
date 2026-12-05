@@ -177,7 +177,8 @@ test("allocates and tracks every reference on both layers, then replaces across 
   await executeM484KeymapSteps(device, first.steps);
   assert.deepEqual(m484AdvancedReferences(await read()).get(0), [{ layer: "base", index: 131 }, { layer: "fn", index: 91 }]);
   assert.deepEqual(m484AdvancedReferences(await read()).get(1), [key]);
-  device.state.base.set(first.restorePoint.binding, 96 * 4);
+  // The Windows compiler leaves the third byte zero even for nonzero slots.
+  device.state.base.set([0x17, first.restorePoint.binding[1]!, 0, 0], 96 * 4);
   const before = await read();
   const second = planM484AdvancedAssignment(before, key, tgl, first.restorePoint);
   await executeM484KeymapSteps(device, second.steps);
