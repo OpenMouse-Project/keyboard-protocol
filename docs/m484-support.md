@@ -237,7 +237,8 @@ the same values in both plane iterations for this product. Slots 16 through
 `03 01 00 00` and `03 00 00 00`. The first three match mute, volume down
 and volume up in the vendor action dictionary. The final three are opaque.
 The WebHID Fn serializer has no rotary block. The Windows Fn-plane defaults
-provide no evidence of independently editable encoder actions.
+provide no evidence of independently editable encoder actions. The live
+Fn protection mask marks every slot from 16 through 21 protected.
 The serializers have no read-modify-write
 step to preserve raw bytes the browser never read.
 
