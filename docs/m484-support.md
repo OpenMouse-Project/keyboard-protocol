@@ -339,12 +339,21 @@ the corresponding WebHID paths and native support unresolved.
 
 | Operation | Exact Windows evidence, shown without report ID |
 | --- | --- |
-| Snap Tap power query | `24 02 00 00 01 00` at `0049bac0`. WebHID previously sent the same opcode and flag with length byte zero. The Windows parser consumes power at payload 5 and two shortcut usages at 9–10. This is a new read hypothesis for the silent WebHID path. |
+| Snap Tap power query | `24 02 00 00 01 00` at `0049bac0`. WebHID previously sent the same opcode and flag with length byte zero. The Windows parser consumes power at payload 5 and two shortcut usages at 9–10. |
 | Snap Tap pairs | The compiler stages two 40-byte pages, each with ten PRCS entries from local Snap Tap XML. This Windows path does not acquire the current pairs from the keyboard. |
 | Switch selection | `25 00 00 00 01 00` at `00484e40` queries the switch catalogue. The response handler reads the count at payload 6 and the IDs from 7. It then asks for switch assignments using flag `02`. The Windows editor consumes the switch-advertisement bit at payload 17, bit 2. |
 | Dead zones | `26 00 00 00 01 00` at `00484f40` is the Windows query when the dead-zone flag is set. Its dispatcher accepts flag 0 and top/bottom pairs in up to five pages. WebHID uses the same opcode and flag with length zero for both read and Reset. The Windows variant has not been sent to this firmware. |
 | Anti-shake | Windows sends `21 00 00 00 18 0a 00` and treats the byte at payload 6 of the response as the setting. The write variant uses selector 1. This control is absent from the bundled WebHID implementation. Support on this firmware has not been established. |
 | Calibration | Windows has selected-key and all-key workflows. The outbound Hall subcommands include `07` and `08`, and the input parser handles calibration progress for `08` and `0f`. The payloads are stateful operations, separate from ordinary per-key settings reads. No calibration request was sent. |
+
+The follow-up hidraw capture identified `7272USZAXNHJHERGB` running
+`V1_13_00` before sending the two Windows-format queries. Each had a
+one-second capture window. Neither the Snap Tap power query nor the switch
+catalogue query returned a matching 63-byte ID-1 input report. This confirms
+that the Windows length byte did not recover Snap Tap status and leaves
+switch entries, Snap Tap state, and native support unresolved. The probe did
+not query switch assignments or send any configuration write. Future probes
+need a new command, address, or initialization sequence backed by evidence.
 
 #### Related Womier Windows implementation
 
