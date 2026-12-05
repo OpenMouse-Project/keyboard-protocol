@@ -5,10 +5,10 @@ import {
 } from "./configuration.ts";
 import { decodeM484IdentityPage, type M484Identity } from "./identity.ts";
 import { M484_MATRIX_COLUMNS, m484MatrixAddress } from "./matrix.ts";
-import { canWriteM484Configuration, identifyM484Model, type M484Model } from "./models.ts";
+import { canWriteM484Configuration, identifyM484Model, m484WritableLighting, m484WritablePollingRates, type M484Model } from "./models.ts";
 import { encodeM484Request, M484_COMMAND, M484_MAGNETIC, M484_REPORT_ID } from "./packets.ts";
 import {
-  decodeM484MagneticAck, encodeM484KeyWrite, encodeM484LightingWrite, type M484KeyPatch,
+  decodeM484MagneticAck, encodeM484KeyWrite, encodeM484LightingWrite, patchM484LightingRegister, type M484KeyPatch, type M484LightingPatch,
 } from "./writes.ts";
 
 export interface M484ReportTransport {
@@ -33,6 +33,12 @@ export interface M484Configuration {
   travelLimits: Decoded<typeof decodeM484TravelLimits>;
   pollingRateHz: number | null;
   keys: readonly (M484KeySettings & { index: number })[];
+}
+
+function sameKeySettings(a: M484KeySettings, b: M484KeySettings): boolean {
+  return a.mode === b.mode && a.actuationSteps === b.actuationSteps
+    && a.secondaryActuationSteps === b.secondaryActuationSteps
+    && a.rapidPressSteps === b.rapidPressSteps && a.rapidReleaseSteps === b.rapidReleaseSteps;
 }
 
 /** Serialized exchange on the M484 vendor interface. One session per open handle. */
@@ -141,63 +147,89 @@ export class M484Session {
     );
   }
 
-  /** Patch one physical key and verify the full register returned by the keyboard. */
+  private prepareKeyUpdate(current: M484KeySettings, update: M484KeyPatch, limits: M484Configuration["travelLimits"]): M484KeySettings {
+    if (!isM484WritableTriggerMode(current.mode)) throw new Error("This M484 trigger mode is read-only.");
+    const { actuationSteps, rapidTrigger, rapidPressSteps, rapidReleaseSteps } = update;
+    if (actuationSteps !== undefined && current.actuationSteps !== current.secondaryActuationSteps) {
+      throw new Error("The keyboard reports two distinct actuation fields.");
+    }
+    const mode = rapidTrigger === undefined ? current.mode : rapidTrigger ? M484_TRIGGER_MODE.independent : M484_TRIGGER_MODE.off;
+    if (mode === M484_TRIGGER_MODE.off && (rapidPressSteps !== undefined || rapidReleaseSteps !== undefined)) {
+      throw new RangeError("Enable rapid trigger before changing its thresholds.");
+    }
+    const inRange = (value: number | undefined, min: number, max: number) => value === undefined
+      || (Number.isInteger(value) && value >= min && value <= max);
+    const ranges = m484TriggerRanges(limits);
+    if (!inRange(actuationSteps, ranges.actuationMin, ranges.actuationMax)
+      || !inRange(rapidPressSteps, ranges.rapidMin, ranges.rapidMax)
+      || !inRange(rapidReleaseSteps, ranges.rapidMin, ranges.rapidMax)) {
+      throw new RangeError("M484 thresholds are outside the device's travel range.");
+    }
+    const expected = {
+      mode,
+      actuationSteps: actuationSteps ?? current.actuationSteps,
+      secondaryActuationSteps: actuationSteps ?? current.secondaryActuationSteps,
+      rapidPressSteps: rapidPressSteps ?? current.rapidPressSteps,
+      rapidReleaseSteps: rapidReleaseSteps ?? current.rapidReleaseSteps,
+    };
+    return expected;
+  }
+
   updateKeySettings(index: number, patch: M484KeyPatch): Promise<M484KeySettings> {
-    const update = { ...patch };
-    return this.serialized(async () => {
-      const model = await this.writableModel();
-      if (!model.layout.keys.some(key => key.index === index && key.shape === "key")) {
-        throw new RangeError("The M484 position has no magnetic key settings.");
-      }
-      const capabilities = await this.request([M484_COMMAND.status], decodeM484Capabilities);
-      const limits = await this.readTravelLimits(capabilities);
-      const current = await this.readKey(index);
-      if (!isM484WritableTriggerMode(current.mode)) throw new Error("This M484 trigger mode is read-only.");
-      const { actuationSteps, rapidTrigger, rapidPressSteps, rapidReleaseSteps } = update;
-      if (actuationSteps !== undefined && current.actuationSteps !== current.secondaryActuationSteps) {
-        throw new Error("The keyboard reports two distinct actuation fields.");
-      }
-      const mode = rapidTrigger === undefined ? current.mode : rapidTrigger ? M484_TRIGGER_MODE.independent : M484_TRIGGER_MODE.off;
-      if (mode === M484_TRIGGER_MODE.off && (rapidPressSteps !== undefined || rapidReleaseSteps !== undefined)) {
-        throw new RangeError("Enable rapid trigger before changing its thresholds.");
-      }
-      const inRange = (value: number | undefined, min: number, max: number) => value === undefined
-        || (Number.isInteger(value) && value >= min && value <= max);
-      const ranges = m484TriggerRanges(limits);
-      if (!inRange(actuationSteps, ranges.actuationMin, ranges.actuationMax)
-        || !inRange(rapidPressSteps, ranges.rapidMin, ranges.rapidMax)
-        || !inRange(rapidReleaseSteps, ranges.rapidMin, ranges.rapidMax)) {
-        throw new RangeError("M484 thresholds are outside the device's travel range.");
-      }
-      const expected = {
-        mode,
-        actuationSteps: actuationSteps ?? current.actuationSteps,
-        secondaryActuationSteps: actuationSteps ?? current.secondaryActuationSteps,
-        rapidPressSteps: rapidPressSteps ?? current.rapidPressSteps,
-        rapidReleaseSteps: rapidReleaseSteps ?? current.rapidReleaseSteps,
-      };
-      const packet = encodeM484KeyWrite(index, expected);
-      const matches = (settings: M484KeySettings) => Object.entries(expected)
-        .every(([name, value]) => settings[name as keyof M484KeySettings] === value);
-      if (matches(current)) return current;
-      await this.request(packet, decodeM484MagneticAck);
-      const confirmed = await this.readKey(index);
-      if (!matches(confirmed)) throw new Error(`M484 key ${index} did not confirm the requested settings.`);
-      return confirmed;
+    return this.updateKeysSettings([index], patch).then(([settings]) => {
+      const { index: _, ...fields } = settings!;
+      return fields;
     });
   }
 
-  /** Change main brightness and verify the entire lighting register. */
-  setLightingBrightness(brightness: number): Promise<Decoded<typeof decodeM484Lighting>> {
+  /** Preflight the selection, then apply the patch to each key's own complete record. */
+  updateKeysSettings(indices: readonly number[], patch: M484KeyPatch): Promise<readonly (M484KeySettings & { index: number })[]> {
+    const targets = [...new Set(indices)];
+    const update = { ...patch };
     return this.serialized(async () => {
-      await this.writableModel();
-      const modes = await this.request([M484_COMMAND.lightingModes], decodeM484LightingModes);
-      if (!Number.isInteger(brightness) || brightness < 0 || brightness > modes.maxBrightness) {
-        throw new RangeError("M484 brightness is out of range.");
+      const model = await this.writableModel();
+      if (!targets.length || targets.some(index => !model.layout.keys.some(key => key.index === index && key.shape === "key"))) {
+        throw new RangeError("Choose positions with M484 magnetic key settings.");
       }
+      const capabilities = await this.request([M484_COMMAND.status], decodeM484Capabilities);
+      const limits = await this.readTravelLimits(capabilities);
+      const plans = [];
+      for (const index of targets) {
+        const current = await this.readKey(index);
+        const expected = this.prepareKeyUpdate(current, update, limits);
+        plans.push({ index, expected, changed: !sameKeySettings(expected, current) });
+      }
+      const results = [];
+      for (const { index, expected, changed } of plans) {
+        if (changed) {
+          await this.request(encodeM484KeyWrite(index, expected), decodeM484MagneticAck);
+          const confirmed = await this.readKey(index);
+          if (!sameKeySettings(expected, confirmed)) throw new Error(`M484 key ${index} did not confirm the requested settings.`);
+        }
+        results.push({ ...expected, index });
+      }
+      return results;
+    });
+  }
+
+  setLightingBrightness(brightness: number): Promise<Decoded<typeof decodeM484Lighting>> {
+    return this.updateLighting({ brightness });
+  }
+
+  /** Read, patch only physically verified fields, and confirm the complete main lighting register. */
+  updateLighting(patch: M484LightingPatch): Promise<Decoded<typeof decodeM484Lighting>> {
+    const update = {
+      ...patch,
+      ...(patch.foreground ? { foreground: { ...patch.foreground } } : {}),
+      ...(patch.background ? { background: { ...patch.background } } : {}),
+    };
+    return this.serialized(async () => {
+      const { identity } = await this.identifyDevice();
+      const verified = m484WritableLighting(identity);
+      if (!verified.fields.length) throw new Error("M484 writes require the verified firmware.");
+      const modes = await this.request([M484_COMMAND.lightingModes], decodeM484LightingModes);
       const current = await this.request([M484_COMMAND.lighting, 1], decodeM484Lighting);
-      const expected = current.raw.slice();
-      expected[1] = brightness;
+      const expected = patchM484LightingRegister(current.raw, modes, update, verified.fields, verified.effects);
       const packet = encodeM484LightingWrite(expected);
       const matches = (settings: typeof current) => settings.raw.length === expected.length
         && settings.raw.every((value, index) => value === expected[index]);
@@ -214,18 +246,38 @@ export class M484Session {
     return this.request([M484_COMMAND.magnetic, 0, 0, 0, 1, M484_MAGNETIC.pollingRate], decodeM484PollingRate);
   }
 
-  /** Monitor a physical key until aborted. Wait for this call before releasing the transport. */
-  monitorTravel(index: number, signal: AbortSignal, listener: (sample: M484TravelSample) => void): Promise<void> {
+  /** Apply a physically verified rate code and read it back from the keyboard. */
+  setPollingRate(hz: number): Promise<number> {
+    return this.serialized(async () => {
+      const { identity } = await this.identifyDevice();
+      const supported = m484WritablePollingRates(identity);
+      if (!supported.includes(hz)) throw new RangeError("The M484 polling rate has not been verified for this firmware.");
+      const current = await this.readPollingRate();
+      if (current === hz) return current;
+      if (!supported.includes(current)) throw new Error("The current polling rate cannot be restored by this driver.");
+      await this.request([M484_COMMAND.magnetic, 0, 0, 0, 0, M484_MAGNETIC.pollingRate, 1, hz / 1000]);
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const confirmed = await this.readPollingRate();
+      if (confirmed !== hz) throw new Error("M484 polling rate did not confirm the requested value.");
+      return confirmed;
+    });
+  }
+
+  /** Monitor selected positions until aborted. Wait for this call before releasing the transport. */
+  monitorTravel(indices: number | readonly number[], signal: AbortSignal, listener: (sample: M484TravelSample) => void): Promise<void> {
+    const targets = new Set(typeof indices === "number" ? [indices] : indices);
     return this.serialized(async () => {
       if (signal.aborted) return;
       const model = await this.writableModel();
-      if (!model.layout.keys.some(key => key.index === index && key.shape === "key")) {
-        throw new RangeError("The M484 position has no analog travel.");
+      if (!targets.size || [...targets].some(index => !model.layout.keys.some(key => key.index === index && key.shape === "key"))) {
+        throw new RangeError("Choose positions with M484 analog travel.");
       }
       if (signal.aborted) return;
-      const { row, column } = m484MatrixAddress(index);
       const mask = Array<number>(M484_MATRIX_COLUMNS).fill(0);
-      mask[column] = 1 << row;
+      for (const index of targets) {
+        const { row, column } = m484MatrixAddress(index);
+        mask[column] = (mask[column] ?? 0) | 1 << row;
+      }
       const header = [M484_COMMAND.magnetic, 0, 0, 0, 0x18];
       let detach: (() => void) | undefined;
       const stopped = new Promise<void>(resolve => { this.stopMonitoring = resolve; });
@@ -237,7 +289,7 @@ export class M484Session {
           detach = this.transport.onInputReport((reportId, frame) => {
             if (reportId !== M484_REPORT_ID) return;
             const sample = decodeM484TravelSample(frame);
-            if (sample?.index === index) listener(sample);
+            if (sample && targets.has(sample.index)) listener(sample);
           });
           await stopped;
         }

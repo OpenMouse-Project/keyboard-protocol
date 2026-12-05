@@ -1,3 +1,4 @@
+import type { M484LightingPatch } from "./writes.ts";
 import type { M484Identity } from "./identity.ts";
 import { REDRAGON_K721WRB_LAYOUT } from "./layout.ts";
 
@@ -11,6 +12,9 @@ export const M484_MODELS = [{
   makerCode: "FR",
   product: "7272USZAXNHJHERGB",
   writeFirmware: "V1_13_00",
+  verifiedPollingRates: [4000, 8000],
+  verifiedLightingFields: ["brightness"],
+  verifiedLightingEffects: [],
   layout: REDRAGON_K721WRB_LAYOUT,
 }] as const;
 
@@ -26,4 +30,21 @@ export function identifyM484Model(identity: M484Identity): M484Model | undefined
 /** Firmware range on which the catalog's configuration writes have been verified. */
 export function canWriteM484Configuration(identity: M484Identity): boolean {
   return identifyM484Model(identity)?.writeFirmware === identity.firmware;
+}
+
+
+export function m484WritablePollingRates(identity: M484Identity): readonly number[] {
+  const model = identifyM484Model(identity);
+  return model?.writeFirmware === identity.firmware ? model.verifiedPollingRates : [];
+}
+
+
+export function m484WritableLighting(identity: M484Identity): {
+  fields: readonly (keyof M484LightingPatch)[];
+  effects: readonly number[];
+} {
+  const model = identifyM484Model(identity);
+  return model?.writeFirmware === identity.firmware
+    ? { fields: model.verifiedLightingFields, effects: model.verifiedLightingEffects }
+    : { fields: [], effects: [] };
 }

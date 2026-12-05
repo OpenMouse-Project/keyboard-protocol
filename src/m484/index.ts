@@ -5,4 +5,4 @@ export * from "./layout.ts";
 export * from "./models.ts";
 export * from "./configuration.ts";
 export * from "./session.ts";
-export type { M484KeyPatch } from "./writes.ts";
+export type { M484KeyPatch, M484LightingPatch, M484Rgb } from "./writes.ts";

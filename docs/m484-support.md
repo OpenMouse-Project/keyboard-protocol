@@ -96,22 +96,60 @@ The live travel probe armed only D with `21` subcommand 2 and a column
 mask. Four presses produced 206 samples, reached 40 steps and returned to
 zero. Subcommand 3 acknowledged disarm, and repeating D presses produced
 zero samples afterwards. The complete decoded configuration was identical
-before and after the probe. The app monitors one key at a time and
-disarms when stopping the monitor or closing its session.
+before and after the probe. The app arms the selected slots and disarms
+when stopping the monitor or closing its session.
 
-## Research and support limits
+## Feature matrix for M82 firmware V1_13_00
 
-| Feature | Evidence and remaining work |
-| --- | --- |
-| Linked rapid trigger | The vendor uses mode `0c` for linked sensitivities. The capture has a write and ACK in that mode, but no post-write key read. The driver can display its settings and leaves them read-only. |
-| Polling and dead zones | The latest probe returned 8 kHz using the vendor's selector `01`. Womier uses selector `18` for its Read on different firmware. The Redragon setter uses selector zero and sends `09 01 <code>`. Dead-zone capability is clear. The vendor references `26` for both reading and reset-related UI, so no dead-zone command was sent in the probe. |
-| Lighting writes | Main brightness is verified. Individual effect, colour, speed and power writes have not been independently tested. Side lighting has no advertised effect list on this model. |
-| Base and Fn bindings | The vendor queries `18 80` and `18 82`. Expected pages use a big-endian page index and four bytes per binding, 14 bindings per full page. Both queries were silent in the vendor capture and in the targeted hardware probe. The Fn protection mask does not establish a keymap read path. |
-| Macros | The vendor queries `19 80` through `19 89` and expects slot/offset headers and four-byte events. No replies were captured. |
-| Advanced magnetic actions | The `22 80` request returned an empty `22` reply without the requested flag in both captures. No DKS, MT, TGL, RS or RKRT slots were established. |
-| Profiles | `21` subcommand `11` requests an active preset and `12` sets one in the vendor application; local-storage profiles use a separate path. `11` was silent in both traces. Profile count, switching and persistence remain unverified. |
-| Calibration | The vendor has model-dependent `21` calibration paths. No calibration was attempted. |
-| Rotary knob | Physical position is established. Turn and push bindings and their configurability are unknown. |
+The vendor app is shared by many products. The table distinguishes an actual
+model gate from a visible editor whose hardware path is still unverified.
+The model entry sets `hasLight`. Its status replies set none of the optional
+bits at offsets 17 and 18.
+
+| Feature | Vendor configurator on this product | Driver and OpenMouse | Hardware evidence |
+| --- | --- | --- | --- |
+| Identity and firmware | Product match and firmware display | Read and display | Live identity and reference capture agree |
+| Actuation and independent rapid trigger | Per-key, multiple keys, all-key edits | Single-key and selection edits, using verified one-key writes per target | F2 actuation, enable/disable, press and release validated and restored |
+| Linked rapid trigger | Offers linked thresholds in mode `0c` | Read-only until a linked write is validated | Vendor capture includes mode `0c` and an ACK, but no follow-up read |
+| Live travel | Travel test sends an arm mask, with explicit disarm | Selected keys have live meters | 206 D samples while armed, none after stop. The earlier capture contains 2,607 samples across 16 slots with the full layout armed |
+| Main lighting | Mode list from firmware, brightness, power, speed, direction and colour controls chosen by mode | Named read-back, brightness edit | Physical brightness changed and was restored. Other register fields require their own write validation |
+| Side lighting | Side-effect menu hidden when the device list is empty | Omitted | Side effect list is empty. A generic register reply exists |
+| Per-key RGB | Custom mode inserted in the generic effect list, but custom register reads gated by status bit 1. UI also hides the custom tile when this bit is clear | Omitted | Model has clear custom-lighting flag and no `0x0a` custom effect in its main effect reply |
+| Polling | Polling menu gated by status bit 3, which is clear on this firmware | Reads configured rate despite flag because the model-specific query works. Offers physically tested rates | 8 → 4 kHz persisted across USB reconnect and restored to 8 kHz |
+| Dead zones | Controls gated by status bit 4 | Omitted | Flag clear. Vendor uses `26 00` in both the read routine and the reset UI, so it was not safe to treat as a generic read-write capability |
+| Calibration | General calibration page has separate all-key and per-key paths. Clear per-key bit selects the all-key variant | Omitted | Per-key option not advertised. All-key path has no reversible read-back of original calibration |
+| Base and Fn mappings | Generic editor and per-product browser cache. Fn mask marks keys the Fn editor protects | Fn mask read only | `18 80` and `18 82` were silent in the vendor setup capture and the isolated probe |
+| Rotary knob | Layout code creates a separate knob visual label. The matrix trigger sweep includes a placeholder for its slot | Geometry displayed. Knob excluded from travel editing | Knob turn/push assignment format and writable support are unverified |
+| Macros | Generic editor, browser-local profile data, and ten slot queries `19 80`–`19 89` | Omitted | No slot replies in the vendor initialization capture |
+| DKS, MT, TGL | General advanced editor for magnetic models. It builds 40 slot records, then binds them via the base/Fn map | Omitted | `22 80` returned a zero-length `22` reply without the requested flag in both traces |
+| SOCD and paired rapid functions | PRCS governed by payload byte 14. RS and RKRT use bits 3 and 4 of byte 18 | Omitted | All three gates were clear |
+| Profiles | Five browser-local profiles. Vendor switches via `21 12` when firmware reports a preset; otherwise it reapplies cached bindings, lighting and triggers | No hardware profile switch or profile import | The active-preset command `21 11` was silent in both traces. Browser-local presets are not evidence of five onboard slots |
+| Analog gamepad | Firmware-gated mode | Omitted | Clear gamepad flag and no gamepad collection on this USB configuration |
+
+### Initialization and address variants
+
+After the identity exchange, `wmIndex.min.js` loads the product key layout,
+attaches the HID listener, issues status and the Fn mask, queries macro slots,
+then requests advanced keys and the two mapping planes. Lighting and travel
+reads follow. The preset-index query comes later after constructing the layout.
+The original vendor capture contains these requests on the correct interrupt
+interface, so the silent keymap and macro paths cannot be explained by a
+missing status exchange alone.
+
+The base and Fn requests use byte 1 of `0x18` as plane names `80` and `82`.
+The vendor parser expects matching flags, a big-endian page number in bytes
+2–3, and four-byte entries at byte 5. There are 14 entries per full page and
+10 pages for 132 sparse slots. The vendor **write** path instead sends byte 1
+values 0 and 2, rewriting the complete table. Firmware replies are required
+before OpenMouse can use that path while preserving the original map. The
+vendor's ability to display cached or factory bindings cannot substitute for
+those replies.
+
+The advanced query similarly uses byte 1 `80`. The parser only accepts
+responses with that flag and a slot index, which the captured zero-length
+reply lacks. The calibration handler uses subcommands `0f` and `10` for the
+per-key mode and `08` for all-key mode. Entering calibration is not part of a
+read-only inspection.
 
 ## Native gamepad and a separate Bridge contribution
 

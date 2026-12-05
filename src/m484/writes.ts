@@ -1,4 +1,4 @@
-import { M484_TRIGGER_MODE, type M484KeySettings } from "./configuration.ts";
+import { m484LightingEffectControls, M484_TRIGGER_MODE, type M484KeySettings } from "./configuration.ts";
 import { M484_MATRIX_COLUMNS, m484MatrixAddress } from "./matrix.ts";
 import { M484_COMMAND, matchesM484Reply } from "./packets.ts";
 
@@ -24,6 +24,74 @@ export interface M484KeyPatch {
   rapidTrigger?: boolean;
   rapidPressSteps?: number;
   rapidReleaseSteps?: number;
+}
+
+export interface M484Rgb {
+  r: number;
+  g: number;
+  b: number;
+}
+
+export interface M484LightingPatch {
+  enabled?: boolean;
+  effect?: number;
+  brightness?: number;
+  speed?: number;
+  direction?: number;
+  multicolor?: boolean;
+  foreground?: M484Rgb;
+  background?: M484Rgb;
+}
+
+export function patchM484LightingRegister(
+  register: readonly number[],
+  modes: { effects: readonly number[]; maxSpeed: number; maxBrightness: number },
+  patch: M484LightingPatch,
+  verified: readonly (keyof M484LightingPatch)[],
+  verifiedEffects: readonly number[],
+): number[] {
+  if (Object.keys(patch).some(field => !verified.includes(field as keyof M484LightingPatch))) {
+    throw new Error("The requested lighting field has not been verified for this firmware.");
+  }
+  const bytes = register.slice();
+  const { enabled, effect, brightness, speed, direction, multicolor, foreground, background } = patch;
+  const controls = m484LightingEffectControls(effect ?? bytes[0]!);
+  if (effect !== undefined) {
+    if (!modes.effects.includes(effect) || !verifiedEffects.includes(effect)) {
+      throw new RangeError("The M484 lighting effect is not available for editing.");
+    }
+    bytes[0] = effect;
+  }
+  if (brightness !== undefined) {
+    if (!Number.isInteger(brightness) || brightness < 0 || brightness > modes.maxBrightness) {
+      throw new RangeError("M484 brightness is out of range.");
+    }
+    bytes[1] = brightness;
+  }
+  if (speed !== undefined) {
+    if (!controls.speed || !Number.isInteger(speed) || speed < 0 || speed > modes.maxSpeed) {
+      throw new RangeError("The M484 effect does not accept that speed.");
+    }
+    bytes[2] = speed;
+  }
+  if (foreground !== undefined) {
+    if (!controls.foreground) throw new RangeError("The M484 effect has no foreground colour.");
+    bytes.splice(3, 3, foreground.r, foreground.g, foreground.b);
+  }
+  if (background !== undefined) {
+    if (!controls.background) throw new RangeError("The M484 effect has no background colour.");
+    bytes.splice(6, 3, background.r, background.g, background.b);
+  }
+  if (direction !== undefined) {
+    if (!controls.directions.some(value => value === direction)) throw new RangeError("The M484 effect does not accept that direction.");
+    bytes[9] = direction;
+  }
+  if (multicolor !== undefined) {
+    if (!controls.multicolor) throw new RangeError("The M484 effect has no multicolor option.");
+    bytes[10] = multicolor ? 1 : 0;
+  }
+  if (enabled !== undefined) bytes[11] = enabled ? 0 : 1;
+  return bytes;
 }
 
 export function encodeM484LightingWrite(register: readonly number[]): number[] {

@@ -1,6 +1,6 @@
 import {
   M484_PAYLOAD_SIZE, M484_REPORT_ID, M484_USB_PRODUCT_ID, M484_USAGE, M484_USAGE_PAGE, M484_VENDOR_ID,
-  canWriteM484Configuration, M484Session, type M484Configuration, type M484Identification, type M484KeyPatch, type M484TravelSample,
+  canWriteM484Configuration, M484Session, type M484Configuration, type M484Identification, type M484KeyPatch, type M484LightingPatch, type M484TravelSample,
 } from "../../m484/index.ts";
 import type { KeyboardStatus } from "../keyboard-types.ts";
 
@@ -93,21 +93,33 @@ export class M484HidClient {
     return this.run(() => this.session.readConfiguration());
   }
 
+  updateKeysSettings(indices: readonly number[], patch: M484KeyPatch) {
+    return this.run(() => this.session.updateKeysSettings(indices, patch));
+  }
+
+  setPollingRate(hz: number) {
+    return this.run(() => this.session.setPollingRate(hz));
+  }
+
   updateKeySettings(index: number, patch: M484KeyPatch) {
     return this.run(() => this.session.updateKeySettings(index, patch));
+  }
+
+  updateLighting(patch: M484LightingPatch) {
+    return this.run(() => this.session.updateLighting(patch));
   }
 
   setLightingBrightness(brightness: number) {
     return this.run(() => this.session.setLightingBrightness(brightness));
   }
 
-  async monitorTravel(index: number, signal: AbortSignal, listener: (sample: M484TravelSample) => void): Promise<void> {
+  async monitorTravel(indices: number | readonly number[], signal: AbortSignal, listener: (sample: M484TravelSample) => void): Promise<void> {
     if (this.travel) throw new Error("An M484 travel monitor is already running.");
     await this.identify();
     if (this.closing || signal.aborted) return;
     if (this.travel) throw new Error("An M484 travel monitor is already running.");
     const abort = new AbortController();
-    const finished = this.session.monitorTravel(index, AbortSignal.any([signal, abort.signal]), listener);
+    const finished = this.session.monitorTravel(indices, AbortSignal.any([signal, abort.signal]), listener);
     this.travel = { abort, finished };
     try {
       await finished;

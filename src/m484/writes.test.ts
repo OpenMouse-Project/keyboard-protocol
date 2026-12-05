@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { encodeM484Request as frame, M484Session, type M484ReportTransport } from "./index.ts";
-import { encodeM484KeyWrite, encodeM484LightingWrite } from "./writes.ts";
+import { encodeM484KeyWrite, encodeM484LightingWrite, patchM484LightingRegister } from "./writes.ts";
 
 const original = { mode: 0x0d, actuationSteps: 5, secondaryActuationSteps: 5, rapidPressSteps: 1, rapidReleaseSteps: 2 };
 const lightRegister = [2, 0, 3, 255, 0, 0, 0, 0, 0, 5, 1, 0];
@@ -19,6 +19,9 @@ test("captured D write selects exactly row 3, column 4 and preserves the split t
 class Transport implements M484ReportTransport {
   private listener?: (reportId: number, payload: Uint8Array) => void;
   key = { ...original };
+  anotherKey = { ...original, rapidPressSteps: 3, rapidReleaseSteps: 4 };
+  pollingRate = 8;
+  pollingWrites = 0;
   lighting = lightRegister.slice();
   keyWrites: Uint8Array[] = [];
   lightingWrites: Uint8Array[] = [];
@@ -42,14 +45,29 @@ class Transport implements M484ReportTransport {
     } else if (opcode === 0x21 && sub === 4) {
       reply([0x21, 0, 0, 0, 2, 4, 40]);
     } else if (opcode === 0x21 && sub === 5) {
-      assert.deepEqual([...request.slice(6, 8)], [0, 3]);
-      const { mode, actuationSteps, secondaryActuationSteps, rapidPressSteps, rapidReleaseSteps } = this.key;
+      assert.equal(request[6], 0);
+      assert.ok(request[7] === 2 || request[7] === 3);
+      const { mode, actuationSteps, secondaryActuationSteps, rapidPressSteps, rapidReleaseSteps } =
+        request[7] === 2 ? this.anotherKey : this.key;
       reply([0x21, 0, 0, 0, 4, 5, mode, actuationSteps, secondaryActuationSteps, rapidPressSteps, rapidReleaseSteps]);
+    } else if (opcode === 0x21 && sub === 9) {
+      if (request[4] === 1) reply([0x21, 0, 0, 0, 2, 9, this.pollingRate]);
+      else {
+        this.pollingWrites++;
+        assert.deepEqual([...request.slice(0, 7)], [0x21, 0, 0, 0, 0, 9, 1]);
+        if (!this.ignoreChange) this.pollingRate = request[7]!;
+      }
     } else if (opcode === 0x21) {
       this.keyWrites.push(request);
-      assert.deepEqual([...request.slice(6, 28)], [0, 0, 0, 1, ...Array(18).fill(0)]);
+      const at = request[8] === 1 ? 2 : 3;
+      assert.deepEqual([...request.slice(6, 28)], Array.from({ length: 22 }, (_, col) => col === at ? 1 : 0));
       const [actuationSteps, secondaryActuationSteps, rapidPressSteps, rapidReleaseSteps] = request.slice(28, 32);
-      if (!this.ignoreChange) this.key = { mode: sub!, actuationSteps: actuationSteps!, secondaryActuationSteps: secondaryActuationSteps!, rapidPressSteps: rapidPressSteps!, rapidReleaseSteps: rapidReleaseSteps! };
+      if (!this.ignoreChange) {
+        this[at === 2 ? "anotherKey" : "key"] = {
+          mode: sub!, actuationSteps: actuationSteps!, secondaryActuationSteps: secondaryActuationSteps!,
+          rapidPressSteps: rapidPressSteps!, rapidReleaseSteps: rapidReleaseSteps!,
+        };
+      }
       reply([0x21, 0, 0, 0, 3, 1, 3, 2, 24]);
       reply([0x21, 0, 0, 0, 1, 0]);
     } else if (opcode === 0x0a) {
@@ -78,7 +96,7 @@ test("key updates target one slot and read-modify-write independent thresholds",
   assert.equal((await session.updateKeySettings(3, { rapidTrigger: false })).mode, 0);
   assert.deepEqual(await session.updateKeySettings(3, { actuationSteps: 5, rapidTrigger: true, rapidPressSteps: 1, rapidReleaseSteps: 2 }), original);
   assert.equal(transport.keyWrites.length, 5);
-  await assert.rejects(session.updateKeySettings(15, { actuationSteps: 6 }), /no magnetic key settings/);
+  await assert.rejects(session.updateKeySettings(15, { actuationSteps: 6 }), /choose positions/i);
   await assert.rejects(session.updateKeySettings(3, { rapidReleaseSteps: 50 }), /outside/);
   await assert.rejects(session.updateKeySettings(3, { rapidTrigger: false, rapidReleaseSteps: 2 }), /enable rapid trigger/i);
   transport.key.mode = 0x0c;
@@ -121,4 +139,50 @@ test("writes require the reference firmware", async () => {
   await assert.rejects(session.updateKeySettings(3, { actuationSteps: 6 }), /verified firmware/);
   await assert.rejects(session.setLightingBrightness(1), /verified firmware/);
   assert.equal(transport.keyWrites.length + transport.lightingWrites.length, 0);
+});
+
+
+test("bulk updates preflight every target and preserve independent thresholds for each key", async () => {
+  const transport = new Transport();
+  const session = new M484Session(transport);
+  const updated = await session.updateKeysSettings([2, 3, 2], { actuationSteps: 6 });
+  assert.deepEqual(updated, [
+    { ...original, index: 2, actuationSteps: 6, secondaryActuationSteps: 6, rapidPressSteps: 3, rapidReleaseSteps: 4 },
+    { ...original, index: 3, actuationSteps: 6, secondaryActuationSteps: 6 },
+  ]);
+  assert.equal(transport.keyWrites.length, 2);
+  transport.key.secondaryActuationSteps = 7;
+  await assert.rejects(session.updateKeysSettings([2, 3], { actuationSteps: 9 }), /distinct actuation/);
+  assert.equal(transport.keyWrites.length, 2);
+  assert.equal(transport.anotherKey.actuationSteps, 6);
+});
+
+test("polling verifies the 4 and 8 kHz settings and rejects unverified or unrestorable rates", async () => {
+  const transport = new Transport();
+  const session = new M484Session(transport);
+  assert.equal(await session.setPollingRate(4000), 4000);
+  assert.equal(await session.setPollingRate(8000), 8000);
+  await assert.rejects(session.setPollingRate(1000), /not been verified/);
+  transport.ignoreChange = true;
+  await assert.rejects(session.setPollingRate(4000), /did not confirm/);
+  transport.pollingRate = 2;
+  await assert.rejects(session.setPollingRate(4000), /cannot be restored/);
+  assert.equal(transport.pollingWrites, 3);
+});
+
+
+test("main lighting patches preserve untouched fields and require model and effect support", async () => {
+  const modes = { effects: [0, 2], maxSpeed: 4, maxBrightness: 4 };
+  const full = ["effect", "speed", "direction", "foreground", "background", "multicolor", "enabled"] as const;
+  const changed = patchM484LightingRegister(lightRegister, modes,
+    { speed: 4, direction: 2, foreground: { r: 0, g: 128, b: 255 }, enabled: false }, full, [0, 2]);
+  assert.deepEqual(changed, [2, 0, 4, 0, 128, 255, 0, 0, 0, 2, 1, 1]);
+  assert.deepEqual(lightRegister, [2, 0, 3, 255, 0, 0, 0, 0, 0, 5, 1, 0]);
+  assert.throws(() => patchM484LightingRegister(lightRegister, modes, { effect: 10 }, full, [0, 2]), /not available/);
+  assert.throws(() => patchM484LightingRegister(lightRegister, modes, { effect: 0, speed: 4 }, full, [0, 2]), /does not accept/);
+  assert.throws(() => patchM484LightingRegister(lightRegister, modes, { background: { r: 1, g: 2, b: 3 } }, [], []), /not been verified/);
+  const transport = new Transport();
+  const session = new M484Session(transport);
+  await assert.rejects(session.updateLighting({ enabled: false }), /not been verified/);
+  assert.equal(transport.lightingWrites.length, 0);
 });
