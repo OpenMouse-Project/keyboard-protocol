@@ -96,27 +96,66 @@ keyboard dark even though the register's power flag allowed illumination.
 
 A later hardware batch checked Wave power, speed, direction, colour mode,
 and both RGB colours individually. Each changed register matched in full
-and the original configuration was restored. The driver gates these
-additional fields on the current Wave effect. The batch also wrote and
+and the original configuration was restored. The batch also wrote and
 restored 1 and 2 kHz using the same command as the verified 4 and 8 kHz
 settings. Only the earlier 8 to 4 kHz trial included a reconnect. The rate
 read-back establishes the configured setting.
 
-Eight other lighting effects accepted their effect identifier with the
-other fields preserved from the tested Wave register. The driver allows
-selecting those effects and Wave when the current effect also belongs to
-that set. It verifies the complete new register and restores the snapshot
-if the keyboard returns a changed register that differs from the request.
-Five other effects changed direction, colour mode, or speed in the hardware
-test. The whole-register restoration succeeded in those trials. The driver
-keeps those effect selections disabled pending evidence for the coupled fields.
+All fourteen advertised lighting effects were selected in the hardware
+parity batch or used as its Wave baseline. Eight transitions preserved all
+other bytes. The other five made these changes from the captured Wave register.
+Offsets are relative to the 12-byte lighting register.
+
+| Target | Offset and captured wire value → read-back |
+| --- | --- |
+| Radar (4) | Direction `[9]` 0 → 6 |
+| Static (0) | Colour mode `[10]` 1 → 0 |
+| Aurora (7) | Direction `[9]` 0 → 4 |
+| Striation (15) | Direction `[9]` 0 → 6 |
+| Speed Respond (12) | Speed `[2]` 3 → 2 and direction `[9]` 0 → 2 |
+
+The driver reproduces the captured entry values for the directional
+transitions and checks all twelve returned bytes against the expected
+register. Direction codes above 5 are reset to 0 when switching to an
+effect that uses the ordinary direction codes. A complete register from an
+externally selected effect can be used as the starting state. On an unexpected
+change the driver attempts to restore the previous register and checks it in
+full.
+
+The follow-up RGB batch verified 116 field and transition trials and
+restored the complete readable configuration after each trial. The owner
+also confirmed Radar's visible animation. Power and brightness are available
+in all fourteen effects. Static exposes foreground colour. Speed Respond
+exposes vertical direction, multicolor and both colours. The other animated
+effects expose speed, multicolor and both colours, with direction choices
+for Wave, Radar, Aurora and Striation.
+
+Radar and Striation report directions `6` and `7`. Their write selectors
+are `0` and `1`. Radar uses clockwise and counterclockwise, while
+Striation uses right and left. Wave uses right, left, up, down, outward and
+inward in that order. Aurora uses outward and inward. Speed Respond uses
+up and down. The direction meanings come from the corresponding controls in
+the vendor configurator.
+
+The Overview tab exports a versioned OpenMouse settings file containing
+actuation, rapid trigger, polling rate and the main lighting register.
+Restore uses a fresh device read, matches board, firmware, build and key
+positions, preflights both directions with the verified write paths, and
+reads the resulting configuration back. It can stage carried RGB settings
+through Wave when the saved effect has no editor for those fields. Each
+intermediate register is verified before proceeding. An interrupted restore
+reports whether the original settings could be verified. The owner's hardware
+round trip changed F1 and F2 actuation, polling rate and Radar settings using
+the production restore path, then matched the full readable baseline. The
+separate recovery path was exercised in replay.
 
 The live travel probe armed only D with `21` subcommand 2 and a column
 mask. Four presses produced 206 samples, reached 40 steps and returned to
 zero. Subcommand 3 acknowledged disarm, and repeating D presses produced
 zero samples afterwards. The complete decoded configuration was identical
-before and after the probe. The app arms the selected slots and disarms
-when stopping the monitor or closing its session.
+before and after the probe. The owner also confirmed simultaneous travel
+for multiple selected keys in OpenMouse. The app disarms when stopping the
+monitor or closing its session.
 
 ## Feature matrix for M82 firmware V1_13_00
 
@@ -131,7 +170,7 @@ bits at offsets 17 and 18.
 | Actuation and independent rapid trigger | Per-key, multiple keys, all-key edits | Single-key and selection edits, using verified one-key writes per target | F2 actuation, enable/disable, press and release validated and restored. A separate two-key mask test also passed for equal settings |
 | Linked rapid trigger | Offers linked thresholds in mode `0c` | Toggle linked mode or edit a shared threshold with full record confirmation | A linked-mode write on F1 read back equal press and release thresholds and was restored |
 | Live travel | Travel test sends an arm mask, with explicit disarm | Selected keys have live meters | 206 D samples while armed, none after stop. The earlier capture contains 2,607 samples across 16 slots with the full layout armed |
-| Main lighting | Mode list from firmware, brightness, power, speed, direction and colour controls chosen by mode | Named read-back, nine verified effect selections, brightness edit, and Wave power, speed, direction and colour controls | Brightness was visually confirmed. The Wave fields and eight additional effect changes passed full-register read-back and restoration |
+| Main lighting | Mode list from firmware, brightness, power, speed, direction and colour controls chosen by mode | Fourteen effects and the applicable controls listed above | All 116 trials read back and restored the baseline. Radar animation and brightness were confirmed visually |
 | Side lighting | Side-effect menu hidden when the device list is empty | Omitted | Side effect list is empty. A generic register reply exists |
 | Per-key RGB | Custom mode inserted in the generic effect list, but custom register reads gated by status bit 1. UI also hides the custom tile when this bit is clear | Omitted | Model has clear custom-lighting flag and no `0x0a` custom effect in its main effect reply |
 | Polling | Polling menu gated by status bit 3, which is clear on this firmware | Read and write the configured 1, 2, 4 and 8 kHz rates | All four read back and restored. The 8 → 4 kHz change persisted across USB reconnect |
@@ -142,7 +181,7 @@ bits at offsets 17 and 18.
 | Macros | Generic editor, browser-local profile data, and ten slot queries `19 80`–`19 89` | Omitted | No slot replies in the vendor initialization capture |
 | DKS, MT, TGL | General advanced editor for magnetic models with 40 records referenced from the base/Fn map | Shared codecs and restoration tests for both layers. Device editing is gated | Owner confirmed MT tap B and hold A on X with 150 ms. `22 80` returned an unflagged, zero-length reply in both traces. DKS and TGL remain unverified |
 | SOCD and paired-key functions | PRCS, RS and RKRT use separate capability gates and two command families | Decode advertisements and PRCS reply formats for diagnostics. No controls | Flags clear. The live PRCS power and pair reads were silent. RS and RKRT have no confirmed slot read-back |
-| Profiles | Five browser-local profiles. Vendor switches via `21 12` when firmware reports a preset; otherwise it reapplies cached bindings, lighting and triggers | No hardware profile switch or profile import | The active-preset command `21 11` was silent in both traces. Browser-local presets are not evidence of five onboard slots |
+| Profiles | Five browser-local profiles. Vendor switches via `21 12` when firmware reports a preset; otherwise it reapplies cached bindings, lighting and triggers | Portable OpenMouse files for Hall settings, polling and main lighting | The active-preset command `21 11` was silent in both traces. The hardware profile count is unresolved |
 | Analog gamepad | Firmware-gated mode | Omitted | Clear gamepad flag and no gamepad collection on this USB configuration |
 
 ### Initialization and address variants
@@ -380,9 +419,8 @@ adds no PRCS, RS, or RKRT read-back path for this device.
 These observations support treating keymap and advanced-bank configuration
 as unavailable for read-modify-write on the observed M82 paths. They cannot
 establish that every firmware entry point is write-only. The Windows-format
-read-only diagnostic is limited to the Snap Tap status and switch catalogue
-queries above. It leaves out the ambiguous dead-zone command and every
-calibration or write operation. [Redragon software downloads](https://redragon.com/pages/software-download) · [Womier Windows session notes](https://github.com/gtalusan/womier-m68-webhid/blob/main/notes/09-session-flow.md)
+read-only diagnostic has a separate option for the untried anti-shake query.
+Dead-zone and calibration remain outside these diagnostics. [Redragon software downloads](https://redragon.com/pages/software-download) · [Womier Windows session notes](https://github.com/gtalusan/womier-m68-webhid/blob/main/notes/09-session-flow.md)
 
 For hardware validation, first capture both mapping planes, the Fn mask,
 and all advanced records with reads. Check any PRCS replies separately.

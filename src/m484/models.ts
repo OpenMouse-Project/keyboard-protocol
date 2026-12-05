@@ -1,3 +1,4 @@
+import { m484LightingEffectControls } from "./configuration.ts";
 import type { M484LightingPatch } from "./writes.ts";
 import type { M484Identity } from "./identity.ts";
 import { REDRAGON_K721WRB_LAYOUT } from "./layout.ts";
@@ -13,9 +14,8 @@ export const M484_MODELS = [{
   product: "7272USZAXNHJHERGB",
   writeFirmware: "V1_13_00",
   verifiedPollingRates: [1000, 2000, 4000, 8000],
-  verifiedLightingFields: ["brightness"],
-  verifiedLightingFieldsByEffect: { 2: ["enabled", "speed", "direction", "multicolor", "foreground", "background"] },
-  verifiedLightingEffects: [1, 2, 3, 6, 8, 9, 11, 14, 16],
+  // Every vendor control for these effects passed the V1_13_00 hardware batch.
+  verifiedLightingEffects: [0, 1, 2, 3, 4, 6, 7, 8, 9, 11, 12, 14, 15, 16],
   layout: REDRAGON_K721WRB_LAYOUT,
 }] as const;
 
@@ -46,10 +46,16 @@ export function m484WritableLighting(identity: M484Identity, effect?: number): {
 } {
   const model = identifyM484Model(identity);
   if (model?.writeFirmware !== identity.firmware) return { fields: [], effects: [] };
-  const byEffect: Partial<Record<number, readonly (keyof M484LightingPatch)[]>> = model.verifiedLightingFieldsByEffect;
   const effects: readonly number[] = model.verifiedLightingEffects;
-  const effectFields = effect === undefined ? [] : byEffect[effect] ?? [];
-  const fields: (keyof M484LightingPatch)[] = [...model.verifiedLightingFields, ...effectFields];
-  if (effect !== undefined && effects.includes(effect)) fields.push("effect");
+  const fields: (keyof M484LightingPatch)[] = ["effect"];
+  if (effect !== undefined && effects.includes(effect)) {
+    const { speed, directions, multicolor, foreground, background } = m484LightingEffectControls(effect);
+    fields.push("enabled", "brightness");
+    if (speed) fields.push("speed");
+    if (directions.length) fields.push("direction");
+    if (multicolor) fields.push("multicolor");
+    if (foreground) fields.push("foreground");
+    if (background) fields.push("background");
+  }
   return { fields, effects };
 }

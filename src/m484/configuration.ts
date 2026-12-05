@@ -9,14 +9,14 @@ export function isM484WritableTriggerMode(mode: number): boolean {
 }
 
 const WAVE_DIRECTIONS = [0, 1, 2, 3, 4, 5] as const;
-const HORIZONTAL_DIRECTIONS = [0, 1] as const;
+const EXTENDED_DIRECTIONS = [6, 7] as const;
 const VERTICAL_DIRECTIONS = [2, 3] as const;
 const RADIAL_DIRECTIONS = [4, 5] as const;
 
 /** Per-effect affordances used by the Redragon configurator. */
 export function m484LightingEffectControls(effect: number) {
   const directions = effect === 2 ? WAVE_DIRECTIONS
-    : effect === 4 || effect === 15 ? HORIZONTAL_DIRECTIONS
+    : effect === 4 || effect === 15 ? EXTENDED_DIRECTIONS
     : effect === 7 ? RADIAL_DIRECTIONS
     : effect === 12 ? VERTICAL_DIRECTIONS : [];
   const speed = [1, 2, 3, 4, 6, 7, 8, 9, 11, 14, 15, 16].includes(effect);

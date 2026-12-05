@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { encodeM484Request as frame, M484Session, type M484ReportTransport } from "./index.ts";
+import {
+  encodeM484Request as frame, M484Session, m484LightingEffectControls, m484WritableLighting, type M484ReportTransport,
+} from "./index.ts";
 import { encodeM484KeyWrite, encodeM484LightingWrite, patchM484LightingRegister } from "./writes.ts";
 
 const original = { mode: 0x0d, actuationSteps: 5, secondaryActuationSteps: 5, rapidPressSteps: 1, rapidReleaseSteps: 2 };
@@ -23,7 +25,7 @@ class Transport implements M484ReportTransport {
   pollingRate = 8;
   pollingWrites = 0;
   lighting = lightRegister.slice();
-  normalizeEffect?: number;
+  corruptEffect?: number;
   keyWrites: Uint8Array[] = [];
   lightingWrites: Uint8Array[] = [];
   ignoreChange = false;
@@ -72,14 +74,22 @@ class Transport implements M484ReportTransport {
       reply([0x21, 0, 0, 0, 3, 1, 3, 2, 24]);
       reply([0x21, 0, 0, 0, 1, 0]);
     } else if (opcode === 0x0a) {
-      reply([0x0a, 0, 0, 0, 9, 0, 1, 2, 3, 4, 0xa5, 0x5a, 4, 4]);
+      reply([0x0a, 0, 0, 0, 18, 2, 1, 3, 9, 4, 0, 14, 15, 6, 7, 11, 12, 16, 8, 0xa5, 0x5a, 4, 4]);
     } else if (opcode === 7 && request[1] === 1) {
       reply([7, 0, 0, 0, 12, ...this.lighting]);
     } else if (opcode === 7) {
       this.lightingWrites.push(request);
       if (!this.ignoreChange) {
         this.lighting = [...request.slice(5, 17)];
-        if (this.lighting[0] === this.normalizeEffect) this.lighting[9] = 6;
+        const [effect] = this.lighting;
+        if (effect === 0) this.lighting[10] = 0;
+        if ((effect === 4 || effect === 15) && this.lighting[9]! < 2) this.lighting[9]! += 6;
+        if (effect === 7 && this.lighting[9] === 0) this.lighting[9] = 4;
+        if (effect === 12 && this.lighting[9] === 0) {
+          this.lighting[2] = 2;
+          this.lighting[9] = 2;
+        }
+        if (effect === this.corruptEffect) this.lighting[3] ^= 0xff;
       }
     } else {
       assert.fail(`unexpected opcode ${opcode}`);
@@ -228,32 +238,99 @@ test("the verified firmware can write and restore Wave parameters through read-b
   assert.equal(transport.lightingWrites.length, 7);
 });
 
-test("Wave verification does not authorize edits to the same parameters in other effects", async () => {
+test("the verified firmware exposes exactly the hardware-tested controls for all 14 effects", async () => {
+  const { identity } = await new M484Session(new Transport()).identify();
+  const common = ["effect", "enabled", "brightness"];
+  const colors = ["multicolor", "foreground", "background"];
+  const animated = [...common, "speed", ...colors];
+  const full = [...animated, "direction"];
+  const matrix = {
+    0: [common.concat("foreground"), []],
+    1: [animated, []],
+    2: [full, [0, 1, 2, 3, 4, 5]],
+    3: [animated, []],
+    4: [full, [6, 7]],
+    6: [animated, []],
+    7: [full, [4, 5]],
+    8: [animated, []],
+    9: [animated, []],
+    11: [animated, []],
+    12: [[...common, ...colors, "direction"], [2, 3]],
+    14: [animated, []],
+    15: [full, [6, 7]],
+    16: [animated, []],
+  } as const;
+  for (const [mode, [fields, directions]] of Object.entries(matrix)) {
+    const effect = Number(mode);
+    const writable = m484WritableLighting(identity, effect);
+    assert.deepEqual(writable.effects, Object.keys(matrix).map(Number));
+    assert.deepEqual([...writable.fields].sort(), [...fields].sort(), `fields for effect ${effect}`);
+    assert.deepEqual(m484LightingEffectControls(effect).directions, directions, `directions for effect ${effect}`);
+  }
+  assert.deepEqual(m484WritableLighting(identity, 10).fields, ["effect"]);
+  assert.deepEqual(m484WritableLighting({ ...identity, firmware: "V1_14_00" }, 4), { fields: [], effects: [] });
+});
+
+test("lighting rejects fields outside the current effect's controls before sending a write", async () => {
   const transport = new Transport();
-  transport.lighting[0] = 4;
+  transport.lighting[0] = 0;
+  transport.lighting[10] = 0;
   const session = new M484Session(transport);
-  await assert.rejects(session.updateLighting({ enabled: false }), /not been verified/);
   await assert.rejects(session.updateLighting({ direction: 0 }), /not been verified/);
+  await assert.rejects(session.updateLighting({ speed: 2 }), /not been verified/);
+  await assert.rejects(session.updateLighting({ background: { r: 0, g: 0, b: 0 } }), /not been verified/);
   assert.equal(transport.lightingWrites.length, 0);
   assert.equal((await session.setLightingBrightness(1)).brightness, 1);
 });
 
-test("verified lighting modes can switch without changing the other fields", async () => {
+test("Radar and Striation translate stored directions for edits and rollback", async () => {
+  for (const effect of [4, 15]) {
+    const transport = new Transport();
+    transport.lighting[0] = effect;
+    transport.lighting[9] = 6;
+    const session = new M484Session(transport);
+    assert.equal((await session.updateLighting({ direction: 7 })).direction, 7);
+    assert.equal(transport.lightingWrites.at(-1)?.[14], 1);
+    assert.equal((await session.updateLighting({ direction: 6 })).direction, 6);
+    assert.equal(transport.lightingWrites.at(-1)?.[14], 0);
+    await assert.rejects(session.updateLighting({ direction: 1 }), /does not accept/);
+    await session.updateLighting({ direction: 7 });
+    const original = transport.lighting.slice();
+    transport.corruptEffect = 2;
+    await assert.rejects(session.updateLighting({ effect: 2 }), /original lighting restored/i);
+    assert.deepEqual(transport.lighting, original);
+    assert.equal(transport.lightingWrites.at(-1)?.[14], 1);
+  }
+});
+
+test("lighting effect selection verifies captured normalization and supports leaving an external mode", async () => {
   const transport = new Transport();
   transport.lighting[9] = 0;
   const start = transport.lighting.slice();
   const session = new M484Session(transport);
-  assert.deepEqual((await session.updateLighting({ effect: 3 })).raw, [3, ...start.slice(1)]);
-  await assert.rejects(session.updateLighting({ effect: 4 }), /not available/);
+  const changes = [
+    { effect: 4, fields: { 9: 6 } },
+    { effect: 0, fields: { 10: 0 } },
+    { effect: 7, fields: { 9: 4 } },
+    { effect: 15, fields: { 9: 6 } },
+    { effect: 12, fields: { 2: 2, 9: 2 } },
+    ...[1, 3, 6, 8, 9, 11, 14, 16].map(effect => ({ effect, fields: {} })),
+  ];
+  for (const { effect, fields } of changes) {
+    transport.lighting = start.slice();
+    assert.deepEqual((await session.updateLighting({ effect })).raw, Object.assign([effect, ...start.slice(1)], fields));
+    assert.deepEqual(transport.lightingWrites.at(-1), frame([7, 0, 0, 0, 14, effect, ...start.slice(1)]));
+  }
+  transport.lighting = [10, ...start.slice(1, 9), 6, ...start.slice(10)];
   assert.deepEqual((await session.updateLighting({ effect: 2 })).raw, start);
-  assert.equal(transport.lightingWrites.length, 2);
+  await assert.rejects(session.updateLighting({ effect: 10 }), /not available/);
 });
 
 test("if an effect changes an unrelated register field, restore and verify the original lighting", async () => {
   const transport = new Transport();
-  transport.normalizeEffect = 3;
+  transport.corruptEffect = 4;
   const session = new M484Session(transport);
-  await assert.rejects(session.updateLighting({ effect: 3 }), /original lighting restored/i);
+  await assert.rejects(session.updateLighting({ effect: 4 }), /original lighting restored/i);
   assert.deepEqual(transport.lighting, lightRegister);
   assert.deepEqual(transport.lightingWrites[1], frame([7, 0, 0, 0, 14, ...lightRegister]));
   assert.equal(transport.lightingWrites.length, 2);
