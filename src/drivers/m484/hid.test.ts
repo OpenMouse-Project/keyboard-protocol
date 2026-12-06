@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createM484ManagedKeymap, encodeM484ManagedKeymap, m484FactoryKeymap, encodeM484Request as frame, M484Session, type M484ReportTransport } from "../../m484/index.ts";
+import { addM484ManagedRapidSwitch, createM484ManagedKeymap, encodeM484ManagedKeymap, m484FactoryKeymap, encodeM484Request as frame, M484Session, type M484ReportTransport } from "../../m484/index.ts";
 import { createSupportedClient } from "../registry.ts";
 import { M484HidClient } from "./hid.ts";
 
@@ -288,5 +288,20 @@ test("anti-shake experimental edit reads the original value and confirms the can
     [0x21,0,0,0,0x18,0x0a,1,4], [0x21,0,0,0,0x18,0x0a,1,3],
   ]);
   assert.equal(device.sent.filter(isMapWrite).length, 0);
+  await client.close();
+});
+
+test("RS images require a distinct authorization before any managed write", async () => {
+  const device = managedUploadDevice();
+  const client = new M484HidClient(device.asHid());
+  const { identity } = await client.readIdentity();
+  const clean = createM484ManagedKeymap(identity, m484FactoryKeymap(identity)!.base);
+  const pair = addM484ManagedRapidSwitch(clean, 68, 70);
+  await assert.rejects(client.applyManagedKeymap(pair, "replace-both-maps-and-banks"), /explicit authorization/);
+  assert.equal(device.sent.filter(isMapWrite).length, 0);
+  assert.equal(client.faulted, false);
+  const result = await client.applyManagedKeymap(pair, "replace-with-experimental-rapid-switch");
+  assert.equal(result.verification, "submitted-not-readback");
+  assert.equal(device.sent.filter(isMapWrite).length, 110);
   await client.close();
 });
