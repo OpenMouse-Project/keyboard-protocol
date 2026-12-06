@@ -11,7 +11,7 @@ export {
   isM484KeymapReferenceBuild, m484FactoryKeymap, encodeM484OrdinaryBinding, m484KeymapBinding, withM484KeymapBinding,
   encodeM484KeymapPage, type M484OrdinaryAction, type M484KeymapLayer,
 } from "./keymap-pages.ts";
-export type { M484KeyPatch, M484LightingPatch, M484Rgb } from "./writes.ts";
+export { planM484KeyUpdate, planM484LightingUpdate, type M484KeyPatch, type M484LightingPatch, type M484Rgb } from "./writes.ts";
 export * from "./managed-keymap.ts";
 export { M484_MACRO_EVENT_LIMIT, type M484MacroEvent } from "./managed-macro.ts";
 export * from "./raw-hall.ts";

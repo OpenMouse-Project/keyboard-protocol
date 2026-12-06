@@ -176,7 +176,8 @@ The owner-supplied capture contains 178 output and 2,777 input reports, all ID 1
 with 63-byte payloads. Register and transport tests exercise compact examples from
 it. A live Linux hidraw session matched the reference values. The owner's
 write and travel results are summarized above. Raw reports and validation
-artifacts are kept outside the repository. Firmware update and reset commands were outside the original capture validation scope. Later hardware calibration and managed upload trials are described below.
+artifacts are kept outside the repository. Firmware update and factory reset
+commands were outside the original capture validation scope.
 
 
 See [the reverse-engineering notebook](m484-research.md) in the source

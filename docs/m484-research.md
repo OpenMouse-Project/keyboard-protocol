@@ -2,72 +2,6 @@
 
 Historical experiments, including failed and superseded approaches. For the current supported contract, see [m484-support.md](m484-support.md). This notebook is not included in the npm package.
 
-The catalog entry covers retail **Redragon K721WRB** for the Redragon web database's
-**M82**, OEM `fengrun_redragon`, product `7272USZAXNHJHERGB`. The reference
-capture identifies board `M484`, hardware code `22`, class `KB`, and maker
-code `FR`. It reports firmware `V1_13_00`, built August 19, 2024 at 13:42:28.
-The database also calls products under `2e3c:c365` with identifiers
-`7502USHEXYXK721JCARGB` and `7502USHEXYXAK721JCARGB` **K721WRB-RGB-M**. They
-are distinct hardware and have no catalog entries here. Other M82 and
-`0416:7372` products have no catalog entries either.
-
-## Transport and addressing
-
-Use USB interface 2, vendor HID collection `ff1b:91`. Its input and output
-reports are ID `01` and contain 63 bytes each. A native HID handle passes the
-ID as the first byte of the 64-byte frame. WebHID passes the ID separately.
-Interrupt IN is `83` and OUT is `04`. Discover the interface by descriptor.
-Configuration uses input and output reports.
-
-Offsets here start at the first **payload** byte. Byte 0 is the opcode,
-1 is an operation or bank flag, and 2–3 form a big-endian page or sequence
-number when used. Byte 4 is often the body length. For magnetic commands it
-can be a selector in the request, or a legacy format byte in the reply.
-The rest of the report is zero padded on short requests.
-
-The driver checks the descriptor, sends a single `0d` identification request,
-and collects both pages. The catalog matches board, hardware, class, maker and
-product. Name and USB ID are insufficient. Configuration writes and native
-sensor operations additionally require the exact verified firmware version
-and build timestamp. A different build is not implicitly writable. Each request installs its input
-listener before sending and uses a one-second deadline for send and receive.
-The capture's 82 per-key queries answered in 0.4–3.8 ms. Requests are serialized
-because there is no transaction ID. In particular, per-key settings replies
-carry no matrix address. A timeout ends the session to prevent a late answer
-from being assigned to another key. Opcode, header, format and subcommand
-filter unrelated reports.
-
-The matrix has 6 rows by 22 columns. Convert the sparse index into row
-`floor(index / 22)` and column `index % 22`. Geometry is model-specific.
-Escape is slot 0, W 46, A 68, S 69, D 70, Enter 80, Fn 121 and the rotary
-knob 15. Factory keyboard-page usages describe keys and the layout describes
-their physical positions. Current logical bindings would have to come from a
-keymap read. The vendor queries the knob's trigger slot during its sweep, but
-the reply looks like a placeholder and gives no rotary behavior.
-
-## Capture-backed read operations
-
-| Payload prefix | Reply and interpretation |
-| --- | --- |
-| `0d 00 00 00 00` | Pages 0 and 1, each with length `32` hex. Data starts at 5. Page 0 contains six comma-separated fields ending in product and firmware. Page 1 begins with build date and time. Both are ASCII, ending at the first NUL. |
-| `01` | Heartbeat and status. Nominal length 6 in the capture. The vendor also checks fixed offsets 17 and 18 for extension flags, which were both zero. Offset 17 bits 0–4 are per-key calibration, custom lighting, switch selection, polling rate and dead zones. Offset 18 bit 0 selects high-precision units and bit 2 advertises native gamepad support. |
-| `0a`, `02` | Main and side lighting effect lists. The declared body ends in `a5 5a`, maximum speed, maximum brightness. The side list was empty. |
-| `07 01`, `08 01` | Main and side lighting registers. Body of 12 bytes starts at 5. Effect, brightness, speed, foreground RGB, background RGB, direction, colour mode, power. Power byte 0 enables lighting. Numeric brightness and speed are device steps. The side read did return a register in the capture. The driver requires a nonempty side effect list before offering side lighting. |
-| `0e` | Fn protection mask. 22 column bytes, each holding six row bits. The vendor uses set bits to mark positions that cannot be remapped on the Fn layer. The mask conveys neither current bindings nor a layer count. |
-| `21 00 00 00 18 04` | With reply byte 4 equal to 2, maximum steps are low at payload 6 and high at 9. Unit code at 7 uses 10 when encoded as zero, divided by 100 or 1000 depending on high precision. Minimum at 10 can be unspecified (zero). The capture gives 40 steps of 0.1 mm. |
-| `21 00 00 00 18 05 <row> <col>` | With reply byte 4 equal to 4, mode at 6 and four unsigned 16-bit values with split low/high bytes at 7/11, 8/12, 9/13, 10/14. Values are actuation, second actuation field, rapid press and rapid release. The capture has identical first and second actuation fields. The vendor uses modes 0 (rapid trigger off), `0c` and `0d` (rapid trigger on), and displays the press and release values separately. |
-| `21 00 00 00 01 09` | Polling query. Reply `21 00 00 00 02 09 08` reports a configured 8 kHz. The setting is in kHz at byte 6. |
-| `21 00 00 00 18 0a 00` | Global anti-shake query. One matching ID-1 reply began `21 00 00 00 02 0a 03`. Byte 6 contains the setting value. Range 0–7 and writes verified; see Anti-shake control below. Physical units are not established. |
-| asynchronous `21 00 00 00 03 01` | Row and column at 6 and 7, with little-endian travel at 8–9 in the reported travel units. This family produced 2,607 frames in the capture, with a peak of 40 steps. A generic capture ACK was `21 00 00 00 01 00`. |
-
-Reference read-back includes main effect 2, brightness step 0, speed step 3,
-red foreground, black background, and **W/A/S/D** at 0.1 mm actuation with
-0.1 mm press and 0.3 mm release sensitivity. Escape and Enter reported
-0.5 mm actuation with 0.1 mm press and 0.2 mm release. All 81 key records and
-the other decoded fields matched a fresh Linux hidraw session. The hardware
-probe then read **8 kHz** using the vendor query despite the clear polling
-flag. The driver queries this firmware on that evidence. The reported rate is
-the configured value. It is not a measurement of keyboard interrupt delivery.
 
 ## Hardware-verified writes and monitoring
 
@@ -169,36 +103,8 @@ before and after the probe. The owner also confirmed simultaneous travel
 for multiple selected keys in OpenMouse. The app disarms when stopping the
 monitor or closing its session.
 
-## Feature matrix for M82 firmware V1_13_00 (current support)
 
-The vendor app is shared by many products. The table distinguishes an actual
-model gate from a visible editor whose hardware path is still unverified.
-The model entry sets `hasLight`. Its status replies set none of the optional
-bits at offsets 17 and 18.
-
-| Feature | Vendor configurator on this product | Driver and OpenMouse | Hardware evidence |
-| --- | --- | --- | --- |
-| Identity and firmware | Product match and firmware display | Read and display | Live identity and reference capture agree |
-| Actuation and independent rapid trigger | Per-key, multiple keys, all-key edits | Single-key and selection edits, using verified one-key writes per target | F2 actuation, enable/disable, press and release validated and restored. A separate two-key mask test also passed for equal settings |
-| Linked rapid trigger | Offers linked thresholds in mode `0c` | Toggle linked mode or edit a shared threshold with full record confirmation | A linked-mode write on F1 read back equal press and release thresholds and was restored |
-| Live travel | Travel test sends an arm mask, with explicit disarm | Selected keys have live meters | 206 D samples while armed, none after stop. The earlier capture contains 2,607 samples across 16 slots with the full layout armed |
-| Main lighting | Mode list from firmware, brightness, power, speed, direction and colour controls chosen by mode | Fourteen effects and the applicable controls listed above | All 116 trials read back and restored the baseline. Radar animation and brightness were confirmed visually |
-| Side lighting | Side-effect menu hidden when the device list is empty | Omitted | Side effect list is empty. A generic register reply exists |
-| Per-key RGB | Custom mode inserted in the generic effect list, but custom register reads gated by status bit 1. UI also hides the custom tile when this bit is clear | Omitted | Model has clear custom-lighting flag and no `0x0a` custom effect in its main effect reply |
-| Polling | Polling menu gated by status bit 3, which is clear on this firmware | Read and write the configured 1, 2, 4 and 8 kHz rates | All four read back and restored. The 8 → 4 kHz change persisted across USB reconnect |
-| Dead zones | Controls gated by status bit 4 | Omitted | Flag clear. Vendor uses `26 00` in both the read routine and the reset UI, so it was not safe to treat as a generic read-write capability |
-| Calibration | General calibration page has separate all-key and per-key paths. Clear per-key bit selects the all-key variant | Native all-key calibration in Advanced, with explicit confirmation and progress | 81/81 positions and terminal completion confirmed. Coefficient readback, rollback and accuracy are unverified |
-| Base and Fn mappings | Generic editor and per-product browser cache. Default immediately runs Apply and can stop keyboard input | Host-managed complete image with Fn protection mask and recovery journal | No onboard map readback. Full 110-report uploads retained tested base and ordinary Fn remaps across USB reconnection |
-| Rotary knob | Geometry 15, with reserved records at sparse slots 16–21 | Media-mode press and rotation in the managed image | Isolated page writes reverted; full managed upload retained F13 press. Mouse wheel output in both directions verified by owner, including reconnect |
-| Anti-shake | Windows names a global one-byte setting and uses distinct read and write selectors | Verified integer control 0–7 | Writes to 0 and 7, readback, restoration to 3 and persistence of 7 verified |
-| Macros | Generic editor, browser-local profile data, and ten slot queries `19 80`–`19 89` | Managed play-once keyboard macros | No slot readback. Tested macro assignment survived a full OpenMouse upload and reconnect; advanced Fn assignments unverified |
-| DKS, MT, TGL | General advanced editor for magnetic models with 40 records referenced from the base/Fn map | Managed single-key advanced assignments; DKS taps only | Tested base DKS, MT and TGL persisted through OpenMouse upload and reconnect. Advanced Fn behavior unverified; no bank readback |
-| SOCD and paired-key functions | PRCS, RS and RKRT use separate capability gates and two command families | RS encoder and recovery support; no RS installation when the advertisement is clear. PRCS and RKRT omitted | Reference flags clear; PRCS reads silent. Unsupported RS trial suppressed A/D input until removed |
-| Profiles | Five browser-local profiles. Vendor switches via `21 12` when firmware reports a preset; otherwise it reapplies cached bindings, lighting and triggers | Portable OpenMouse files for Hall settings, polling and main lighting | The active-preset command `21 11` was silent in both traces. The hardware profile count is unresolved |
-| Analog gamepad | Firmware-gated mode | Omitted | Clear gamepad flag and no gamepad collection on this USB configuration |
-| Raw Hall diagnostics | Separate sensor stream | Read-only capture with bounded per-key statistics in Advanced | Native capture confirmed six ordered rows per nominal millisecond; WebHID integration still requires regression testing |
-
-The following reverse-engineering sections preserve the chronology of earlier trials. Statements about then-unverified operations are superseded by the current support matrix and subsequent reference-build results.
+## Historical protocol investigations
 
 ### Initialization and address variants
 
