@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createM484ManagedKeymap, encodeM484ManagedKeymap, parseM484ManagedKeymap, editM484ManagedAssignment, readM484ManagedSpecial, validateM484ManagedTravel } from "./managed-keymap.ts";
+import { createM484ManagedKeymap, encodeM484ManagedKeymap, parseM484ManagedKeymap, editM484ManagedAssignment, readM484ManagedSpecial, validateM484ManagedTravel, addM484ManagedRapidSwitch, readM484ManagedRapidSwitch, removeM484ManagedRapidSwitch, hasM484ManagedRapidSwitch } from "./managed-keymap.ts";
 import { encodeM484OrdinaryBinding, m484FactoryKeymap, withM484KeymapBinding } from "./keymap-pages.ts";
 import { planM484CleanKeymapTrial } from "./keymap-upload.ts";
 import { encodeM484ManagedMacro, decodeM484ManagedMacro } from "./managed-macro.ts";
@@ -123,4 +123,22 @@ test("macro records require balanced keyboard events and reject unknown headers"
   assert.throws(() => editM484ManagedAssignment(draft, 13, { kind: "macro", events }), /ten/);
   draft = editM484ManagedAssignment(draft, 2, "factory");
   assert.doesNotThrow(() => editM484ManagedAssignment(draft, 13, { kind: "macro", events }));
+});
+
+test("RS owns exactly two factory keys and leaves existing macro and rotary records intact", () => {
+  let draft = editM484ManagedAssignment(image(), 16, { kind: "keyboard", usage: 0x68 });
+  draft = editM484ManagedAssignment(draft, 69, { kind: "macro", events: [{ usage: 4, pressed: true, delayMs: 50 }, { usage: 4, pressed: false, delayMs: 0 }] });
+  const pair = addM484ManagedRapidSwitch(draft, 68, 70);
+  assert.equal(hasM484ManagedRapidSwitch(pair), true);
+  assert.deepEqual(pair.base.slice(68*4,69*4), [0x17,0,0,0]);
+  assert.deepEqual(pair.base.slice(70*4,71*4), [0x17,0,0,0]);
+  assert.deepEqual(pair.advanced[0]!.slice(0,13), [4,0,4,0,0,3,2,0,7,0,0,3,4]);
+  assert.deepEqual(readM484ManagedRapidSwitch(pair,70), readM484ManagedRapidSwitch(pair,68));
+  assert.equal(readM484ManagedSpecial(pair,68), undefined);
+  assert.deepEqual(pair.macros,draft.macros);
+  assert.throws(() => editM484ManagedAssignment(pair,68,"factory"), /complete/);
+  assert.throws(() => addM484ManagedRapidSwitch(draft,68,69), /default/);
+  assert.throws(() => parseM484ManagedKeymap({...pair, base:[...withM484KeymapBinding(Uint8Array.from(pair.base),70,Uint8Array.of(0,7,0,0))]},identity), /Incomplete/);
+  assert.deepEqual(removeM484ManagedRapidSwitch(pair,70),draft);
+  assert.deepEqual(encodeM484ManagedKeymap(pair,identity)[70]!.slice(5,18),Uint8Array.from(pair.advanced[0]!.slice(0,13)));
 });

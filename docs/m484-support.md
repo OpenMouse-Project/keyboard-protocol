@@ -602,3 +602,13 @@ an OpenMouse upload. This verifies the tested assignments on the reference
 firmware, not every possible action, threshold, macro timing or removal path.
 Rotation remapping, mouse actions, unsupported playback modes and advanced
 record types still need separate validation.
+
+### Experimental Rapid Switch
+
+The complete managed image now supports one RS record shared by exactly two
+physical keys, using the existing type-04 codec. Both keys must initially
+have default bindings; removal restores both together and clears their shared
+slot. The exact K721WRB reference build does not advertise RS, so submission
+requires separate experimental authorization. This is not hardware-confirmed
+support; behavior, depth priority, persistence and removal need physical
+validation. PRCS/SOCD remains gated because power and table reads are silent.

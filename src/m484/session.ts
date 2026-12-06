@@ -13,7 +13,7 @@ import {
   planM484LightingRestore, planM484LightingUpdate, sameM484Register, type M484KeyPatch, type M484LightingPatch,
 } from "./writes.ts";
 
-import { encodeM484ManagedKeymap, parseM484ManagedKeymap, validateM484ManagedTravel, type M484ManagedKeymap } from "./managed-keymap.ts";
+import { encodeM484ManagedKeymap, parseM484ManagedKeymap, validateM484ManagedTravel, hasM484ManagedRapidSwitch, type M484ManagedKeymap } from "./managed-keymap.ts";
 import { uploadM484ManagedReports } from "./managed-upload.ts";
 
 export interface M484ReportTransport {
@@ -344,10 +344,13 @@ export class M484Session {
   }
 
   /** Explicit whole-image replacement. Transport success is not keymap readback. */
-  async applyManagedKeymap(input: M484ManagedKeymap, authorization: "replace-both-maps-and-banks") {
-    if (authorization !== "replace-both-maps-and-banks") throw new Error("Explicit M484 replacement authorization required.");
+  async applyManagedKeymap(input: M484ManagedKeymap, authorization: "replace-both-maps-and-banks" | "replace-with-experimental-rapid-switch") {
+    if (authorization !== "replace-both-maps-and-banks" && authorization !== "replace-with-experimental-rapid-switch") throw new Error("Explicit M484 replacement authorization required.");
     // Copy/validate before queuing so edits cannot race a waiting operation.
     const image = parseM484ManagedKeymap(input, input.identity);
+    if (hasM484ManagedRapidSwitch(image) && authorization !== "replace-with-experimental-rapid-switch") {
+      throw new Error("Experimental Rapid Switch requires explicit authorization.");
+    }
     return this.serialized(async () => {
       const { identity } = await this.identifyDevice();
       const frames = encodeM484ManagedKeymap(image, identity);

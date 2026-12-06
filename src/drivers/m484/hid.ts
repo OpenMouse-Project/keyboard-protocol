@@ -94,7 +94,7 @@ export class M484HidClient {
     return this.run(() => this.session.readConfiguration());
   }
 
-  applyManagedKeymap(image: M484ManagedKeymap, authorization: "replace-both-maps-and-banks") {
+  applyManagedKeymap(image: M484ManagedKeymap, authorization: "replace-both-maps-and-banks" | "replace-with-experimental-rapid-switch") {
     return this.run(() => this.session.applyManagedKeymap(image, authorization));
   }
 
