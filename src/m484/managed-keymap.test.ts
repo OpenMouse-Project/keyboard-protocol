@@ -164,7 +164,7 @@ test("base and Fn assignments share banks without aliasing, including the same p
   const macro = {kind:"macro",events} as const;
   const mt = {kind:"mt",tapUsage:13,holdUsage:14,holdMs:150} as const;
   const tgl = {kind:"tgl",usage:20} as const;
-  const dks = {kind:"dks",thresholdsMm:[0.2,3.6,3.6,0.2],actions:[{usage:13,steps:[1,0,0,0]}]} as const;
+  const dks = {kind:"dks",thresholdsMm:[0.2,3.6,3.6,0.2],actions:[{usage:13,steps:[1,0,0,0]},null,null,null]} as const;
   let draft = editM484ManagedAssignment(clean,68,macro);
   draft = editM484ManagedFn(draft,68,macro,[]);
   draft = editM484ManagedAssignment(draft,69,mt);
