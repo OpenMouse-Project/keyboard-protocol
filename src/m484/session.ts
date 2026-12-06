@@ -13,7 +13,7 @@ import {
   planM484LightingRestore, planM484LightingUpdate, sameM484Register, type M484KeyPatch, type M484LightingPatch,
 } from "./writes.ts";
 
-import { encodeM484ManagedKeymap, parseM484ManagedKeymap, validateM484ManagedTravel, hasM484ManagedRapidSwitch, type M484ManagedKeymap } from "./managed-keymap.ts";
+import { encodeM484ManagedKeymap, parseM484ManagedKeymap, validateM484ManagedTravel, validateM484ManagedFn, hasM484ManagedRapidSwitch, type M484ManagedKeymap } from "./managed-keymap.ts";
 import { decodeM484CalibrationReport, m484CalibrationRequest, type M484CalibrationReport } from "./calibration.ts";
 import { assembleM484DeadZones, M484_DEAD_ZONE_QUERY, type M484DeadZoneProbe } from "./dead-zones.ts";
 import { uploadM484ManagedReports } from "./managed-upload.ts";
@@ -478,6 +478,7 @@ export class M484Session {
       const frames = encodeM484ManagedKeymap(image, identity);
       const before = await this.readConfigurationNow();
       const limits = before.travelLimits;
+      validateM484ManagedFn(image, before.fnMask);
       validateM484ManagedTravel(image, (limits.minimumReportedSteps ?? 1) * limits.stepMm, limits.maximumSteps * limits.stepMm);
       const antiShake = await this.readAntiShakeNow();
       try {

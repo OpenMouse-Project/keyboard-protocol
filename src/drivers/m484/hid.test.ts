@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addM484ManagedRapidSwitch, createM484ManagedKeymap, encodeM484ManagedKeymap, m484FactoryKeymap, encodeM484Request as frame, M484Session, type M484ReportTransport } from "../../m484/index.ts";
+import { editM484ManagedFn, addM484ManagedRapidSwitch, createM484ManagedKeymap, encodeM484ManagedKeymap, m484FactoryKeymap, encodeM484Request as frame, M484Session, type M484ReportTransport } from "../../m484/index.ts";
 import { createSupportedClient } from "../registry.ts";
 import { M484HidClient } from "./hid.ts";
 
@@ -312,5 +312,17 @@ test("RS images require a distinct authorization before any managed write", asyn
   const result = await client.applyManagedKeymap(pair, "replace-with-experimental-rapid-switch");
   assert.equal(result.verification, "submitted-not-readback");
   assert.equal(device.sent.filter(isMapWrite).length, 110);
+  await client.close();
+});
+
+test("Fn mask is checked against the live keyboard before any upload", async () => {
+  const device = managedUploadDevice();
+  const client = new M484HidClient(device.asHid());
+  const { identity } = await client.readIdentity();
+  const clean = createM484ManagedKeymap(identity, m484FactoryKeymap(identity)!.base);
+  const blocked = editM484ManagedFn(clean,0,{kind:"keyboard",usage:0x68},[]);
+  await assert.rejects(client.applyManagedKeymap(blocked,"replace-both-maps-and-banks"),/protected/);
+  assert.equal(device.sent.filter(isMapWrite).length,0);
+  assert.equal(client.faulted,false);
   await client.close();
 });

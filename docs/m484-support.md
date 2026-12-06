@@ -656,3 +656,14 @@ permission to write. The probe sends only the Windows query, captures opcode
 The capability flag remains clear on the reference model. No table write or
 zero-length reset is implemented. An unadvertised query cannot guarantee that
 unknown firmware state was unchanged.
+
+### Ordinary Fn overrides (experimental)
+
+The managed image now permits canonical ordinary overrides on physical keys
+with a factory keyboard usage. Zero restores the no-custom-override encoding;
+this is not a readback of the built-in Fn shortcuts. Fn, rotary slots, holes and
+advanced/macro tags remain excluded. Every live upload validates the entire Fn
+plane against a freshly read protection mask before sending any of the 110
+reports. The host editor also checks the displayed mask. Fn override behavior
+and persistence require hardware validation. No dead-zone writes were added:
+the Windows-format query returned zero frames, with readable settings unchanged.

@@ -74,7 +74,7 @@ function advancedRecord(bytes: Uint8Array): PhysicalAdvanced | M484DepthPriority
   return value;
 }
 
-/** Require a complete canonical managed image. Fn overrides are not supported. */
+/** Require a complete canonical managed image. Fn supports ordinary overrides only. */
 export function parseM484ManagedKeymap(input: unknown, identity: M484Identity): M484ManagedKeymap {
   const factory = m484FactoryKeymap(identity);
   if (!factory || !record(input) || input.format !== FORMAT || input.source !== "host-managed") {
@@ -88,7 +88,13 @@ export function parseM484ManagedKeymap(input: unknown, identity: M484Identity): 
   const fn = bytes(input.fn, M484_KEYMAP_PLANE_SIZE);
   const macros = bank(input.macros, 10, 256);
   const advanced = bank(input.advanced, M484_ADVANCED_SLOT_COUNT, M484_ADVANCED_RECORD_SIZE);
-  if (fn.some(Boolean)) throw new Error("Nonempty M484 Fn overrides are not supported.");
+  const fnPlane = Uint8Array.from(fn);
+  for (let index = 0; index < fn.length / 4; index++) {
+    const binding = m484KeymapBinding(fnPlane, index);
+    if (!binding.some(Boolean)) continue;
+    if (!physical.has(index)) throw new Error("A reserved M484 Fn position was changed.");
+    checkOrdinary(binding);
+  }
   const macroRefs = new Set<number>();
   const advancedRefs = new Map<number, number[]>();
   const plane = Uint8Array.from(base);
@@ -137,6 +143,24 @@ export function createM484ManagedKeymap(identity: M484Identity, base: Uint8Array
     macros: Array.from({ length: 10 }, () => Array<number>(256).fill(0)),
     advanced: Array.from({ length: M484_ADVANCED_SLOT_COUNT }, () => Array<number>(M484_ADVANCED_RECORD_SIZE).fill(0)),
   }, identity);
+}
+
+/** Zero means no custom Fn override, not a readback of the built-in shortcut. */
+export function validateM484ManagedFn(image: M484ManagedKeymap, protectedIndices: readonly number[]): void {
+  const fn = Uint8Array.from(image.fn);
+  for (const index of protectedIndices) {
+    if (m484KeymapBinding(fn, index).some(Boolean)) throw new Error("A protected M484 Fn position was changed.");
+  }
+}
+
+export function editM484ManagedFn(input: M484ManagedKeymap, index: number,
+  assignment: M484OrdinaryAction | "factory", protectedIndices: readonly number[]): M484ManagedKeymap {
+  const image = parseM484ManagedKeymap(input, input.identity);
+  if (!physical.has(index) || protectedIndices.includes(index)) throw new Error("A reserved or protected M484 Fn position was changed.");
+  const binding = assignment === "factory" ? new Uint8Array(4) : encodeM484OrdinaryBinding(assignment);
+  const next = parseM484ManagedKeymap({ ...image, fn: [...withM484KeymapBinding(Uint8Array.from(image.fn), index, binding)] }, image.identity);
+  validateM484ManagedFn(next, protectedIndices);
+  return next;
 }
 
 export function encodeM484ManagedKeymap(input: M484ManagedKeymap, identity: M484Identity): Uint8Array<ArrayBuffer>[] {

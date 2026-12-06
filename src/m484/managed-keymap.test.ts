@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createM484ManagedKeymap, encodeM484ManagedKeymap, parseM484ManagedKeymap, editM484ManagedAssignment, readM484ManagedSpecial, validateM484ManagedTravel, addM484ManagedRapidSwitch, readM484ManagedRapidSwitch, removeM484ManagedRapidSwitch, hasM484ManagedRapidSwitch } from "./managed-keymap.ts";
+import { createM484ManagedKeymap, encodeM484ManagedKeymap, parseM484ManagedKeymap, editM484ManagedAssignment, readM484ManagedSpecial, validateM484ManagedTravel, addM484ManagedRapidSwitch, readM484ManagedRapidSwitch, removeM484ManagedRapidSwitch, hasM484ManagedRapidSwitch, editM484ManagedFn, validateM484ManagedFn } from "./managed-keymap.ts";
 import { encodeM484OrdinaryBinding, m484FactoryKeymap, withM484KeymapBinding } from "./keymap-pages.ts";
 import { planM484CleanKeymapTrial } from "./keymap-upload.ts";
 import { encodeM484ManagedMacro, decodeM484ManagedMacro } from "./managed-macro.ts";
@@ -30,7 +30,7 @@ test("rejects incomplete, reserved, sparse, foreign and unsupported images", () 
   assert.throws(() => parseM484ManagedKeymap({ ...clean, base: [...base].map((v, i) => i === 57 ? 0 : v) }, identity));
   assert.throws(() => createM484ManagedKeymap(identity, withM484KeymapBinding(base, 121, Uint8Array.of(0, 4, 0, 0))), /reserved/);
   assert.throws(() => createM484ManagedKeymap(identity, withM484KeymapBinding(base, 90, Uint8Array.of(0x17, 0, 0, 0))), /Unsupported/);
-  assert.throws(() => parseM484ManagedKeymap({ ...clean, fn: clean.fn.map((v, i) => i === 1 ? 4 : v) }, identity), /Nonempty/);
+  assert.throws(() => parseM484ManagedKeymap({ ...clean, fn: clean.fn.map((v, i) => i === 5 ? 4 : v) }, identity), /reserved/);
   assert.throws(() => parseM484ManagedKeymap({ ...clean, macros: clean.macros.slice(1) }, identity), /Incomplete/);
   assert.throws(() => parseM484ManagedKeymap(clean, { ...identity, build: "other" }));
 });
@@ -141,4 +141,19 @@ test("RS owns exactly two factory keys and leaves existing macro and rotary reco
   assert.throws(() => parseM484ManagedKeymap({...pair, base:[...withM484KeymapBinding(Uint8Array.from(pair.base),70,Uint8Array.of(0,7,0,0))]},identity), /Incomplete/);
   assert.deepEqual(removeM484ManagedRapidSwitch(pair,70),draft);
   assert.deepEqual(encodeM484ManagedKeymap(pair,identity)[70]!.slice(5,18),Uint8Array.from(pair.advanced[0]!.slice(0,13)));
+});
+
+test("ordinary Fn override preserves the base and banks and encodes the Fn plane", () => {
+  const clean = image();
+  const draft = editM484ManagedFn(clean, 68, { kind: "keyboard", usage: 0x68 }, [0,121]);
+  assert.deepEqual(draft.base, clean.base);
+  assert.deepEqual(draft.macros, clean.macros);
+  assert.deepEqual(draft.advanced, clean.advanced);
+  assert.deepEqual(draft.fn.slice(68*4,69*4), [0,0x68,0,0]);
+  assert.equal(encodeM484ManagedKeymap(draft,identity)[14]![5+12*4+1],0x68);
+  assert.deepEqual(editM484ManagedFn(draft,68,"factory",[0,121]),clean);
+  assert.throws(()=>validateM484ManagedFn(draft,[68]),/protected/);
+  assert.throws(()=>editM484ManagedFn(clean,0,{kind:"keyboard",usage:4},[0]),/protected/);
+  assert.throws(()=>editM484ManagedFn(clean,121,{kind:"keyboard",usage:4},[]),/reserved/);
+  assert.throws(()=>parseM484ManagedKeymap({...draft,fn:[...withM484KeymapBinding(Uint8Array.from(draft.fn),68,Uint8Array.of(0x17,0,0,0))]},identity),/Unsupported/);
 });
