@@ -208,13 +208,13 @@ test("close disarms an active travel stream before releasing the WebHID handle",
   assert.equal(device.opened, false);
 });
 
-function managedUploadDevice({ failAt = -1, drift = false } = {}) {
+function managedUploadDevice({ failAt = -1, drift = false, advertisedRs = false } = {}) {
   let writes = 0;
   let antiShake = 3;
   return new Device([collection], (device, request) => {
     switch (request[0]) {
       case 13: device.emit(IDENTITY); device.emit(BUILD); return;
-      case 1: device.emit(HEARTBEAT); return;
+      case 1: { const reply = HEARTBEAT.slice(); if (advertisedRs) reply[18] = 8; device.emit(reply); return; }
       case 0x0e: device.emit(frame([0x0e, 0, 0, 0, 22, 1])); return;
       case 0x0a: device.emit(frame([0x0a, 0, 0, 0, 5, 2, 0xa5, 0x5a, 4, 4])); return;
       case 2: device.emit(frame([2, 0, 0, 0, 4, 0xa5, 0x5a, 4, 4])); return;
@@ -300,8 +300,8 @@ test("anti-shake experimental edit reads the original value and confirms the can
   await client.close();
 });
 
-test("RS images require a distinct authorization before any managed write", async () => {
-  const device = managedUploadDevice();
+test("RS images require advertised support and distinct authorization before any managed write", async () => {
+  const device = managedUploadDevice({ advertisedRs: true });
   const client = new M484HidClient(device.asHid());
   const { identity } = await client.readIdentity();
   const clean = createM484ManagedKeymap(identity, m484FactoryKeymap(identity)!.base);
@@ -324,5 +324,17 @@ test("Fn mask is checked against the live keyboard before any upload", async () 
   await assert.rejects(client.applyManagedKeymap(blocked,"replace-both-maps-and-banks"),/protected/);
   assert.equal(device.sent.filter(isMapWrite).length,0);
   assert.equal(client.faulted,false);
+  await client.close();
+});
+
+test("RS capability gate prevents writes even with experimental authorization", async () => {
+  const device = managedUploadDevice();
+  const client = new M484HidClient(device.asHid());
+  const { identity } = await client.readIdentity();
+  const clean = createM484ManagedKeymap(identity, m484FactoryKeymap(identity)!.base);
+  const pair = addM484ManagedRapidSwitch(clean, 68, 70);
+  await assert.rejects(client.applyManagedKeymap(pair, "replace-with-experimental-rapid-switch"), /not advertised/);
+  assert.equal(device.sent.filter(isMapWrite).length, 0);
+  assert.equal(client.faulted, false);
   await client.close();
 });

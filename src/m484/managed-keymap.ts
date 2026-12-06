@@ -2,7 +2,7 @@ import type { M484Identity } from "./identity.ts";
 import {
   encodeM484KeymapPage, encodeM484OrdinaryBinding, m484FactoryKeymap, m484KeymapBinding,
   K721WRB_ROTARY_ACTIONS, M484_KEYMAP_PAGE_COUNT, M484_KEYMAP_PLANE_SIZE, withM484KeymapBinding,
-  type M484OrdinaryAction,
+  type M484OrdinaryAction, type M484KeymapLayer,
 } from "./keymap-pages.ts";
 import { REDRAGON_K721WRB_LAYOUT } from "./layout.ts";
 import { encodeM484MacroSlot } from "./macro.ts";
@@ -74,7 +74,7 @@ function advancedRecord(bytes: Uint8Array): PhysicalAdvanced | M484DepthPriority
   return value;
 }
 
-/** Require a complete canonical managed image. Fn supports ordinary overrides only. */
+/** Require a complete canonical managed image. Both planes share assignment banks. */
 export function parseM484ManagedKeymap(input: unknown, identity: M484Identity): M484ManagedKeymap {
   const factory = m484FactoryKeymap(identity);
   if (!factory || !record(input) || input.format !== FORMAT || input.source !== "host-managed") {
@@ -88,19 +88,17 @@ export function parseM484ManagedKeymap(input: unknown, identity: M484Identity): 
   const fn = bytes(input.fn, M484_KEYMAP_PLANE_SIZE);
   const macros = bank(input.macros, 10, 256);
   const advanced = bank(input.advanced, M484_ADVANCED_SLOT_COUNT, M484_ADVANCED_RECORD_SIZE);
-  const fnPlane = Uint8Array.from(fn);
-  for (let index = 0; index < fn.length / 4; index++) {
-    const binding = m484KeymapBinding(fnPlane, index);
-    if (!binding.some(Boolean)) continue;
-    if (!physical.has(index)) throw new Error("A reserved M484 Fn position was changed.");
-    checkOrdinary(binding);
-  }
   const macroRefs = new Set<number>();
   const advancedRefs = new Map<number, number[]>();
-  const plane = Uint8Array.from(base);
-  for (let index = 0; index < base.length / 4; index++) {
-    const binding = m484KeymapBinding(plane, index);
-    if (editable.has(index)) {
+  for (const layer of ["base", "fn"] as const) {
+    const plane = Uint8Array.from(layer === "base" ? base : fn);
+    for (let index = 0; index < base.length / 4; index++) {
+      const binding = m484KeymapBinding(plane, index);
+      if (layer === "fn" && !binding.some(Boolean)) continue;
+      if (!(layer === "base" ? editable.has(index) : physical.has(index))) {
+        if (layer === "fn" || !equal(binding, m484KeymapBinding(factory.base, index))) throw new Error("A reserved M484 position was changed.");
+        continue;
+      }
       const [tag, code, slot, flags] = binding;
       if (tag === 0x10) {
         if (physical.get(index) !== code || flags !== 0 || !macros[slot!] || macroRefs.has(slot!)) {
@@ -115,13 +113,12 @@ export function parseM484ManagedKeymap(input: unknown, identity: M484Identity): 
         const assignment = advancedRecord(Uint8Array.from(advanced[slot!]!));
         const owners = advancedRefs.get(slot!) ?? [];
         if (assignment.kind === "rs") {
-          if (!assignment.keys.every(key => physical.get(key.index) === key.usage)
+          if (layer !== "base" || !assignment.keys.every(key => physical.get(key.index) === key.usage)
             || !assignment.keys.some(key => key.index === index) || owners.length >= 2) throw new Error("Invalid M484 Rapid Switch pair.");
         } else if (owners.length) throw new Error("Invalid or shared M484 advanced binding.");
         advancedRefs.set(slot!, [...owners, index]);
       } else checkOrdinary(binding);
     }
-    else if (!equal(binding, m484KeymapBinding(factory.base, index))) throw new Error("A reserved M484 position was changed.");
   }
   for (const [slot, owners] of advancedRefs) {
     const assignment = advancedRecord(Uint8Array.from(advanced[slot]!));
@@ -154,11 +151,8 @@ export function validateM484ManagedFn(image: M484ManagedKeymap, protectedIndices
 }
 
 export function editM484ManagedFn(input: M484ManagedKeymap, index: number,
-  assignment: M484OrdinaryAction | "factory", protectedIndices: readonly number[]): M484ManagedKeymap {
-  const image = parseM484ManagedKeymap(input, input.identity);
-  if (!physical.has(index) || protectedIndices.includes(index)) throw new Error("A reserved or protected M484 Fn position was changed.");
-  const binding = assignment === "factory" ? new Uint8Array(4) : encodeM484OrdinaryBinding(assignment);
-  const next = parseM484ManagedKeymap({ ...image, fn: [...withM484KeymapBinding(Uint8Array.from(image.fn), index, binding)] }, image.identity);
+  assignment: M484ManagedAssignment | "factory", protectedIndices: readonly number[]): M484ManagedKeymap {
+  const next = editManagedLayer(input, "fn", index, assignment, protectedIndices);
   validateM484ManagedFn(next, protectedIndices);
   return next;
 }
@@ -180,10 +174,17 @@ export function encodeM484ManagedKeymap(input: M484ManagedKeymap, identity: M484
  */
 export function editM484ManagedAssignment(input: M484ManagedKeymap, index: number,
   assignment: M484ManagedAssignment | "factory"): M484ManagedKeymap {
+  return editManagedLayer(input, "base", index, assignment, []);
+}
+
+function editManagedLayer(input: M484ManagedKeymap, layer: M484KeymapLayer, index: number,
+  assignment: M484ManagedAssignment | "factory", protectedIndices: readonly number[]): M484ManagedKeymap {
   const image = parseM484ManagedKeymap(input, input.identity);
-  if (!editable.has(index)) throw new Error("Reserved M484 position.");
+  if (layer === "fn" ? !physical.has(index) || protectedIndices.includes(index) : !editable.has(index)) {
+    throw new Error("A reserved or protected M484 position was changed.");
+  }
   const factory = m484FactoryKeymap(image.identity)!;
-  const plane = Uint8Array.from(image.base);
+  const plane = Uint8Array.from(image[layer]);
   const old = m484KeymapBinding(plane, index);
   const macros = image.macros.map(slot => [...slot]);
   const advanced = image.advanced.map(slot => [...slot]);
@@ -193,7 +194,7 @@ export function editM484ManagedAssignment(input: M484ManagedKeymap, index: numbe
     advanced[old[1]!] = Array<number>(M484_ADVANCED_RECORD_SIZE).fill(0);
   }
   let binding: Uint8Array;
-  if (assignment === "factory") binding = m484KeymapBinding(factory.base, index);
+  if (assignment === "factory") binding = layer === "fn" ? new Uint8Array(4) : m484KeymapBinding(factory.base, index);
   else if (assignment.kind === "macro") {
     const usage = physical.get(index);
     if (usage === undefined) throw new Error("M484 macros require a physical key.");
@@ -208,13 +209,13 @@ export function editM484ManagedAssignment(input: M484ManagedKeymap, index: numbe
     advanced[slot] = [...encodeM484AdvancedRecord(assignment)];
     binding = Uint8Array.of(0x17, slot, slot, 0);
   } else binding = encodeM484OrdinaryBinding(assignment);
-  return parseM484ManagedKeymap({ ...image, base: [...withM484KeymapBinding(plane, index, binding)], macros, advanced }, image.identity);
+  return parseM484ManagedKeymap({ ...image, [layer]: [...withM484KeymapBinding(plane, index, binding)], macros, advanced }, image.identity);
 }
 
-export function readM484ManagedSpecial(input: M484ManagedKeymap, index: number):
+export function readM484ManagedSpecial(input: M484ManagedKeymap, index: number, layer: M484KeymapLayer = "base"):
   PhysicalAdvanced | { kind: "macro"; events: readonly M484MacroEvent[] } | undefined {
   const image = parseM484ManagedKeymap(input, input.identity);
-  const binding = m484KeymapBinding(Uint8Array.from(image.base), index);
+  const binding = m484KeymapBinding(Uint8Array.from(image[layer]), index);
   if (binding[0] === 0x10) return { kind: "macro", events: decodeM484ManagedMacro(binding[2]!, Uint8Array.from(image.macros[binding[2]!]!)) };
   if (binding[0] === 0x17) {
     const value = advancedRecord(Uint8Array.from(image.advanced[binding[1]!]!));

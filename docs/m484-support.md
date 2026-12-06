@@ -667,3 +667,16 @@ plane against a freshly read protection mask before sending any of the 110
 reports. The host editor also checks the displayed mask. Fn override behavior
 and persistence require hardware validation. No dead-zone writes were added:
 the Windows-format query returned zero frames, with readable settings unchanged.
+
+### Shared assignment banks and RS capability gate
+
+Owner confirmed Fn+K mapped to F13 and survived USB reconnection. In a separate
+RS trial, A and D stopped producing ordinary input after installing a pair;
+removing the pair restored both keys. The live uploader now rejects RS images
+when the advertised RS bit is clear, even with experimental authorization.
+The offline codec still accepts previous RS images so users can remove pairs
+and recover without losing unrelated assignments. Ordinary, macro, MT, TGL
+and DKS bindings now use the same host editor and bank allocator on both layers.
+Each macro or single-key advanced slot has exactly one owner across the two
+planes; RS remains base-only. Fn special execution and persistence are not yet
+validated on hardware. No additional device commands or upload stages are used.

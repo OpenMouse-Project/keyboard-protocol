@@ -157,3 +157,46 @@ test("ordinary Fn override preserves the base and banks and encodes the Fn plane
   assert.throws(()=>editM484ManagedFn(clean,121,{kind:"keyboard",usage:4},[]),/reserved/);
   assert.throws(()=>parseM484ManagedKeymap({...draft,fn:[...withM484KeymapBinding(Uint8Array.from(draft.fn),68,Uint8Array.of(0x17,0,0,0))]},identity),/Unsupported/);
 });
+
+test("base and Fn assignments share banks without aliasing, including the same physical key", () => {
+  const clean = image();
+  const events = [{usage:4,pressed:true,delayMs:50},{usage:4,pressed:false,delayMs:0}];
+  const macro = {kind:"macro",events} as const;
+  const mt = {kind:"mt",tapUsage:13,holdUsage:14,holdMs:150} as const;
+  const tgl = {kind:"tgl",usage:20} as const;
+  const dks = {kind:"dks",thresholdsMm:[0.2,3.6,3.6,0.2],actions:[{usage:13,steps:[1,0,0,0]}]} as const;
+  let draft = editM484ManagedAssignment(clean,68,macro);
+  draft = editM484ManagedFn(draft,68,macro,[]);
+  draft = editM484ManagedAssignment(draft,69,mt);
+  draft = editM484ManagedFn(draft,69,tgl,[]);
+  draft = editM484ManagedFn(draft,70,dks,[]);
+  assert.deepEqual(draft.base.slice(68*4,69*4),[0x10,4,0,0]);
+  assert.deepEqual(draft.fn.slice(68*4,69*4),[0x10,4,1,0]);
+  assert.deepEqual(readM484ManagedSpecial(draft,69),mt);
+  assert.deepEqual(readM484ManagedSpecial(draft,69,"fn"),tgl);
+  assert.deepEqual(readM484ManagedSpecial(draft,70,"fn"),dks);
+  assert.deepEqual(readM484ManagedSpecial(draft,68,"fn"),macro);
+  assert.equal(encodeM484ManagedKeymap(draft,identity).length,110);
+  assert.throws(()=>parseM484ManagedKeymap({...draft,fn:[...withM484KeymapBinding(Uint8Array.from(draft.fn),68,Uint8Array.of(0x10,4,0,0))]},identity),/shared/);
+  assert.throws(()=>parseM484ManagedKeymap({...draft,fn:[...withM484KeymapBinding(Uint8Array.from(draft.fn),69,Uint8Array.of(0x17,0,0,0))]},identity),/shared/);
+  const removed = editM484ManagedFn(draft,68,"factory",[]);
+  assert.equal(removed.macros[1]!.some(Boolean),false);
+  assert.deepEqual(removed.macros[0],draft.macros[0]);
+  const restored = editM484ManagedFn(removed,69,"factory",[]);
+  assert.equal(restored.advanced[1]!.some(Boolean),false);
+  assert.deepEqual(restored.advanced[0],draft.advanced[0]);
+  assert.deepEqual(restored.base,draft.base);
+  assert.throws(()=>editM484ManagedFn(draft,70,"factory",[70]),/protected/);
+});
+test("shared macro capacity and recovery of legacy RS images",()=>{
+  const macro={kind:"macro",events:[{usage:4,pressed:true,delayMs:0},{usage:4,pressed:false,delayMs:0}]} as const;
+  let draft=image();
+  for(const key of [2,3,4,5,7]) draft=editM484ManagedAssignment(draft,key,macro);
+  for(const key of [2,3,4,5,7]) draft=editM484ManagedFn(draft,key,macro,[]);
+  assert.throws(()=>editM484ManagedFn(draft,8,macro,[]),/ten/);
+  draft=editM484ManagedFn(draft,2,"factory",[]);
+  assert.doesNotThrow(()=>editM484ManagedFn(draft,8,macro,[]));
+  const pair=addM484ManagedRapidSwitch(image(),68,70);
+  assert.deepEqual(removeM484ManagedRapidSwitch(parseM484ManagedKeymap(pair,identity),68),image());
+  assert.throws(()=>parseM484ManagedKeymap({...pair,fn:[...withM484KeymapBinding(Uint8Array.from(pair.fn),68,Uint8Array.of(0x17,0,0,0))]},identity),/Rapid Switch/);
+});

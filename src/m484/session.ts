@@ -478,6 +478,9 @@ export class M484Session {
       const frames = encodeM484ManagedKeymap(image, identity);
       const before = await this.readConfigurationNow();
       const limits = before.travelLimits;
+      if (hasM484ManagedRapidSwitch(image) && !before.capabilities.advertisedRs) {
+        throw new Error("Rapid Switch is not advertised by this M484 firmware.");
+      }
       validateM484ManagedFn(image, before.fnMask);
       validateM484ManagedTravel(image, (limits.minimumReportedSteps ?? 1) * limits.stepMm, limits.maximumSteps * limits.stepMm);
       const antiShake = await this.readAntiShakeNow();
