@@ -3,7 +3,7 @@ import test from "node:test";
 import { editM484ManagedFn, addM484ManagedRapidSwitch, createM484ManagedKeymap, encodeM484ManagedKeymap, m484FactoryKeymap, encodeM484Request as frame, M484Session, type M484ReportTransport } from "../../redragon/index.ts";
 import { createSupportedClient } from "../registry.ts";
 import { RedragonM484HidClient } from "./hid.ts";
-import { decodeM484RawHallRow } from "../../m484/raw-hall.ts";
+import { decodeM484RawHallRow } from "../../redragon/raw-hall.ts";
 
 const IDENTITY = frame([13, 0, 0, 0, 50, ...Buffer.from("M484,22,KB,FR,7272USZAXNHJHERGB,V1_13_00")]);
 const BUILD = frame([13, 0, 0, 1, 50, ...Buffer.from("Aug 19 2024,13:42:28")]);
