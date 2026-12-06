@@ -106,6 +106,14 @@ export class M484HidClient {
     return this.run(() => this.session.updateKeysSettings(indices, patch));
   }
 
+  readAntiShake(): Promise<number> {
+    return this.run(() => this.session.readAntiShake());
+  }
+
+  setAntiShake(value: number, authorization: "experimental-anti-shake"): Promise<number> {
+    return this.run(() => this.session.setAntiShake(value, authorization));
+  }
+
   setPollingRate(hz: number) {
     return this.run(() => this.session.setPollingRate(hz));
   }

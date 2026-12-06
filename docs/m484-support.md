@@ -612,3 +612,14 @@ slot. The exact K721WRB reference build does not advertise RS, so submission
 requires separate experimental authorization. This is not hardware-confirmed
 support; behavior, depth priority, persistence and removal need physical
 validation. PRCS/SOCD remains gated because power and table reads are silent.
+
+### Experimental anti-shake control
+
+The exact Windows UI exposes eight raw positions (0–7). The reference device
+answered the selector-0 query with 3. The selector-1 candidate is
+21 00 00 00 18 0a 01 <value>, corroborated by the related Womier protocol.
+The driver requires explicit experimental authorization, reads the original,
+checks candidate readback and the other readable settings, and attempts to
+restore the original on a mismatch when the session remains usable.
+No units, zero semantics, behavioral effect or persistence are yet established.
+The existing Hall settings backup does not include this separate raw register.

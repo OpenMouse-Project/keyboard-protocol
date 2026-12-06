@@ -303,6 +303,46 @@ export class M484Session {
     });
   }
 
+  private readAntiShakeNow(): Promise<number> {
+    return this.request([M484_COMMAND.magnetic, 0, 0, 0, 0x18, M484_MAGNETIC.antiShake, 0], decodeM484AntiShake);
+  }
+
+  readAntiShake(): Promise<number> {
+    return this.serialized(async () => {
+      await this.writableModel();
+      return this.readAntiShakeNow();
+    });
+  }
+
+  /** Experimental raw setting: the units and behavior are not established. */
+  setAntiShake(value: number, authorization: "experimental-anti-shake"): Promise<number> {
+    if (authorization !== "experimental-anti-shake" || !Number.isInteger(value) || value < 0 || value > 7) {
+      return Promise.reject(new RangeError("M484 anti-shake needs explicit authorization and a raw value from 0 to 7."));
+    }
+    return this.serialized(async () => {
+      await this.writableModel();
+      const original = await this.readAntiShakeNow();
+      if (original > 7) throw new Error("The current M484 anti-shake value cannot be restored.");
+      if (original === value) return original;
+      const before = await this.readConfigurationNow();
+      const write = async (target: number) => {
+        await this.request([M484_COMMAND.magnetic, 0, 0, 0, 0x18, M484_MAGNETIC.antiShake, 1, target]);
+        await new Promise(resolve => setTimeout(resolve, 100));
+        return this.readAntiShakeNow();
+      };
+      try {
+        const confirmed = await write(value);
+        if (confirmed === value && JSON.stringify(await this.readConfigurationNow()) === JSON.stringify(before)) return confirmed;
+        if (confirmed !== original && await write(original) !== original) throw new Error("Anti-shake restoration did not match.");
+        if (JSON.stringify(await this.readConfigurationNow()) !== JSON.stringify(before)) throw new Error("Readable settings changed.");
+      } catch (error) {
+        this.failed = true;
+        throw new Error("M484 anti-shake write or restoration could not be verified. Reconnect and check the settings.", { cause: error });
+      }
+      throw new Error("M484 anti-shake change not confirmed. Original settings were verified.");
+    });
+  }
+
   /** Monitor selected positions until aborted. Wait for this call before releasing the transport. */
   monitorTravel(indices: number | readonly number[], signal: AbortSignal, listener: (sample: M484TravelSample) => void): Promise<void> {
     const targets = new Set(typeof indices === "number" ? [indices] : indices);
@@ -357,13 +397,11 @@ export class M484Session {
       const before = await this.readConfigurationNow();
       const limits = before.travelLimits;
       validateM484ManagedTravel(image, (limits.minimumReportedSteps ?? 1) * limits.stepMm, limits.maximumSteps * limits.stepMm);
-      const readAntiShake = () => this.request(
-        [M484_COMMAND.magnetic, 0, 0, 0, 0x18, M484_MAGNETIC.antiShake, 0], decodeM484AntiShake);
-      const antiShake = await readAntiShake();
+      const antiShake = await this.readAntiShakeNow();
       try {
         const receipt = await uploadM484ManagedReports(this.transport, frames, frame => this.request([...frame]));
         const configuration = await this.readConfigurationNow();
-        if (JSON.stringify(before) !== JSON.stringify(configuration) || antiShake !== await readAntiShake()) {
+        if (JSON.stringify(before) !== JSON.stringify(configuration) || antiShake !== await this.readAntiShakeNow()) {
           throw new Error("Readable M484 settings changed during the keymap upload.");
         }
         return { configuration, receipt, verification: "submitted-not-readback" as const };

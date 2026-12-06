@@ -206,6 +206,7 @@ test("close disarms an active travel stream before releasing the WebHID handle",
 
 function managedUploadDevice({ failAt = -1, drift = false } = {}) {
   let writes = 0;
+  let antiShake = 3;
   return new Device([collection], (device, request) => {
     switch (request[0]) {
       case 13: device.emit(IDENTITY); device.emit(BUILD); return;
@@ -217,7 +218,10 @@ function managedUploadDevice({ failAt = -1, drift = false } = {}) {
       case 0x21:
         if (request[5] === 4) device.emit(frame([0x21, 0, 0, 0, 2, 4, 40]));
         else if (request[5] === 9) device.emit(frame([0x21, 0, 0, 0, 2, 9, 8]));
-        else if (request[5] === 0x0a) device.emit(frame([0x21, 0, 0, 0, 2, 0x0a, drift && writes ? 4 : 3]));
+        else if (request[5] === 0x0a) {
+          if (request[6] === 1) antiShake = request[7]!;
+          else device.emit(frame([0x21, 0, 0, 0, 2, 0x0a, drift && writes ? 4 : antiShake]));
+        }
         else if (request[5] === 5) device.emit(frame([0x21, 0, 0, 0, 4, 5, 13, 5, 5, 1, 2]));
         else assert.fail("unexpected magnetic command");
         return;
@@ -270,4 +274,19 @@ test("WebHID rejects an unsupported image before writes and faults on a partial 
     await assert.rejects(client.applyManagedKeymap(image, "replace-both-maps-and-banks"), /Reconnect/);
     assert.equal(device.sent.filter(isMapWrite).length, expectedWrites);
   }
+});
+
+test("anti-shake experimental edit reads the original value and confirms the candidate and restoration", async () => {
+  const device = managedUploadDevice();
+  const client = new M484HidClient(device.asHid());
+  assert.equal(await client.readAntiShake(), 3);
+  await assert.rejects(client.setAntiShake(8, "experimental-anti-shake"), /raw value/);
+  assert.equal(await client.setAntiShake(4, "experimental-anti-shake"), 4);
+  assert.equal(await client.readAntiShake(), 4);
+  assert.equal(await client.setAntiShake(3, "experimental-anti-shake"), 3);
+  assert.deepEqual(device.sent.filter(frame => frame[0] === 0x21 && frame[5] === 0x0a && frame[6] === 1).map(frame => [...frame.slice(0,8)]), [
+    [0x21,0,0,0,0x18,0x0a,1,4], [0x21,0,0,0,0x18,0x0a,1,3],
+  ]);
+  assert.equal(device.sent.filter(isMapWrite).length, 0);
+  await client.close();
 });
