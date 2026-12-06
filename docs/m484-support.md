@@ -560,7 +560,7 @@ the candidate. If any input is lost or settings drift unexpectedly, stop
 and recover instead of escalating. Compare F12/F13, F11, Enter and the
 same Fn shortcut. Check the actual USB re-enumeration. The matched recovery
 restores the proposed managed baseline, not unknown original Fn/bank data.
-Live production keymap writes remain gated.
+These were the experimental gates; the full-upload path subsequently succeeded as described below.
 
 ### Full managed upload (reference build only)
 
@@ -573,9 +573,9 @@ zero Download-status bytes and no immediate readable settings drift. Post-boot
 Hall/RGB readback was not obtained.
 
 The managed image is a host-authored JSON recovery file, not device readback.
-The first live scope supports ordinary base keys and media-mode rotary slots;
-Fn and lighting-mode rotary bindings are protected. Nonempty Fn and assignment
-banks are rejected instead of silently discarded. The combination format
+The initial live scope supported ordinary base keys and media-mode rotary slots;
+Fn and lighting-mode rotary bindings are protected. The supported advanced bank
+formats are now accepted as described below, and unsupported records are rejected. The combination format
 13 e0 04 00 was captured for Ctrl+A; other single modifiers and output types
 require additional physical validation. All writes replace both maps and both
 banks and require explicit authorization. Save the previous managed image
@@ -596,4 +596,9 @@ macro modes are rejected. The first macro scope is keyboard press/release events
 with delay-after (big-endian milliseconds), balanced key state and play once.
 DKS is initially limited to tap actions at up to four thresholds, validated
 against the live travel range. Other DKS step codes remain offline only.
-New advanced uploads through OpenMouse still require physical validation.
+The owner subsequently confirmed that macro, MT, TGL, DKS and the existing
+F13 rotary-press assignment survived unplugging, waiting and reconnecting after
+an OpenMouse upload. This verifies the tested assignments on the reference
+firmware, not every possible action, threshold, macro timing or removal path.
+Rotation remapping, mouse actions, unsupported playback modes and advanced
+record types still need separate validation.
