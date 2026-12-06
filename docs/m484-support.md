@@ -624,3 +624,16 @@ checks candidate readback and the other readable settings, and attempts to
 restore the original on a mismatch when the session remains usable.
 No units, zero semantics, behavioral effect or persistence are yet established.
 The existing Hall settings backup does not include this separate raw register.
+
+### Experimental native all-key calibration
+
+The archived vendor WebHID serializer and button handler establish output
+reports 21 00 00 00 18 08 00 (start) and 21 00 00 00 18 08 01 (stop).
+The receiver uses subcommand 08, status byte 6: 1 = progress, 0 = terminal
+completion/stop, 2 or 4 = failure. Progress carries 22 column bytes from 7,
+with six row bits per column. The precise live reply length and the meaning
+of individual progress bits still require a physical capture. Do not infer
+completion from the mask. Only the exact writable reference identity can
+enter the experimental operation; the session is exclusive and listens
+before starting. Stopping may retain changed coefficients. No original
+calibration readback or rollback exists. No factory reset is sent.

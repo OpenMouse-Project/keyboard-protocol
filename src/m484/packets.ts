@@ -28,6 +28,7 @@ export const M484_MAGNETIC = {
   keySettings: 0x05,
   pollingRate: 0x09,
   antiShake: 0x0a,
+  calibrateAll: 0x08,
 } as const;
 
 export function encodeM484Request(prefix: readonly number[]): Uint8Array<ArrayBuffer> {
