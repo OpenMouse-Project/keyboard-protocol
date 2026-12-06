@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createM484ManagedKeymap, encodeM484ManagedKeymap, parseM484ManagedKeymap, editM484ManagedAssignment, readM484ManagedSpecial, validateM484ManagedTravel, addM484ManagedRapidSwitch, readM484ManagedRapidSwitch, removeM484ManagedRapidSwitch, hasM484ManagedRapidSwitch, editM484ManagedFn, validateM484ManagedFn } from "./managed-keymap.ts";
+import { createM484ManagedKeymap, encodeM484ManagedKeymap, parseM484ManagedKeymap, editM484ManagedAssignment, readM484ManagedSpecial, validateM484ManagedTravel, addM484ManagedRapidSwitch, readM484ManagedRapidSwitch, removeM484ManagedRapidSwitch, hasM484ManagedRapidSwitch, editM484ManagedFn, validateM484ManagedFn, inspectM484ManagedBinding } from "./managed-keymap.ts";
 import { encodeM484OrdinaryBinding, m484FactoryKeymap, withM484KeymapBinding } from "./keymap-pages.ts";
 import { planM484CleanKeymapTrial } from "./keymap-upload.ts";
 import { encodeM484ManagedMacro, decodeM484ManagedMacro } from "./managed-macro.ts";
@@ -226,4 +226,27 @@ test("reject malformed mouse wheel bindings in managed images", () => {
   for (const bytes of [[0x12, 1, 0, 0], [0x12, 1, 2, 0], [0x12, 1, 1, 1], [0x12, 2, 1, 0]]) {
     assert.throws(() => createM484ManagedKeymap(identity, withM484KeymapBinding(base, 17, Uint8Array.from(bytes))));
   }
+});
+
+test("managed action inspection identifies defaults and semantic combinations", () => {
+  const clean = image();
+  assert.equal(inspectM484ManagedBinding(clean, base, 14).mark, "default");
+  assert.deepEqual(inspectM484ManagedBinding(clean, base, 14, "fn"), { mark: "default", action: undefined });
+  const action = { kind: "combination", modifier: 0xe0, usage: 4 } as const;
+  const draft = editM484ManagedAssignment(clean, 14, action);
+  assert.deepEqual(inspectM484ManagedBinding(draft, base, 14), { mark: "remap", action });
+});
+
+test("imported managed images cannot bypass the reference output restrictions", () => {
+  const clean = image();
+  for (const button of [4, 8, 16] as const) {
+    const binding = encodeM484OrdinaryBinding({ kind: "mouse", button });
+    assert.throws(() => editM484ManagedAssignment(clean, 14, { kind: "mouse", button }), /Unsupported/);
+    assert.throws(() => parseM484ManagedKeymap({ ...clean,
+      base: [...withM484KeymapBinding(base, 14, binding)] }, identity), /Unsupported/);
+  }
+  for (const action of [{ kind: "mouse", button: 1 }, { kind: "wheel", direction: 1 }] as const) {
+    assert.throws(() => editM484ManagedFn(clean, 14, action, []), /Unsupported/);
+  }
+  assert.throws(() => editM484ManagedAssignment(clean, 14, { kind: "media", code: 0xff }), /Unsupported/);
 });

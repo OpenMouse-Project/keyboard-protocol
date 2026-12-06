@@ -46,18 +46,34 @@ function bank(value: unknown, count: number, size: number): number[][] {
   return Array.from(value, item => bytes(item, size));
 }
 
-function checkOrdinary(binding: Uint8Array): void {
+/** Decode an ordinary binding without conflating a reserved or empty slot with an action. */
+function ordinaryAction(binding: Uint8Array): M484OrdinaryAction | undefined {
   const [tag, code, extra, flags] = binding;
-  let encoded: Uint8Array;
-  if (tag === 0) encoded = encodeM484OrdinaryBinding({ kind: "keyboard", usage: code! });
-  else if (tag === 7 && code! >= 0x10 && code! <= 0x16) encoded = encodeM484OrdinaryBinding({ kind: "media", code: code! });
-  else if (tag === 0x12 && code === 0) encoded = encodeM484OrdinaryBinding({ kind: "mouse", button: extra as 1 | 2 | 4 | 8 | 16 });
-  else if (tag === 0x12 && code === 1 && (extra === 1 || extra === 0xff)) {
-    encoded = encodeM484OrdinaryBinding({ kind: "wheel", direction: extra === 1 ? 1 : -1 });
-  }
-  else if (tag === 0x13 && flags === 0) encoded = encodeM484OrdinaryBinding({ kind: "combination", modifier: code!, usage: extra! });
-  else throw new Error("Unsupported managed M484 binding.");
-  if (!equal(binding, encoded)) throw new Error("Invalid managed M484 binding.");
+  let action: M484OrdinaryAction;
+  if (tag === 0 && code !== 0) action = { kind: "keyboard", usage: code! };
+  else if (tag === 7 && code! >= 0x10 && code! <= 0x16) action = { kind: "media", code: code! };
+  else if (tag === 0x12 && code === 0 && (extra === 1 || extra === 2 || extra === 4 || extra === 8 || extra === 16)) {
+    action = { kind: "mouse", button: extra };
+  } else if (tag === 0x12 && code === 1 && (extra === 1 || extra === 0xff)) {
+    action = { kind: "wheel", direction: extra === 1 ? 1 : -1 };
+  } else if (tag === 0x13 && flags === 0) action = { kind: "combination", modifier: code!, usage: extra! };
+  else return;
+  try {
+    if (equal(binding, encodeM484OrdinaryBinding(action))) return action;
+  } catch { /* Invalid wire value. */ }
+}
+
+/** Reference-build managed outputs. Generic wire codecs may represent other values. */
+export function isM484ManagedOrdinaryAction(action: M484OrdinaryAction, layer: M484KeymapLayer = "base"): boolean {
+  if (action.kind === "mouse") return layer === "base" && (action.button === 1 || action.button === 2);
+  if (action.kind === "wheel") return layer === "base" && (action.direction === 1 || action.direction === -1);
+  if (action.kind === "media") return Number.isInteger(action.code) && action.code >= 0x10 && action.code <= 0x16;
+  try { encodeM484OrdinaryBinding(action); return true; } catch { return false; }
+}
+
+function checkOrdinary(binding: Uint8Array, layer: M484KeymapLayer): void {
+  const action = ordinaryAction(binding);
+  if (!action || !isM484ManagedOrdinaryAction(action, layer)) throw new Error("Unsupported managed M484 binding.");
 }
 
 type PhysicalAdvanced = Extract<M484SingleKeyAdvancedAssignment, { kind: "mt" | "tgl" | "dks" }>;
@@ -120,7 +136,7 @@ export function parseM484ManagedKeymap(input: unknown, identity: M484Identity): 
             || !assignment.keys.some(key => key.index === index) || owners.length >= 2) throw new Error("Invalid M484 Rapid Switch pair.");
         } else if (owners.length) throw new Error("Invalid or shared M484 advanced binding.");
         advancedRefs.set(slot!, [...owners, index]);
-      } else checkOrdinary(binding);
+      } else checkOrdinary(binding, layer);
     }
   }
   for (const [slot, owners] of advancedRefs) {
@@ -143,6 +159,22 @@ export function createM484ManagedKeymap(identity: M484Identity, base: Uint8Array
     macros: Array.from({ length: 10 }, () => Array<number>(256).fill(0)),
     advanced: Array.from({ length: M484_ADVANCED_SLOT_COUNT }, () => Array<number>(M484_ADVANCED_RECORD_SIZE).fill(0)),
   }, identity);
+}
+
+export type M484BindingMark = "default" | "remap" | "macro" | "mt" | "dks" | "tgl" | "rs";
+
+/** Inspect a previously parsed host image. The factory plane must match its identity.
+ * No device state is inferred, and callers never need to decode wire tags.
+ */
+export function inspectM484ManagedBinding(image: M484ManagedKeymap, factory: Uint8Array, index: number,
+  layer: M484KeymapLayer = "base"): { mark: M484BindingMark; action?: M484OrdinaryAction } {
+  const binding = m484KeymapBinding(Uint8Array.from(image[layer]), index);
+  const isDefault = layer === "fn" ? !binding.some(Boolean) : equal(binding, m484KeymapBinding(factory, index));
+  const action = ordinaryAction(binding);
+  if (isDefault) return { mark: "default", action };
+  if (binding[0] === 0x10) return { mark: "macro" };
+  if (binding[0] === 0x17) return { mark: advancedRecord(Uint8Array.from(image.advanced[binding[1]!]!)).kind };
+  return { mark: "remap", action };
 }
 
 /** Zero means no custom Fn override, not a readback of the built-in shortcut. */

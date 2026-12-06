@@ -6,10 +6,12 @@ export * from "./models.ts";
 export * from "./configuration.ts";
 export * from "./backup.ts";
 export * from "./session.ts";
-export * from "./keymap-pages.ts";
-export { planM484PrcsTrial } from "./paired-keys.ts";
+export {
+  K721WRB_ROTARY_ACTIONS, M484_KEYMAP_RECORD_SIZE, M484_KEYMAP_PLANE_SIZE, M484_KEYMAP_PAGE_SIZE, M484_KEYMAP_PAGE_COUNT,
+  isM484KeymapReferenceBuild, m484FactoryKeymap, encodeM484OrdinaryBinding, m484KeymapBinding, withM484KeymapBinding,
+  encodeM484KeymapPage, type M484OrdinaryAction, type M484KeymapLayer, type M484KeymapPages,
+} from "./keymap-pages.ts";
 export type { M484KeyPatch, M484LightingPatch, M484Rgb } from "./writes.ts";
-export * from "./keymap-upload.ts";
 export * from "./managed-keymap.ts";
 export { M484_MACRO_EVENT_LIMIT, type M484MacroEvent } from "./managed-macro.ts";
 export * from "./raw-hall.ts";

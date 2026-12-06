@@ -1,4 +1,4 @@
-import { m484LightingEffectControls, M484_TRIGGER_MODE, type M484KeySettings } from "./configuration.ts";
+import { m484LightingEffectControls, isM484WritableTriggerMode, m484TriggerRanges, M484_TRIGGER_MODE, type M484KeySettings, type decodeM484TravelLimits } from "./configuration.ts";
 import type { M484Identity } from "./identity.ts";
 import { M484_MATRIX_COLUMNS, m484MatrixAddress } from "./matrix.ts";
 import { m484WritableLighting } from "./models.ts";
@@ -179,3 +179,74 @@ export function encodeM484LightingWrite(register: readonly number[]): number[] {
   }
   return [M484_COMMAND.lighting, 0, 0, 0, 0x0e, ...register, 0, 0];
 }
+
+export function sameM484KeySettings(a: M484KeySettings, b: M484KeySettings): boolean {
+  return a.mode === b.mode && a.actuationSteps === b.actuationSteps
+    && a.secondaryActuationSteps === b.secondaryActuationSteps
+    && a.rapidPressSteps === b.rapidPressSteps && a.rapidReleaseSteps === b.rapidReleaseSteps;
+}
+
+export function planM484KeyUpdate(current: M484KeySettings, update: M484KeyPatch, limits: NonNullable<ReturnType<typeof decodeM484TravelLimits>>): M484KeySettings {
+  if (!isM484WritableTriggerMode(current.mode)) throw new Error("This M484 trigger mode is read-only.");
+  const { actuationSteps, rapidTrigger, rapidLinked, rapidPressSteps, rapidReleaseSteps } = update;
+  if (actuationSteps !== undefined && current.actuationSteps !== current.secondaryActuationSteps) {
+    throw new Error("The keyboard reports two distinct actuation fields.");
+  }
+  let mode = current.mode;
+  if (rapidTrigger === false) mode = M484_TRIGGER_MODE.off;
+  if (rapidTrigger === true && mode === M484_TRIGGER_MODE.off) mode = M484_TRIGGER_MODE.independent;
+  if (mode === M484_TRIGGER_MODE.off && (rapidLinked !== undefined || rapidPressSteps !== undefined || rapidReleaseSteps !== undefined)) {
+    throw new RangeError("Enable rapid trigger before changing its mode or thresholds.");
+  }
+  if (rapidLinked !== undefined) mode = rapidLinked ? M484_TRIGGER_MODE.linked : M484_TRIGGER_MODE.independent;
+  const inRange = (value: number | undefined, min: number, max: number) => value === undefined
+    || (Number.isInteger(value) && value >= min && value <= max);
+  const ranges = m484TriggerRanges(limits);
+  if (!inRange(actuationSteps, ranges.actuationMin, ranges.actuationMax)
+    || !inRange(rapidPressSteps, ranges.rapidMin, ranges.rapidMax)
+    || !inRange(rapidReleaseSteps, ranges.rapidMin, ranges.rapidMax)) {
+    throw new RangeError("M484 thresholds are outside the device's travel range.");
+  }
+  const linked = mode === M484_TRIGGER_MODE.linked;
+  if (linked && rapidPressSteps !== undefined && rapidReleaseSteps !== undefined && rapidPressSteps !== rapidReleaseSteps) {
+    throw new RangeError("Linked M484 rapid trigger requires equal thresholds.");
+  }
+  if (linked && current.mode === mode && rapidPressSteps === undefined && rapidReleaseSteps === undefined
+    && current.rapidPressSteps !== current.rapidReleaseSteps) {
+    throw new Error("The keyboard reports two distinct linked thresholds.");
+  }
+  const shared = rapidPressSteps ?? rapidReleaseSteps ?? current.rapidPressSteps;
+  if (linked && !inRange(shared, ranges.rapidMin, ranges.rapidMax)) {
+    throw new RangeError("M484 thresholds are outside the device's travel range.");
+  }
+  return {
+    mode,
+    actuationSteps: actuationSteps ?? current.actuationSteps,
+    secondaryActuationSteps: actuationSteps ?? current.secondaryActuationSteps,
+    rapidPressSteps: linked ? shared : rapidPressSteps ?? current.rapidPressSteps,
+    rapidReleaseSteps: linked ? shared : rapidReleaseSteps ?? current.rapidReleaseSteps,
+  };
+}
+
+export function planM484KeyRestore(from: M484KeySettings, to: M484KeySettings, limits: NonNullable<ReturnType<typeof decodeM484TravelLimits>>): readonly M484KeySettings[] {
+  if (!isM484WritableTriggerMode(to.mode)) throw new Error("The backup contains a read-only M484 trigger mode.");
+  if (to.mode === M484_TRIGGER_MODE.off
+    && (from.rapidPressSteps !== to.rapidPressSteps || from.rapidReleaseSteps !== to.rapidReleaseSteps)) {
+    // Edit the saved thresholds while rapid trigger is active, then disable it.
+    const active = { ...to, mode: M484_TRIGGER_MODE.independent };
+    return [...planM484KeyRestore(from, active, limits), ...planM484KeyRestore(active, to, limits)];
+  }
+  const patch: M484KeyPatch = {};
+  if (from.mode !== to.mode) {
+    patch.rapidTrigger = to.mode !== M484_TRIGGER_MODE.off;
+    if (patch.rapidTrigger) patch.rapidLinked = to.mode === M484_TRIGGER_MODE.linked;
+  }
+  if (from.actuationSteps !== to.actuationSteps) patch.actuationSteps = to.actuationSteps;
+  if (from.rapidPressSteps !== to.rapidPressSteps) patch.rapidPressSteps = to.rapidPressSteps;
+  if (from.rapidReleaseSteps !== to.rapidReleaseSteps) patch.rapidReleaseSteps = to.rapidReleaseSteps;
+  if (!sameM484KeySettings(planM484KeyUpdate(from, patch, limits), to)) {
+    throw new Error("A backup key record cannot be reproduced by verified edits.");
+  }
+  return [to];
+}
+

@@ -607,7 +607,7 @@ Owner validation on V1_13_00 (2026-12-06): isolated base page writes mapped
 F12 to left and right mouse click, and media-mode rotary slots 17/18 to scroll
 down/up. The owner confirmed actual input for all four outputs. The restoration
 writes were acknowledged, and readable settings remained unchanged. Wheel
-bindings use 12 01 FF 00 (down) and 12 01 01 00 (up). Other mouse buttons, Fn-layer mouse outputs and mouse-button persistence after a full managed upload remain unverified. The owner subsequently confirmed media-mode knob scroll in both directions after USB reconnection. Explicit 18 80/82 reads of pages 0, 1 and 9 returned
+bindings use 12 01 FF 00 (down) and 12 01 01 00 (up). Other mouse buttons, Fn-layer mouse outputs and mouse-button persistence after a full managed upload remain unverified. Managed-image validation rejects additional mouse buttons and all Fn-layer mouse/wheel bindings, including imported drafts. The owner subsequently confirmed media-mode knob scroll in both directions after USB reconnection. Explicit 18 80/82 reads of pages 0, 1 and 9 returned
 no reports. Unsupported playback modes and advanced records remain out of scope.
 
 ### Experimental Rapid Switch

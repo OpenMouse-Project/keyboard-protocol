@@ -1,8 +1,7 @@
 import { matchesM484BackupIdentity, parseM484SettingsBackup, type M484SettingsBackup } from "./backup.ts";
 import {
   decodeM484AntiShake, decodeM484Capabilities, decodeM484FnMask, decodeM484KeySettings, decodeM484Lighting,
-  decodeM484LightingModes, decodeM484PollingRate, decodeM484TravelLimits, decodeM484TravelSample, isM484WritableTriggerMode, m484TriggerRanges,
-  M484_TRIGGER_MODE, type M484Capabilities, type M484KeySettings,
+  decodeM484LightingModes, decodeM484PollingRate, decodeM484TravelLimits, decodeM484TravelSample, type M484Capabilities, type M484KeySettings,
 } from "./configuration.ts";
 import { decodeM484IdentityPage, type M484Identity } from "./identity.ts";
 import { M484_MATRIX_COLUMNS, m484MatrixAddress } from "./matrix.ts";
@@ -10,7 +9,8 @@ import { canWriteM484Configuration, identifyM484Model, m484WritablePollingRates,
 import { encodeM484Request, M484_COMMAND, M484_MAGNETIC, M484_REPORT_ID } from "./packets.ts";
 import {
   decodeM484MagneticAck, encodeM484KeyWrite, encodeM484LightingWrite, m484LightingWriteRegister,
-  planM484LightingRestore, planM484LightingUpdate, sameM484Register, type M484KeyPatch, type M484LightingPatch,
+  planM484LightingRestore, planM484LightingUpdate, sameM484Register, sameM484KeySettings, planM484KeyUpdate, planM484KeyRestore,
+  type M484KeyPatch, type M484LightingPatch,
 } from "./writes.ts";
 
 import { encodeM484ManagedKeymap, parseM484ManagedKeymap, validateM484ManagedTravel, validateM484ManagedFn, hasM484ManagedRapidSwitch, type M484ManagedKeymap } from "./managed-keymap.ts";
@@ -40,12 +40,6 @@ export interface M484Configuration {
   travelLimits: Decoded<typeof decodeM484TravelLimits>;
   pollingRateHz: number | null;
   keys: readonly (M484KeySettings & { index: number })[];
-}
-
-function sameKeySettings(a: M484KeySettings, b: M484KeySettings): boolean {
-  return a.mode === b.mode && a.actuationSteps === b.actuationSteps
-    && a.secondaryActuationSteps === b.secondaryActuationSteps
-    && a.rapidPressSteps === b.rapidPressSteps && a.rapidReleaseSteps === b.rapidReleaseSteps;
 }
 
 /** Serialized exchange on the M484 vendor interface. One session per open handle. */
@@ -154,48 +148,6 @@ export class M484Session {
     );
   }
 
-  private prepareKeyUpdate(current: M484KeySettings, update: M484KeyPatch, limits: M484Configuration["travelLimits"]): M484KeySettings {
-    if (!isM484WritableTriggerMode(current.mode)) throw new Error("This M484 trigger mode is read-only.");
-    const { actuationSteps, rapidTrigger, rapidLinked, rapidPressSteps, rapidReleaseSteps } = update;
-    if (actuationSteps !== undefined && current.actuationSteps !== current.secondaryActuationSteps) {
-      throw new Error("The keyboard reports two distinct actuation fields.");
-    }
-    let mode = current.mode;
-    if (rapidTrigger === false) mode = M484_TRIGGER_MODE.off;
-    if (rapidTrigger === true && mode === M484_TRIGGER_MODE.off) mode = M484_TRIGGER_MODE.independent;
-    if (mode === M484_TRIGGER_MODE.off && (rapidLinked !== undefined || rapidPressSteps !== undefined || rapidReleaseSteps !== undefined)) {
-      throw new RangeError("Enable rapid trigger before changing its mode or thresholds.");
-    }
-    if (rapidLinked !== undefined) mode = rapidLinked ? M484_TRIGGER_MODE.linked : M484_TRIGGER_MODE.independent;
-    const inRange = (value: number | undefined, min: number, max: number) => value === undefined
-      || (Number.isInteger(value) && value >= min && value <= max);
-    const ranges = m484TriggerRanges(limits);
-    if (!inRange(actuationSteps, ranges.actuationMin, ranges.actuationMax)
-      || !inRange(rapidPressSteps, ranges.rapidMin, ranges.rapidMax)
-      || !inRange(rapidReleaseSteps, ranges.rapidMin, ranges.rapidMax)) {
-      throw new RangeError("M484 thresholds are outside the device's travel range.");
-    }
-    const linked = mode === M484_TRIGGER_MODE.linked;
-    if (linked && rapidPressSteps !== undefined && rapidReleaseSteps !== undefined && rapidPressSteps !== rapidReleaseSteps) {
-      throw new RangeError("Linked M484 rapid trigger requires equal thresholds.");
-    }
-    if (linked && current.mode === mode && rapidPressSteps === undefined && rapidReleaseSteps === undefined
-      && current.rapidPressSteps !== current.rapidReleaseSteps) {
-      throw new Error("The keyboard reports two distinct linked thresholds.");
-    }
-    const shared = rapidPressSteps ?? rapidReleaseSteps ?? current.rapidPressSteps;
-    if (linked && !inRange(shared, ranges.rapidMin, ranges.rapidMax)) {
-      throw new RangeError("M484 thresholds are outside the device's travel range.");
-    }
-    return {
-      mode,
-      actuationSteps: actuationSteps ?? current.actuationSteps,
-      secondaryActuationSteps: actuationSteps ?? current.secondaryActuationSteps,
-      rapidPressSteps: linked ? shared : rapidPressSteps ?? current.rapidPressSteps,
-      rapidReleaseSteps: linked ? shared : rapidReleaseSteps ?? current.rapidReleaseSteps,
-    };
-  }
-
   updateKeySettings(index: number, patch: M484KeyPatch): Promise<M484KeySettings> {
     return this.updateKeysSettings([index], patch).then(([settings]) => {
       const { index: _, ...fields } = settings!;
@@ -205,7 +157,7 @@ export class M484Session {
 
   private async writeKey(index: number, expected: M484KeySettings): Promise<void> {
     await this.request(encodeM484KeyWrite(index, expected), decodeM484MagneticAck);
-    if (!sameKeySettings(expected, await this.readKey(index))) {
+    if (!sameM484KeySettings(expected, await this.readKey(index))) {
       throw new Error(`M484 key ${index} did not confirm the requested settings.`);
     }
   }
@@ -224,12 +176,22 @@ export class M484Session {
       const plans = [];
       for (const index of targets) {
         const current = await this.readKey(index);
-        const expected = this.prepareKeyUpdate(current, update, limits);
-        plans.push({ index, expected, changed: !sameKeySettings(expected, current) });
+        const expected = planM484KeyUpdate(current, update, limits);
+        plans.push({ index, expected, changed: !sameM484KeySettings(expected, current) });
       }
       const results = [];
+      let confirmedWrites = 0;
       for (const { index, expected, changed } of plans) {
-        if (changed) await this.writeKey(index, expected);
+        if (changed) {
+          try {
+            await this.writeKey(index, expected);
+            confirmedWrites++;
+          } catch (error) {
+            if (targets.length === 1) throw error;
+            // Do not replay or roll back an ambiguous HID transaction.
+            throw new Error(`M484 selection update interrupted: ${confirmedWrites} changed keys verified; key ${index} is unconfirmed. Read or reconnect before retrying.`, { cause: error });
+          }
+        }
         results.push({ ...expected, index });
       }
       return results;
@@ -562,9 +524,9 @@ export class M484Session {
       const steps: Step[] = [];
       for (const original of before.keys) {
         const target = keys.get(original.index)!;
-        if (sameKeySettings(original, target)) continue;
-        const forward = this.planKeyRestore(original, target, before.travelLimits);
-        const reverse = this.planKeyRestore(target, original, before.travelLimits);
+        if (sameM484KeySettings(original, target)) continue;
+        const forward = planM484KeyRestore(original, target, before.travelLimits);
+        const reverse = planM484KeyRestore(target, original, before.travelLimits);
         const write = async (records: readonly M484KeySettings[]) => {
           for (const record of records) await this.writeKey(original.index, record);
         };
@@ -604,7 +566,7 @@ export class M484Session {
         if (!sameM484Register(after.lighting.raw, backup.lighting) || JSON.stringify(after) !== JSON.stringify(expected)
           || after.keys.length !== keys.size || after.keys.some(key => {
             const target = keys.get(key.index);
-            return !target || !sameKeySettings(key, target);
+            return !target || !sameM484KeySettings(key, target);
           })) {
           throw new Error("The keyboard did not confirm the restored configuration.");
         }
@@ -625,28 +587,6 @@ export class M484Session {
           : "Restore failed and the original settings could not be verified.", { cause: error });
       }
     });
-  }
-
-  private planKeyRestore(from: M484KeySettings, to: M484KeySettings, limits: M484Configuration["travelLimits"]): readonly M484KeySettings[] {
-    if (!isM484WritableTriggerMode(to.mode)) throw new Error("The backup contains a read-only M484 trigger mode.");
-    if (to.mode === M484_TRIGGER_MODE.off
-      && (from.rapidPressSteps !== to.rapidPressSteps || from.rapidReleaseSteps !== to.rapidReleaseSteps)) {
-      // Edit the saved thresholds while rapid trigger is active, then disable it.
-      const active = { ...to, mode: M484_TRIGGER_MODE.independent };
-      return [...this.planKeyRestore(from, active, limits), ...this.planKeyRestore(active, to, limits)];
-    }
-    const patch: M484KeyPatch = {};
-    if (from.mode !== to.mode) {
-      patch.rapidTrigger = to.mode !== M484_TRIGGER_MODE.off;
-      if (patch.rapidTrigger) patch.rapidLinked = to.mode === M484_TRIGGER_MODE.linked;
-    }
-    if (from.actuationSteps !== to.actuationSteps) patch.actuationSteps = to.actuationSteps;
-    if (from.rapidPressSteps !== to.rapidPressSteps) patch.rapidPressSteps = to.rapidPressSteps;
-    if (from.rapidReleaseSteps !== to.rapidReleaseSteps) patch.rapidReleaseSteps = to.rapidReleaseSteps;
-    if (!sameKeySettings(this.prepareKeyUpdate(from, patch, limits), to)) {
-      throw new Error("A backup key record cannot be reproduced by verified edits.");
-    }
-    return [to];
   }
 
   readConfiguration(): Promise<M484Configuration> {

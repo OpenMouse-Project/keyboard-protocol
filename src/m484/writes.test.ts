@@ -29,6 +29,7 @@ class Transport implements M484ReportTransport {
   keyWrites: Uint8Array[] = [];
   lightingWrites: Uint8Array[] = [];
   ignoreChange = false;
+  ignoreKey?: number;
   firmware = "V1_13_00";
   build = "Aug 19 2024,13:42:28";
 
@@ -66,7 +67,7 @@ class Transport implements M484ReportTransport {
       const at = request[8] === 1 ? 2 : 3;
       assert.deepEqual([...request.slice(6, 28)], Array.from({ length: 22 }, (_, col) => col === at ? 1 : 0));
       const [actuationSteps, secondaryActuationSteps, rapidPressSteps, rapidReleaseSteps] = request.slice(28, 32);
-      if (!this.ignoreChange) {
+      if (!this.ignoreChange && this.ignoreKey !== at) {
         this[at === 2 ? "anotherKey" : "key"] = {
           mode: sub!, actuationSteps: actuationSteps!, secondaryActuationSteps: secondaryActuationSteps!,
           rapidPressSteps: rapidPressSteps!, rapidReleaseSteps: rapidReleaseSteps!,
@@ -344,4 +345,15 @@ test("if an effect changes an unrelated register field, restore and verify the o
   assert.deepEqual(transport.lighting, lightRegister);
   assert.deepEqual(transport.lightingWrites[1], frame([7, 0, 0, 0, 14, ...lightRegister]));
   assert.equal(transport.lightingWrites.length, 2);
+});
+
+test("bulk writes report the confirmed prefix and leave an ambiguous edit for refresh", async () => {
+  const transport = new Transport();
+  transport.ignoreKey = 3;
+  const session = new M484Session(transport);
+  await assert.rejects(session.updateKeysSettings([2, 3], { actuationSteps: 6 }), /1 changed keys verified; key 3 is unconfirmed/);
+  assert.equal(transport.anotherKey.actuationSteps, 6);
+  assert.equal(transport.key.actuationSteps, 5);
+  assert.equal(transport.keyWrites.length, 2);
+  assert.equal(session.faulted, false);
 });
