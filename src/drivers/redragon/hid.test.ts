@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { editM484ManagedFn, addM484ManagedRapidSwitch, createM484ManagedKeymap, encodeM484ManagedKeymap, m484FactoryKeymap, encodeM484Request as frame, M484Session, type M484ReportTransport } from "../../m484/index.ts";
+import { editM484ManagedFn, addM484ManagedRapidSwitch, createM484ManagedKeymap, encodeM484ManagedKeymap, m484FactoryKeymap, encodeM484Request as frame, M484Session, type M484ReportTransport } from "../../redragon/index.ts";
 import { createSupportedClient } from "../registry.ts";
-import { M484HidClient } from "./hid.ts";
+import { RedragonM484HidClient } from "./hid.ts";
 import { decodeM484RawHallRow } from "../../m484/raw-hall.ts";
 
 const IDENTITY = frame([13, 0, 0, 0, 50, ...Buffer.from("M484,22,KB,FR,7272USZAXNHJHERGB,V1_13_00")]);
@@ -58,7 +58,7 @@ test("an exact input/output collection is only an M484 candidate before identifi
   const other = frame([13, 0, 0, 0, 50, ...Buffer.from("M484,20,KB,FQ,X82HERGB,V1_11_05")]);
   const device = new Device([collection], (device) => { device.emit(other); device.emit(BUILD); });
   const client = createSupportedClient(device.asHid());
-  assert.ok(client instanceof M484HidClient);
+  assert.ok(client instanceof RedragonM484HidClient);
   await assert.rejects(client.readConfiguration(), /unsupported M484 keyboard product: X82HERGB/i);
   assert.equal(device.opened, false);
   assert.deepEqual(device.sent.map(request => request[0]), [13]);
@@ -106,7 +106,7 @@ test("read-only configuration follows sparse addresses and rejects asynchronous 
     }
     assert.fail(`unexpected command ${request[0]}`);
   });
-  const client = new M484HidClient(device.asHid());
+  const client = new RedragonM484HidClient(device.asHid());
   await Promise.all([client.open(), client.open()]);
   const { m484 } = await client.readStatus();
   assert.equal(m484?.identity.product, "7272USZAXNHJHERGB");
@@ -135,7 +135,7 @@ test("read-only configuration follows sparse addresses and rejects asynchronous 
 
 test("a missing identification page faults the session and prevents sending a second request", async () => {
   const device = new Device([collection], device => device.emit(IDENTITY));
-  const client = new M484HidClient(device.asHid());
+  const client = new RedragonM484HidClient(device.asHid());
   await assert.rejects(client.open(), /timed out/);
   assert.equal(client.faulted, true);
   assert.equal(device.opened, false);
@@ -195,7 +195,7 @@ test("close disarms an active travel stream before releasing the WebHID handle",
     if (request[5] === 2) arm();
     if (request[5] === 3) assert.equal(device.opened, true);
   });
-  const client = new M484HidClient(device.asHid());
+  const client = new RedragonM484HidClient(device.asHid());
   const sink = new AbortController();
   const running = client.monitorTravel(68, sink.signal, () => undefined);
   await armed;
@@ -247,7 +247,7 @@ const isMapWrite = (request: Uint8Array) => [0x18, 0x19, 0x22].includes(request[
 
 test("WebHID managed upload serializes a complete image, reads settings, and reports submission without readback", async () => {
   const device = managedUploadDevice();
-  const client = new M484HidClient(device.asHid());
+  const client = new RedragonM484HidClient(device.asHid());
   const { identity } = await client.readIdentity();
   const image = createM484ManagedKeymap(identity, m484FactoryKeymap(identity)!.base);
   const expected = encodeM484ManagedKeymap(image, identity);
@@ -268,7 +268,7 @@ test("WebHID rejects an unsupported image before writes and faults on a partial 
   for (const [options, expectedWrites] of [[{ failAt: 30 }, 31], [{ drift: true }, 110],
     [{ missingAckAt: 0 }, 110], [{ missingAckAt: 25 }, 110], [{ missingAckAt: 109 }, 110]] as const) {
     const device = managedUploadDevice(options);
-    const client = new M484HidClient(device.asHid());
+    const client = new RedragonM484HidClient(device.asHid());
     const { identity } = await client.readIdentity();
     const image = createM484ManagedKeymap(identity, m484FactoryKeymap(identity)!.base);
     await assert.rejects(client.applyManagedKeymap({ ...image, fn: [] }, "replace-both-maps-and-banks"));
@@ -286,7 +286,7 @@ test("WebHID rejects an unsupported image before writes and faults on a partial 
 
 test("RS images require advertised support and distinct authorization before any managed write", async () => {
   const device = managedUploadDevice({ advertisedRs: true });
-  const client = new M484HidClient(device.asHid());
+  const client = new RedragonM484HidClient(device.asHid());
   const { identity } = await client.readIdentity();
   const clean = createM484ManagedKeymap(identity, m484FactoryKeymap(identity)!.base);
   const pair = addM484ManagedRapidSwitch(clean, 68, 70);
@@ -301,7 +301,7 @@ test("RS images require advertised support and distinct authorization before any
 
 test("Fn mask is checked against the live keyboard before any upload", async () => {
   const device = managedUploadDevice();
-  const client = new M484HidClient(device.asHid());
+  const client = new RedragonM484HidClient(device.asHid());
   const { identity } = await client.readIdentity();
   const clean = createM484ManagedKeymap(identity, m484FactoryKeymap(identity)!.base);
   const blocked = editM484ManagedFn(clean,0,{kind:"keyboard",usage:0x68},[]);
@@ -313,7 +313,7 @@ test("Fn mask is checked against the live keyboard before any upload", async () 
 
 test("RS capability gate prevents writes even with experimental authorization", async () => {
   const device = managedUploadDevice();
-  const client = new M484HidClient(device.asHid());
+  const client = new RedragonM484HidClient(device.asHid());
   const { identity } = await client.readIdentity();
   const clean = createM484ManagedKeymap(identity, m484FactoryKeymap(identity)!.base);
   const pair = addM484ManagedRapidSwitch(clean, 68, 70);
@@ -325,7 +325,7 @@ test("RS capability gate prevents writes even with experimental authorization", 
 
 test("anti-shake reads and verifies the endpoints and restoration without map writes", async () => {
   const device = managedUploadDevice({ allowAntiShake: true });
-  const client = new M484HidClient(device.asHid());
+  const client = new RedragonM484HidClient(device.asHid());
   assert.equal(await client.readAntiShake(), 3);
   for (const invalid of [-1, 8, 1.5, NaN]) await assert.rejects(client.setAntiShake(invalid), /integer/);
   for (const value of [0, 7, 3]) {
@@ -343,7 +343,7 @@ test("anti-shake reads and verifies the endpoints and restoration without map wr
 
 test("anti-shake reports a rejected write without publishing the candidate", async () => {
   const device = managedUploadDevice({ allowAntiShake: true, rejectAntiShake: true });
-  const client = new M484HidClient(device.asHid());
+  const client = new RedragonM484HidClient(device.asHid());
   await assert.rejects(client.setAntiShake(7), /Original settings were verified/);
   assert.equal(client.faulted, false);
   assert.equal(await client.readAntiShake(), 3);
@@ -376,7 +376,7 @@ test("raw Hall capture arms with a listener, excludes concurrent monitors, and d
       arm();
     } else assert.equal(device.opened, true);
   });
-  const client = new M484HidClient(device.asHid());
+  const client = new RedragonM484HidClient(device.asHid());
   const sink = new AbortController();
   const values: number[] = [];
   const running = client.monitorRawHall(sink.signal, row => values.push(row.samples[0]!));
@@ -402,7 +402,7 @@ test("closing the WebHID handle stops calibration before releasing it", async ()
     if (request[6] === 0) arm();
     else { assert.equal(device.opened, true); device.emit(frame([0x21, 0, 0, 0, 2, 8, 0])); }
   });
-  const client = new M484HidClient(device.asHid());
+  const client = new RedragonM484HidClient(device.asHid());
   const signal = new AbortController().signal;
   const running = client.calibrateAll("experimental-all-key-calibration", signal, () => {});
   await armed;
@@ -416,7 +416,7 @@ test("closing the WebHID handle stops calibration before releasing it", async ()
 
 test("M484 construction and closing an unused candidate do not open HID", async () => {
   const device = new Device([collection], () => assert.fail("unused candidate must not send"));
-  const client = new M484HidClient(device.asHid());
+  const client = new RedragonM484HidClient(device.asHid());
   assert.equal(client.faulted, false);
   assert.equal(device.opened, false);
   await client.close();
@@ -427,7 +427,7 @@ test("M484 construction and closing an unused candidate do not open HID", async 
 
 test("closing during lazy initialization cannot send identity or leak a handle", async () => {
   const device = new Device([collection], () => assert.fail("closed candidate must not send"));
-  const client = new M484HidClient(device.asHid());
+  const client = new RedragonM484HidClient(device.asHid());
   const opening = client.open();
   const closed = client.close();
   await assert.rejects(opening, /closed/i);
@@ -443,7 +443,7 @@ test("close waits for an in-flight HID open without sending identity", async () 
   const blocked = new Promise<void>(resolve => { release = resolve; });
   const device = new Device([collection], () => assert.fail("closing candidate must not send"));
   device.open = async () => { entered(); await blocked; device.opened = true; };
-  const client = new M484HidClient(device.asHid());
+  const client = new RedragonM484HidClient(device.asHid());
   const pending = client.open();
   await opening;
   const closed = client.close();

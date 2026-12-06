@@ -1,4 +1,4 @@
-import { M484_VENDOR_ID, M484_USB_PRODUCT_ID, M484_USAGE_PAGE, M484_USAGE } from "../m484/packets.ts";
+import { M484_VENDOR_ID, M484_USB_PRODUCT_ID, M484_USAGE_PAGE, M484_USAGE } from "../redragon/packets.ts";
 import {
   ARBITER_CONFIG_USAGE,
   ARBITER_PRODUCTS,
@@ -198,8 +198,8 @@ export const GLORIOUS_HID_FILTERS: HIDDeviceFilter[] = GLORIOUS_MODELS.map((mode
  */
 export const VIA_HID_FILTERS: HIDDeviceFilter[] = [{ usagePage: VIA_USAGE_PAGE, usage: VIA_USAGE }];
 
-/** M484 candidate interface. The open handshake selects the supported product. */
-export const M484_HID_FILTERS: HIDDeviceFilter[] = [{
+/** Redragon M484 candidate interface. The open handshake selects the supported product. */
+export const REDRAGON_HID_FILTERS: HIDDeviceFilter[] = [{
   vendorId: M484_VENDOR_ID, productId: M484_USB_PRODUCT_ID, usagePage: M484_USAGE_PAGE, usage: M484_USAGE,
 }];
 
@@ -215,6 +215,6 @@ export const SUPPORTED_HID_FILTERS: HIDDeviceFilter[] = [
   ...ATK_HID_FILTERS,
   ...MCHOSE_HID_FILTERS,
   ...GLORIOUS_HID_FILTERS,
-  ...M484_HID_FILTERS,
+  ...REDRAGON_HID_FILTERS,
   ...VIA_HID_FILTERS,
 ];

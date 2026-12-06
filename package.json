@@ -76,9 +76,9 @@
       "types": "./dist/via/index.d.ts",
       "import": "./dist/via/index.js"
     },
-    "./m484": {
-      "types": "./dist/m484/index.d.ts",
-      "import": "./dist/m484/index.js"
+    "./redragon": {
+      "types": "./dist/redragon/index.d.ts",
+      "import": "./dist/redragon/index.js"
     },
     "./mchose": {
       "types": "./dist/mchose/index.d.ts",

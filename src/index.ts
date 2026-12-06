@@ -8,5 +8,5 @@ export * as arbiter from "./arbiter/index.js";
 export * as atk from "./atk/index.js";
 export * as mchose from "./mchose/index.js";
 export * as glorious from "./glorious/index.js";
-export * as m484 from "./m484/index.js";
+export * as redragon from "./redragon/index.js";
 export * as via from "./via/index.js";

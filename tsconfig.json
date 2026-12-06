@@ -66,6 +66,6 @@
   ],
   "exclude": [
     "src/**/*.test.ts",
-    "src/m484/research/**/*"
+    "src/redragon/research/**/*"
   ]
 }

@@ -1,8 +1,8 @@
-import { M484_PAYLOAD_SIZE, M484_REPORT_ID, M484_USB_PRODUCT_ID, M484_USAGE, M484_USAGE_PAGE, M484_VENDOR_ID } from "../../m484/packets.ts";
+import { M484_PAYLOAD_SIZE, M484_REPORT_ID, M484_USB_PRODUCT_ID, M484_USAGE, M484_USAGE_PAGE, M484_VENDOR_ID } from "../../redragon/packets.ts";
 import type {
   M484Session, M484Configuration, M484Identification, M484KeyPatch,
   M484LightingPatch, M484SettingsBackup, M484TravelSample, M484ManagedKeymap, M484RawHallRow, M484CalibrationReport,
-} from "../../m484/index.ts";
+} from "../../redragon/index.ts";
 import type { KeyboardStatus } from "../keyboard-types.ts";
 
 function hasM484Report(reports: readonly HIDReportInfo[]): boolean {
@@ -17,7 +17,7 @@ function hasConfigCollection(collections: readonly HIDCollectionInfo[]): boolean
   ) || hasConfigCollection(collection.children ?? []));
 }
 
-export class M484HidClient {
+export class RedragonM484HidClient {
   private loadedSession?: M484Session;
   private opening?: Promise<void>;
   private closing?: Promise<void>;
@@ -32,10 +32,10 @@ export class M484HidClient {
 
   private async openHandle(): Promise<void> {
     const device = this.device;
-    if (!M484HidClient.isCandidate(device)) throw new Error("M484 configuration collection is unavailable.");
+    if (!RedragonM484HidClient.isCandidate(device)) throw new Error("M484 configuration collection is unavailable.");
     // The registry can inspect and construct candidates synchronously without
     // including the session, codecs and managed upload logic in the entry chunk.
-    const { M484Session } = await import("../../m484/session.ts");
+    const { M484Session } = await import("../../redragon/session.ts");
     if (this.closing) throw new Error("M484 session closed.");
     this.loadedSession = new M484Session({
       sendReport: (reportId, payload) => device.sendReport(reportId, payload),
@@ -178,11 +178,11 @@ export class M484HidClient {
   async readStatus(): Promise<KeyboardStatus> {
     const { identity, model } = await this.readIdentity();
     const configuration = await this.readConfiguration();
-    const { canWriteM484Configuration } = await import("../../m484/models.ts");
+    const { canWriteM484Configuration } = await import("../../redragon/models.ts");
     return {
       brand: "Redragon", name: model.name, connectionType: "Wired", connectionDetail: "USB",
       firmware: [identity.firmware, identity.build], firmwareVersion: identity.firmware, serial: null, layout: "ANSI",
-      activeProfile: null, profileCount: null, profileNames: [], ui: { family: "m484" },
+      activeProfile: null, profileCount: null, profileNames: [], ui: { family: "redragon" },
       m484: { identity, model, configuration, writable: canWriteM484Configuration(identity) },
     };
   }

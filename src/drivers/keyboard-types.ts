@@ -42,7 +42,7 @@ import type { AtkKeyboardState } from "./atk/hid.ts";
 import type { MchoseKeyboardState } from "@openmouse/keyboard-protocol/mchose";
 import type { GloriousModel } from "@openmouse/keyboard-protocol/glorious";
 
-import type { M484Configuration, M484Identification } from "../m484/index.ts";
+import type { M484Configuration, M484Identification } from "../redragon/index.ts";
 
 export interface KeyboardUiHints {
   /** Stable driver id, e.g. "wooting". */
