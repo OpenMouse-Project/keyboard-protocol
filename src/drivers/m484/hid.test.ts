@@ -388,3 +388,27 @@ test("raw Hall capture arms with a listener, excludes concurrent monitors, and d
   assert.equal(device.listener, undefined);
   assert.equal(device.opened, false);
 });
+
+test("closing the WebHID handle stops calibration before releasing it", async () => {
+  let arm!: () => void;
+  const armed = new Promise<void>(resolve => { arm = resolve; });
+  const commands: number[] = [];
+  const device = new Device([collection], (device, request) => {
+    if (request[0] === 13) { device.emit(IDENTITY); device.emit(BUILD); return; }
+    assert.equal(request[0], 0x21);
+    assert.equal(request[5], 8);
+    commands.push(request[6]!);
+    if (request[6] === 0) arm();
+    else { assert.equal(device.opened, true); device.emit(frame([0x21, 0, 0, 0, 2, 8, 0])); }
+  });
+  const client = new M484HidClient(device.asHid());
+  const signal = new AbortController().signal;
+  const running = client.calibrateAll("experimental-all-key-calibration", signal, () => {});
+  await armed;
+  await assert.rejects(client.monitorRawHall(signal, () => {}), /already running/);
+  await client.close();
+  assert.equal(await running, "stopped");
+  assert.deepEqual(commands, [0, 1]);
+  assert.equal(device.listener, undefined);
+  assert.equal(device.opened, false);
+});

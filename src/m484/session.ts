@@ -16,6 +16,7 @@ import {
 import { encodeM484ManagedKeymap, parseM484ManagedKeymap, validateM484ManagedTravel, validateM484ManagedFn, hasM484ManagedRapidSwitch, type M484ManagedKeymap } from "./managed-keymap.ts";
 import { uploadM484ManagedReports } from "./managed-upload.ts";
 import { decodeM484RawHallRow, type M484RawHallRow } from "./raw-hall.ts";
+import { decodeM484CalibrationReport, m484CalibrationRequest, type M484CalibrationReport } from "./calibration.ts";
 
 export interface M484ReportTransport {
   sendReport(reportId: number, payload: Uint8Array<ArrayBuffer>): Promise<void>;
@@ -344,6 +345,70 @@ export class M484Session {
         throw new Error("M484 anti-shake write or restoration could not be verified. Reconnect and check the settings.", { cause: error });
       }
       throw new Error("M484 anti-shake change not confirmed. Original settings were verified.");
+    });
+  }
+
+  /** Native all-key calibration. Original coefficients cannot be read or restored.
+   * Keep the progress observer installed before start and until a terminal reply.
+   */
+  calibrateAll(authorization: "experimental-all-key-calibration", signal: AbortSignal,
+    listener: (report: M484CalibrationReport) => void): Promise<"finished" | "stopped" | "failed"> {
+    if (authorization !== "experimental-all-key-calibration") return Promise.reject(new Error("Explicit M484 calibration authorization required."));
+    return this.serialized(async () => {
+      if (signal.aborted) return "stopped";
+      await this.writableModel();
+      if (signal.aborted) return "stopped";
+      let resolveTerminal!: (report: Exclude<M484CalibrationReport, { kind: "progress" }>) => void;
+      const terminal = new Promise<Exclude<M484CalibrationReport, { kind: "progress" }>>(resolve => { resolveTerminal = resolve; });
+      let result: Exclude<M484CalibrationReport, { kind: "progress" }> | undefined;
+      let cancel!: () => void;
+      const cancelled = new Promise<void>(resolve => { cancel = resolve; });
+      this.stopMonitoring = cancel;
+      signal.addEventListener("abort", cancel, { once: true });
+      const detach = this.transport.onInputReport((id, frame) => {
+        if (id !== M484_REPORT_ID || result) return;
+        const report = decodeM484CalibrationReport(frame);
+        if (!report) return;
+        if (report.kind !== "progress") { result = report; resolveTerminal(report); }
+        listener(report);
+      });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let startAttempted = false;
+      let stopAttempted = false;
+      const stopAndConfirm = async () => {
+        stopAttempted = true;
+        await this.request(m484CalibrationRequest(true), undefined, true);
+        return Promise.race([terminal, new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("M484 calibration stop was not confirmed.")), this.timeoutMs);
+        })]);
+      };
+      try {
+        if (signal.aborted) return "stopped";
+        startAttempted = true;
+        await this.request(m484CalibrationRequest(false));
+        // A bounded user operation, not a per-report deadline: the firmware
+        // may be silent while waiting for the user to press the next key.
+        const deadline = new Promise<void>(resolve => { timer = setTimeout(resolve, 300_000); });
+        await Promise.race([terminal, cancelled, deadline]);
+        clearTimeout(timer);
+        if (result) return result.kind === "finished" ? "finished" : "failed";
+        const ended = await stopAndConfirm();
+        return ended.kind === "finished" ? "stopped" : "failed";
+      } catch (error) {
+        // An interrupted calibration may have changed coefficients. Do not
+        // automatically retry or advertise a successful rollback.
+        clearTimeout(timer);
+        if (startAttempted && !stopAttempted && !result) {
+          await stopAndConfirm().catch(() => undefined);
+        }
+        this.failed = true;
+        throw new Error("M484 calibration state is uncertain. Reconnect and verify keyboard behavior.", { cause: error });
+      } finally {
+        clearTimeout(timer);
+        detach();
+        signal.removeEventListener("abort", cancel);
+        this.stopMonitoring = undefined;
+      }
     });
   }
 

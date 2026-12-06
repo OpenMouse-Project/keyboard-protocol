@@ -1,7 +1,7 @@
 import {
   M484_PAYLOAD_SIZE, M484_REPORT_ID, M484_USB_PRODUCT_ID, M484_USAGE, M484_USAGE_PAGE, M484_VENDOR_ID,
   canWriteM484Configuration, M484Session, type M484Configuration, type M484Identification, type M484KeyPatch,
-  type M484LightingPatch, type M484SettingsBackup, type M484TravelSample, type M484ManagedKeymap, type M484RawHallRow,
+  type M484LightingPatch, type M484SettingsBackup, type M484TravelSample, type M484ManagedKeymap, type M484RawHallRow, type M484CalibrationReport,
 } from "../../m484/index.ts";
 import type { KeyboardStatus } from "../keyboard-types.ts";
 
@@ -138,16 +138,24 @@ export class M484HidClient {
     return this.monitor(signal, combined => this.session.monitorRawHall(combined, listener));
   }
 
-  private async monitor(signal: AbortSignal, start: (signal: AbortSignal) => Promise<void>): Promise<void> {
+  async calibrateAll(authorization: "experimental-all-key-calibration", signal: AbortSignal,
+    listener: (report: M484CalibrationReport) => void): Promise<"finished" | "stopped" | "failed"> {
+    if (authorization !== "experimental-all-key-calibration") throw new Error("Explicit M484 calibration authorization required.");
+    return (await this.monitor(signal, combined => this.session.calibrateAll(authorization, combined, listener))) ?? "stopped";
+  }
+
+  private async monitor<T>(signal: AbortSignal, start: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
     if (this.stream) throw new Error("An M484 monitor is already running.");
     await this.identify();
     if (this.closing || signal.aborted) return;
     if (this.stream) throw new Error("An M484 monitor is already running.");
     const abort = new AbortController();
-    const finished = start(AbortSignal.any([signal, abort.signal]));
+    const result = start(AbortSignal.any([signal, abort.signal]));
+    const finished = result.then(() => undefined);
     this.stream = { abort, finished };
+    void finished.catch(() => undefined);
     try {
-      await finished;
+      return await result;
     } catch (error) {
       this.stream = undefined;
       if (this.faulted) await this.close().catch(() => undefined);

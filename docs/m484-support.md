@@ -637,10 +637,9 @@ of value + 3 and adaptive fixed thresholds. At its nominal 1 kHz scan
 rate the configurable branch requires 4–11 samples from a reset counter.
 This is not a guaranteed input latency; algorithm equivalence on V1_13_00
 is unverified. Do not label the register in milliseconds. The Hall settings
-backup still excludes this separate register. Native calibration writes
-and dead-zone probes remain experimental and are not exposed.
+backup still excludes this separate register. Native calibration is exposed with explicit authorization; dead-zone probes remain excluded.
 
-### Experimental native all-key calibration
+### Native all-key calibration (verified operation; coefficients opaque)
 
 The archived vendor WebHID serializer and button handler establish output
 reports 21 00 00 00 18 08 00 (start) and 21 00 00 00 18 08 01 (stop).
@@ -657,7 +656,12 @@ Owner validation on the exact reference firmware: 81 of 81 magnetic positions
 appeared in a monotonically increasing progress mask, with a terminal status
 of zero after 110.5 seconds. The readable configuration and anti-shake (0)
 were unchanged. This establishes native all-key calibration completion, not
-calibration quality or persistence of the coefficients.
+calibration quality or persistence of the coefficients. Static analysis of
+V1.13.01 identifies a dedicated calibration flash sector at 0x42000 and a
+1056-byte table; persistence of the actual coefficients on V1_13_00 is
+not independently verified. The restored UI requires explicit confirmation,
+shows the firmware progress mask, distinguishes completion from cancellation,
+and compares readable settings and anti-shake before and after the operation.
 
 ### Experimental dead-zone query
 
