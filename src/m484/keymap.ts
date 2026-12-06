@@ -1,17 +1,15 @@
 import {
   decodeM484AdvancedRecord, encodeM484AdvancedRecord, M484_ADVANCED_BINDING_TAG, M484_ADVANCED_RECORD_SIZE,
-  M484_ADVANCED_SLOT_COUNT, type M484AdvancedAssignment,
+  M484_ADVANCED_SLOT_COUNT, type M484DepthPriorityAssignment, type M484SingleKeyAdvancedAssignment,
 } from "./advanced-record.ts";
 import { decodeM484FnMask } from "./configuration.ts";
-import { REDRAGON_K721WRB_ROTARY_SLOTS, type M484PhysicalKey } from "./layout.ts";
-import { M484_MATRIX_COLUMNS, M484_MATRIX_ROWS, m484MatrixAddress } from "./matrix.ts";
+import { REDRAGON_K721WRB_LAYOUT, REDRAGON_K721WRB_ROTARY_SLOTS, type M484PhysicalKey } from "./layout.ts";
+import { m484MatrixAddress } from "./matrix.ts";
 import { M484_COMMAND, M484_PAYLOAD_SIZE } from "./packets.ts";
-
-const bindingSize = 4;
-const planeSize = M484_MATRIX_ROWS * M484_MATRIX_COLUMNS * bindingSize;
-const pageSize = 56;
-const pageCount = Math.ceil(planeSize / pageSize);
-type Layer = "base" | "fn";
+import {
+  M484_KEYMAP_RECORD_SIZE as bindingSize, M484_KEYMAP_PLANE_SIZE as planeSize,
+  M484_KEYMAP_PAGE_SIZE as pageSize, M484_KEYMAP_PAGE_COUNT as pageCount, type M484KeymapLayer as Layer,
+} from "./keymap-pages.ts";
 type Key = { layer: Layer; index: number };
 
 type Snapshot = {
@@ -43,8 +41,8 @@ function copySnapshot(snapshot: Snapshot): Snapshot {
     advanced: snapshot.advanced.map(record => record.slice()) };
 }
 
-/** Require every page and slot. The unflagged empty ACK carries no slot data. */
-export function decodeM484KeymapSnapshot(replies: Iterable<Uint8Array>): Snapshot | undefined {
+/** Require every addressed page and slot. An empty acknowledgment carries no slot data. */
+export function decodeM484KeymapSnapshot(replies: Iterable<Uint8Array>): (Snapshot & { source: "device-readback" }) | undefined {
   const base = new Uint8Array(planeSize);
   const fn = new Uint8Array(planeSize);
   const basePages = new Set<number>();
@@ -80,7 +78,7 @@ export function decodeM484KeymapSnapshot(replies: Iterable<Uint8Array>): Snapsho
   }
   if (!fnProtected || basePages.size !== pageCount || fnPages.size !== pageCount || records.size !== M484_ADVANCED_SLOT_COUNT) return;
   const advanced = Array.from({ length: M484_ADVANCED_SLOT_COUNT }, (_, index) => records.get(index)!);
-  return { base, fn, fnProtected, advanced };
+  return { source: "device-readback", base, fn, fnProtected, advanced };
 }
 
 function applyEdit(before: Snapshot, edit: Edit): Step {
@@ -165,7 +163,7 @@ export function planM484FactoryBindingRestore(snapshot: Snapshot, physicalKey: M
 export function planM484AdvancedAssignment(
   snapshot: Snapshot,
   key: Key,
-  assignment: M484AdvancedAssignment,
+  assignment: M484SingleKeyAdvancedAssignment,
   previous?: RestorePoint,
 ): { steps: readonly Step[]; restorePoint: RestorePoint } {
   const binding = readBinding(snapshot, key);
@@ -181,9 +179,7 @@ export function planM484AdvancedAssignment(
     requireExplicitBinding(binding);
   }
 
-  const references = m484AdvancedReferences(snapshot);
-  const slot = snapshot.advanced.findIndex((bytes, index) => bytes.every(byte => byte === 0) && !references.has(index));
-  if (slot < 0) throw new Error("The M484 advanced bank has no verified free slot.");
+  const slot = availableAdvancedSlot(snapshot);
   const advanced = applyEdit(copySnapshot(snapshot), { kind: "record", slot, bytes: record });
   const replacement = Uint8Array.of(M484_ADVANCED_BINDING_TAG, slot, slot, 0);
   const mapping = applyEdit(advanced.after, { kind: "binding", key: { ...key }, bytes: replacement });
@@ -193,6 +189,37 @@ export function planM484AdvancedAssignment(
       key: { ...key }, original: (previous?.original ?? binding).slice(), binding: replacement.slice(), record: record.slice(),
     },
   };
+}
+
+function availableAdvancedSlot(snapshot: Snapshot): number {
+  const references = m484AdvancedReferences(snapshot);
+  const slot = snapshot.advanced.findIndex((bytes, index) => bytes.every(byte => byte === 0) && !references.has(index));
+  if (slot < 0) throw new Error("The M484 advanced bank has no verified free slot.");
+  return slot;
+}
+
+/** Stage one shared RS record before binding either of its two physical keys. */
+export function planM484DepthPriorityAssignment(snapshot: Snapshot, layer: Layer, assignment: M484DepthPriorityAssignment) {
+  const record = encodeM484AdvancedRecord(assignment);
+  const slot = availableAdvancedSlot(snapshot);
+  const advanced = applyEdit(copySnapshot(snapshot), { kind: "record", slot, bytes: record });
+  let state = advanced.after;
+  const steps = [advanced];
+  const restorePoints = assignment.keys.map(({ index, usage }): RestorePoint => {
+    const key = { layer, index };
+    requireUnprotectedKey(snapshot, key);
+    if (!REDRAGON_K721WRB_LAYOUT.keys.some(physical => physical.index === index && physical.factoryUsage === usage)) {
+      throw new Error("M484 depth priority requires matching physical key descriptors.");
+    }
+    const original = readBinding(snapshot, key);
+    requireExplicitBinding(original);
+    const binding = Uint8Array.of(M484_ADVANCED_BINDING_TAG, slot, slot, 0);
+    const step = applyEdit(state, { kind: "binding", key, bytes: binding });
+    steps.push(step);
+    state = step.after;
+    return { key, original, binding, record: record.slice() };
+  });
+  return { steps, restorePoints };
 }
 
 export function planM484AdvancedRemoval(snapshot: Snapshot, restorePoint: RestorePoint): readonly Step[] {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { encodeM484Request } from "./packets.ts";
-import { decodeM484PrcsPage, decodeM484PrcsPower } from "./paired-keys.ts";
+import { decodeM484PrcsPage, decodeM484PrcsPower, planM484PrcsTrial } from "./paired-keys.ts";
 
 test("PRCS power requires data rather than an empty reply", () => {
   const reply = encodeM484Request([0x24, 2, 0, 0, 6, 1, 0, 0, 0, 0xe0, 0x16]);
@@ -9,6 +9,23 @@ test("PRCS power requires data rather than an empty reply", () => {
   assert.equal(decodeM484PrcsPower(encodeM484Request([0x24, 2])), undefined);
   reply[5] = 2;
   assert.equal(decodeM484PrcsPower(reply), undefined);
+});
+
+test("PRCS trials require both table pages and preserve unrelated raw entries", () => {
+  const power = encodeM484Request([0x24, 2, 0, 0, 6, 0, 0, 0, 0, 0xe0, 0x16]);
+  const first = encodeM484Request([0x24, 1, 0, 0, 40, 1, 2, 8, 9]);
+  const second = encodeM484Request([0x24, 1, 0, 1, 40, 7, 255, 255, 255, 0, 3, 5, 6]);
+  const replies = [power, first, second];
+  for (const [index, mode] of (["lastInput", "firstKey", "secondKey", "neutral"] as const).entries()) {
+    const trial = { page: 1, slot: 1, mode, usages: [4, 7] } as const;
+    const { apply, restore } = planM484PrcsTrial(replies, trial);
+    assert.deepEqual([...apply[0]!.subarray(0, 13)], [0x24, 0, 0, 1, 40, 7, 255, 255, 255, 1, index, 4, 7]);
+    assert.deepEqual([...apply[1]!.subarray(0, 6)], [0x24, 3, 0, 0, 1, 1]);
+    assert.deepEqual([...restore[0]!.subarray(0, 6)], [0x24, 3, 0, 0, 1, 0]);
+    assert.deepEqual(restore[1]!.subarray(3), second.subarray(3));
+    assert.throws(() => planM484PrcsTrial([power, second], trial), /baseline/);
+    assert.throws(() => planM484PrcsTrial(replies, { ...trial, usages: [4, 8] }), /current pair/);
+  }
 });
 
 test("PRCS recognizes priority modes and preserves unknown records and empty slot markers", () => {

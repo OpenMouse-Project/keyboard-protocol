@@ -14,6 +14,7 @@ export const M484_COMMAND = {
   identity: 0x0d,
   fnMask: 0x0e,
   keymap: 0x18,
+  macro: 0x19,
   magnetic: 0x21,
   advancedKeys: 0x22,
   prcs: 0x24,

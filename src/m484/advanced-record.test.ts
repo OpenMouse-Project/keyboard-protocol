@@ -44,6 +44,24 @@ test("TGL stores one toggle action and leaves unknown record types alone", () =>
   assert.equal(decodeM484AdvancedRecord(record.subarray(0, 49)), undefined);
   record[1] = 0x12;
   assert.equal(decodeM484AdvancedRecord(record), undefined);
-  record[0] = 4;
+  record[0] = 0xff;
   assert.equal(decodeM484AdvancedRecord(record), undefined);
+});
+
+test("RS stores two physical key descriptors and uses sparse matrix coordinates", () => {
+  const rs = { kind: "rs", keys: [{ index: 68, usage: 4 }, { index: 70, usage: 7 }] } as const;
+  const record = encodeM484AdvancedRecord(rs);
+  assert.deepEqual([...record.subarray(0, 13)], [4, 0, 4, 0, 0, 3, 2, 0, 7, 0, 0, 3, 4]);
+  assert.deepEqual(decodeM484AdvancedRecord(record), rs);
+  record[12] = 22;
+  assert.equal(decodeM484AdvancedRecord(record), undefined);
+  assert.throws(() => encodeM484AdvancedRecord({ ...rs, keys: [rs.keys[0], rs.keys[0]] }), /different keys/);
+});
+
+test("RKRT keeps press and release actions in their separate four-byte records", () => {
+  const rkrt = { kind: "rkrt", pressUsage: 0x68, releaseUsage: 0x69 } as const;
+  const record = encodeM484AdvancedRecord(rkrt);
+  assert.deepEqual([...record.subarray(0, 11)], [5, 0, 0x68, 0, 0, 0, 0, 0, 0x69, 0, 0]);
+  assert.deepEqual(decodeM484AdvancedRecord(record), rkrt);
+  assert.throws(() => encodeM484AdvancedRecord({ ...rkrt, releaseUsage: 0 }), /usage/);
 });

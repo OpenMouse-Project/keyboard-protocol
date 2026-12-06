@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   decodeM484KeymapSnapshot, executeM484KeymapSteps, planM484FactoryBindingRestore,
   m484AdvancedReferences, planM484AdvancedAssignment, planM484AdvancedRemoval, planM484AdvancedSlotRestore,
+  planM484DepthPriorityAssignment,
   planM484OrdinaryBindingRestore,
 } from "./keymap.ts";
 import type { M484AdvancedAssignment } from "./advanced-record.ts";
@@ -10,7 +11,7 @@ import { m484MatrixAddress } from "./matrix.ts";
 import { REDRAGON_K721WRB_LAYOUT, REDRAGON_K721WRB_ROTARY_SLOTS } from "./layout.ts";
 import { encodeM484Request } from "./packets.ts";
 
-type Snapshot = NonNullable<ReturnType<typeof decodeM484KeymapSnapshot>>;
+type Snapshot = Omit<NonNullable<ReturnType<typeof decodeM484KeymapSnapshot>>, "source">;
 type Edit = Parameters<Parameters<typeof executeM484KeymapSteps>[0]["writeEdit"]>[0];
 
 const physicalX = REDRAGON_K721WRB_LAYOUT.keys.find(key => key.code === "KeyX")!;
@@ -82,10 +83,25 @@ function simulation(initial: Snapshot) {
   };
 }
 
+test("RS stages one record and keeps it until both bindings have been restored", async () => {
+  const original = fixture();
+  const keys = [{ index: 68, usage: 4 }, { index: 70, usage: 7 }] as const;
+  for (const { index, usage } of keys) original.base.set([0, usage, 0, 0], index * 4);
+  const device = simulation(original);
+  const { steps, restorePoints: [first, second] } = planM484DepthPriorityAssignment(device.state, "base", { kind: "rs", keys });
+  assert.deepEqual(steps.map(step => step.edit.kind), ["record", "binding", "binding"]);
+  await executeM484KeymapSteps(device, steps);
+  await executeM484KeymapSteps(device, planM484AdvancedRemoval(device.state, first!));
+  assert.throws(() => planM484AdvancedSlotRestore(device.state, first!), /still referenced/);
+  await executeM484KeymapSteps(device, planM484AdvancedRemoval(device.state, second!));
+  await executeM484KeymapSteps(device, planM484AdvancedSlotRestore(device.state, first!));
+  assert.deepEqual(device.state, original);
+});
+
 test("reads complete sparse base, Fn and advanced tables amid unrelated reports", () => {
   const state = fixture();
   const frames = reports(state).reverse();
-  assert.deepEqual(decodeM484KeymapSnapshot([encodeM484Request([0x21]), ...frames, frames[0]!]), state);
+  assert.deepEqual(decodeM484KeymapSnapshot([encodeM484Request([0x21]), ...frames, frames[0]!]), { ...state, source: "device-readback" });
   assert.equal(decodeM484KeymapSnapshot(frames.slice(1)), undefined);
   assert.equal(decodeM484KeymapSnapshot(frames.filter(frame => frame[0] !== 0x0e)), undefined);
   assert.equal(decodeM484KeymapSnapshot([...frames.slice(0, -1), frames.at(-1)!.slice(0, 45)]), undefined);

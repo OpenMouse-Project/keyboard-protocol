@@ -1,23 +1,29 @@
+import { m484MatrixAddress, M484_MATRIX_COLUMNS, M484_MATRIX_ROWS } from "./matrix.ts";
+
 export const M484_ADVANCED_SLOT_COUNT = 40;
 export const M484_ADVANCED_RECORD_SIZE = 50;
 export const M484_ADVANCED_BINDING_TAG = 0x17;
 
-const recordType = { dks: 1, mt: 2, tgl: 3 } as const;
+const recordType = { dks: 1, mt: 2, tgl: 3, rs: 4, rkrt: 5 } as const;
 const dksActionOffset = 5;
 const dksActionSize = 8;
 
 /** DKS step bytes in order from initial press to final release. */
 export type M484DksSteps = readonly [0 | 1 | 2, 0 | 1 | 2 | 3, 0 | 1 | 2 | 3, 0 | 1];
 
-export type M484AdvancedAssignment =
+export type M484DepthPriorityKey = { index: number; usage: number };
+export type M484SingleKeyAdvancedAssignment =
   | { kind: "mt"; tapUsage: number; holdUsage: number; holdMs: number }
   | { kind: "tgl"; usage: number }
+  | { kind: "rkrt"; pressUsage: number; releaseUsage: number }
   | {
     kind: "dks";
     /** In travel order: shallow press, deep press, deep release, shallow release. */
     thresholdsMm: readonly [number, number, number, number];
     actions: readonly ({ usage: number; steps: M484DksSteps } | null)[];
   };
+export type M484DepthPriorityAssignment = { kind: "rs"; keys: readonly [M484DepthPriorityKey, M484DepthPriorityKey] };
+export type M484AdvancedAssignment = M484SingleKeyAdvancedAssignment | M484DepthPriorityAssignment;
 
 function isKeyboardUsage(usage: number): boolean {
   return Number.isInteger(usage) && ((usage >= 4 && usage <= 0xa4) || (usage >= 0xe0 && usage <= 0xe7));
@@ -74,7 +80,21 @@ export function encodeM484AdvancedRecord(assignment: M484AdvancedAssignment): Ui
         writeKeyboardAction(record, offset, action.usage);
         record.set(action.steps, offset + 4);
       });
+      break;
     }
+    case "rkrt":
+      writeKeyboardAction(record, 1, assignment.pressUsage);
+      writeKeyboardAction(record, 7, assignment.releaseUsage);
+      break;
+    case "rs":
+      if (assignment.keys[0].index === assignment.keys[1].index) throw new RangeError("M484 depth priority needs two different keys.");
+      assignment.keys.forEach(({ index, usage }, key) => {
+        const offset = 1 + key * 6;
+        const { row, column } = m484MatrixAddress(index);
+        writeKeyboardAction(record, offset, usage);
+        record.set([row, column], offset + 4);
+      });
+      break;
   }
   return record;
 }
@@ -114,5 +134,25 @@ export function decodeM484AdvancedRecord(record: Uint8Array): M484AdvancedAssign
       const [a, b, c, d] = units.map(value => value / 10);
       return { kind: "dks", thresholdsMm: [a!, b!, c!, d!], actions };
     }
+    case recordType.rkrt: {
+      const pressUsage = readKeyboardAction(record, 1);
+      const releaseUsage = readKeyboardAction(record, 7);
+      if (pressUsage !== undefined && releaseUsage !== undefined) return { kind: "rkrt", pressUsage, releaseUsage };
+      return;
+    }
+    case recordType.rs: {
+      const first = readDepthPriorityKey(record, 1);
+      const second = readDepthPriorityKey(record, 7);
+      if (first && second && first.index !== second.index) return { kind: "rs", keys: [first, second] };
+    }
+  }
+}
+
+function readDepthPriorityKey(record: Uint8Array, offset: number): M484DepthPriorityKey | undefined {
+  const usage = readKeyboardAction(record, offset);
+  const row = record[offset + 4]!;
+  const column = record[offset + 5]!;
+  if (usage !== undefined && row < M484_MATRIX_ROWS && column < M484_MATRIX_COLUMNS) {
+    return { usage, index: row * M484_MATRIX_COLUMNS + column };
   }
 }

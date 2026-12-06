@@ -79,6 +79,13 @@ configuration for changes outside its target and restored the snapshot.
 | F2 rapid release | 0.2 to 0.3 mm | Passed | |
 | Main RGB brightness | Step 0 to 1, which visibly lit the board | Passed | Passed |
 
+A later reconnect during the isolated rotary trial changed the main effect
+from Static to Wave while retaining the stored foreground color. A subsequent
+RGB-only reconnect trial retained Static and matched the full readable baseline.
+The later isolated keymap trial also left RGB unchanged across reconnect.
+The vendor WebHID effect picker sends a standalone `07 00 00 00 0e` write
+with the full register, with no additional save request in that handler.
+
 Key writes use `21 00 00 00 18 <mode>`, a 22-byte per-column row-bit mask,
 then the four threshold low bytes followed by their four high bytes. The
 driver sets one bit per request, reads the current key first and preserves both
@@ -177,8 +184,8 @@ bits at offsets 17 and 18.
 | Polling | Polling menu gated by status bit 3, which is clear on this firmware | Read and write the configured 1, 2, 4 and 8 kHz rates | All four read back and restored. The 8 → 4 kHz change persisted across USB reconnect |
 | Dead zones | Controls gated by status bit 4 | Omitted | Flag clear. Vendor uses `26 00` in both the read routine and the reset UI, so it was not safe to treat as a generic read-write capability |
 | Calibration | General calibration page has separate all-key and per-key paths. Clear per-key bit selects the all-key variant | Omitted | Per-key option not advertised. All-key path has no reversible read-back of original calibration |
-| Base and Fn mappings | Generic editor and per-product browser cache. Default immediately runs Apply and can stop keyboard input | Fn mask read only. Explicit binding restoration is covered by offline tests | `18 80` and `18 82` were silent in the vendor setup capture and both isolated probes. An isolated binding write still needs validation |
-| Rotary knob | Geometry 15, with reserved records at sparse slots 16–21. Both vendor compilers emit the same six fixed records. | Geometry displayed. The offline binding planner protects slots 15–21 in both planes | Three records match mute, volume down and volume up in the vendor action table. Native rebinding remains unverified |
+| Base and Fn mappings | Generic editor and per-product browser cache. Default immediately runs Apply and can stop keyboard input | Fn mask and host-side base draft. Explicit binding restoration is covered by offline tests | `18 80` and `18 82` were silent. An isolated explicit base page worked for knob press. Persistent keymap writes remain unverified |
+| Rotary knob | Geometry 15, with reserved records at sparse slots 16–21. Both vendor compilers emit the same six fixed records. | Media-mode press and rotation in the host-side draft | F13 worked on media-mode press until USB reconnect. The original mute action returned on reconnect |
 | Anti-shake | Windows names a global one-byte setting and uses distinct read and write selectors | Read-only diagnostic decoder | Query returned the raw value 3 |
 | Macros | Generic editor, browser-local profile data, and ten slot queries `19 80`–`19 89` | Omitted | No slot replies in the vendor initialization capture |
 | DKS, MT, TGL | General advanced editor for magnetic models with 40 records referenced from the base/Fn map | Shared codecs and restoration tests for both layers. Device editing is gated | Owner confirmed MT tap B and hold A on X with 150 ms. `22 80` returned an unflagged, zero-length reply in both traces. DKS and TGL remain unverified |
@@ -200,10 +207,11 @@ The base and Fn requests use byte 1 of `0x18` as plane names `80` and `82`.
 The vendor parser expects matching flags, a big-endian page number in bytes
 2–3, and four-byte entries at byte 5. There are 14 entries per full page and
 10 pages for 132 sparse slots. The vendor **write** path instead sends byte 1
-values 0 and 2, rewriting the complete table. Firmware replies are required
-before OpenMouse can use that path while preserving the original map. The
-vendor's ability to display cached or factory bindings cannot substitute for
-those replies.
+values 0 and 2, rewriting the complete table. The scoped page encoder uses
+the same addressing and can plan only the pages that differ between two
+complete supplied profiles, including the matching recovery frames. The
+vendor's ability to display cached or factory bindings supplies no onboard
+keymap data.
 
 The advanced query similarly uses byte 1 `80`. The parser only accepts
 responses with that flag and a slot index, which the captured zero-length
@@ -234,9 +242,10 @@ assignment serializes as `00 1b 00 00`. The rotary path additionally supplies
 fixed entries in six base slots. The Windows compiler at `0049dc80` emits
 the same values in both plane iterations for this product. Slots 16 through
 21 are `07 12 00 00`, `07 11 00 00`, `07 10 00 00`, `02 02 00 00`,
-`03 01 00 00` and `03 00 00 00`. The first three match mute, volume down
-and volume up in the vendor action dictionary. The final three are opaque.
-The WebHID Fn serializer has no rotary block. The Windows Fn-plane defaults
+`03 01 00 00` and `03 00 00 00`. The vendor dictionary identifies these as
+mute, volume down, volume up, lighting effect cycle, brightness down and
+brightness up respectively. The WebHID Fn serializer has no rotary block.
+The Windows Fn-plane defaults
 provide no evidence of independently editable encoder actions. The live
 Fn protection mask marks every slot from 16 through 21 protected.
 The serializers have no read-modify-write
@@ -251,6 +260,17 @@ acknowledgment and continues after a timeout, while the keymap and advanced
 writers wait for the sends to resolve. None reads back the changed bindings. With macros
 present, the keymap writers can use the previous macro slot indices because
 `setMacroValue` rebuilds that lookup after both planes were sent.
+
+The Windows Download path handles `18` page acknowledgments independently
+from an inbound Download status carried in a nonzero byte 13 of a `01`
+status report. The traced completion path has no explicit post-download
+save request. A single explicit `18 00` page write took effect until
+the K721WRB reconnected, both immediately and after a 60-second idle period.
+The Windows packet builder uses the same command and layer flag for its
+full and remainder pages. The retail SDK maps the Windows keymap builder's
+internal `17` to wire `18`. A complete-base trial is prepared with an explicit
+factory recovery plane. Firmware-side completion and persistent keymap
+programming remain unverified.
 
 The reset-to-zero encoding, the full-table rewrite, and when the firmware
 makes individual writes active are separate questions. The captured `18`
@@ -272,7 +292,26 @@ restoring an allocated slot to its original empty state as a separate step
 after read-back, only when every base and Fn reference is gone and the record
 still matches. A live adapter needs exclusive access and verification that
 isolated binding, record, and slot restoration writes preserve their peers.
-OpenMouse currently exposes no M484 keymap or advanced-key writes.
+
+The offline RS planner stages one shared record before writing either of its
+key assignments. The macro planner uses an explicitly supplied vendor-format
+record and a complete bank, reserves one unused slot, and frames only its five
+pages. Reclaiming a macro or advanced slot requires that neither plane still
+references it. RKRT carries separate keyboard usages for press and release.
+On the reference K721WRB build, an isolated base page using explicit
+bindings preserved neighboring inputs and assigned knob press to F13. The
+owner confirmed that writing the original explicit page brought mute back.
+The full base template covers all populated physical positions, the Fn
+modifier and six sparse rotary assignments. The Fn layer remains an
+independently addressed plane whose factory and current bytes are unknown.
+The base page encoder rejects zero records at populated positions and
+requires explicit base records on recovery pages as well.
+
+OpenMouse can display the base template and edit, save and reopen an
+opt-in host-side base draft. Draft backups carry the full reference-build
+identity and the base plane. The integration stops at the draft editor while
+live restoration, persistence and broader hardware behavior are under
+validation. Authoritative read-back still requires complete addressed replies.
 
 ### Advanced records and native key pairs
 
