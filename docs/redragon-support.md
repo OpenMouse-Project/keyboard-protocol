@@ -89,9 +89,9 @@ bits at offsets 17 and 18.
 | Base and Fn mappings | Generic editor and per-product browser cache. Default immediately runs Apply and can stop keyboard input | Host-managed complete image with Fn protection mask and recovery journal | No onboard map readback. Full 110-report uploads retained tested base and ordinary Fn remaps across USB reconnection |
 | Rotary knob | Geometry 15, with reserved records at sparse slots 16–21 | Media-mode press and rotation in the managed image | Isolated page writes reverted; full managed upload retained F13 press. Mouse wheel output in both directions verified by owner, including reconnect |
 | Anti-shake | Windows names a global one-byte setting and uses distinct read and write selectors | Verified integer control 0–7 | Writes to 0 and 7, readback, restoration to 3 and persistence of 7 verified |
-| Macros | Generic editor, browser-local profile data, and ten slot queries `19 80`–`19 89` | Managed play-once keyboard macros | No slot readback. Tested macro assignment survived a full OpenMouse upload and reconnect; advanced Fn assignments unverified |
-| DKS, MT, TGL | General advanced editor for magnetic models with 40 records referenced from the base/Fn map | Managed single-key advanced assignments; DKS taps only | Tested base DKS, MT and TGL persisted through OpenMouse upload and reconnect. Advanced Fn behavior unverified; no bank readback |
-| SOCD and paired-key functions | PRCS, RS and RKRT use separate capability gates and two command families | RS encoder and recovery support; no RS installation when the advertisement is clear. PRCS and RKRT omitted | Reference flags clear; PRCS reads silent. Unsupported RS trial suppressed A/D input until removed |
+| Macros | Generic editor, browser-local profile data, and ten slot queries `19 80`–`19 89` | Managed base-layer play-once keyboard macros | No slot readback. Tested macro assignment survived a full OpenMouse upload and reconnect; advanced Fn assignments unverified |
+| DKS, MT, TGL | General advanced editor for magnetic models with 40 records referenced from the base/Fn map | Managed base-layer single-key advanced assignments; DKS taps only | Tested base DKS, MT and TGL persisted through OpenMouse upload and reconnect. Advanced Fn behavior unverified; no bank readback |
+| SOCD and paired-key functions | PRCS, RS and RKRT use separate capability gates and two command families | RS encoder and recovery support; no live RS installation. PRCS and RKRT omitted | Reference flags clear; PRCS reads silent. Unsupported RS trial suppressed A/D input until removed |
 | Profiles | Five browser-local profiles. Vendor switches via `21 12` when firmware reports a preset; otherwise it reapplies cached bindings, lighting and triggers | Portable OpenMouse files for Hall settings, polling and main lighting | The active-preset command `21 11` was silent in both traces. The hardware profile count is unresolved |
 | Analog gamepad | Firmware-gated mode | Omitted | Clear gamepad flag and no gamepad collection on this USB configuration |
 | Raw Hall diagnostics | Separate sensor stream | Read-only capture with bounded per-key statistics in Diagnostics | Native capture confirmed six ordered rows per nominal millisecond; WebHID integration still requires regression testing |
@@ -101,7 +101,7 @@ bits at offsets 17 and 18.
 - Per-key writes preserve independent fields and confirm each record by read-back. Multi-key edits preflight every target; a failed write may leave the confirmed prefix changed and the failed key unconfirmed. No ambiguous transaction is automatically replayed.
 - All fourteen main lighting effects use the firmware's returned limits and effect-specific fields. The complete 12-byte register is verified after writes, with attempted verified restoration on mismatch. The 116 hardware trials restored the baseline. Radar and Striation normalize direction selectors 0/1 to read-back 6/7; see the linked research notebook for other captured transitions.
 - Configured polling rates of 1, 2, 4 and 8 kHz and anti-shake values 0–7 are verified by read-back. The configured rate is not a measurement of fresh key reports or latency.
-- Settings backups contain Hall settings, polling and the main lighting register, not calibration coefficients or onboard bindings. Restore matches identity and key positions, preflights forward and reverse changes, and verifies readable settings.
+- Settings backups contain Hall settings, polling and the main lighting register, not calibration coefficients or onboard bindings. Restore matches identity and key positions, preflights forward and reverse changes, and verifies readable settings including anti-shake. On a confirmed mismatch, rollback is planned from observed current records; ambiguous transport failures stop further writes.
 
 ## Host-managed keymaps
 
@@ -124,10 +124,9 @@ wheel directions. Other mouse buttons and Fn mouse/wheel overrides are rejected.
 Media rotary slots 16–18 are editable; lighting-mode rotary slots are reserved.
 Macro slots hold balanced keyboard press/release events with delay-after,
 play once. MT, TGL and tap-only DKS use one owner per slot across both layers.
-DKS thresholds are checked against reported travel. Advanced Fn execution
-remains unverified. RS records have exactly two base-layer owners and can be
-removed from old recovery files; live installation is blocked when the
-advertised capability is clear, as on the reference firmware. PRCS and RKRT
+DKS thresholds are checked against reported travel. Advanced Fn execution remains unverified. Advanced Fn assignments and RS remain
+parseable for editing older recovery images, but live installation is blocked
+regardless of capability advertisement or authorization. PRCS and RKRT
 are not exposed.
 
 Physical persistence was confirmed for tested ordinary base/Fn remaps, Ctrl+A,

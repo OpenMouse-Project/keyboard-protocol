@@ -13,7 +13,7 @@ import {
   type M484KeyPatch, type M484LightingPatch,
 } from "./writes.ts";
 
-import { encodeM484ManagedKeymap, parseM484ManagedKeymap, validateM484ManagedTravel, validateM484ManagedFn, hasM484ManagedRapidSwitch, type M484ManagedKeymap } from "./managed-keymap.ts";
+import { encodeM484ManagedKeymap, parseM484ManagedKeymap, validateM484ManagedTravel, validateM484ManagedFn, validateM484ManagedInstallation, type M484ManagedKeymap } from "./managed-keymap.ts";
 import { uploadM484ManagedReports } from "./managed-upload.ts";
 import { decodeM484RawHallRow, type M484RawHallRow } from "./raw-hall.ts";
 import { decodeM484CalibrationReport, m484CalibrationRequest, type M484CalibrationReport } from "./calibration.ts";
@@ -495,17 +495,12 @@ export class M484Session {
     if (authorization !== "replace-both-maps-and-banks" && authorization !== "replace-with-experimental-rapid-switch") throw new Error("Explicit M484 replacement authorization required.");
     // Copy/validate before queuing so edits cannot race a waiting operation.
     const image = parseM484ManagedKeymap(input, input.identity);
-    if (hasM484ManagedRapidSwitch(image) && authorization !== "replace-with-experimental-rapid-switch") {
-      throw new Error("Experimental Rapid Switch requires explicit authorization.");
-    }
+    validateM484ManagedInstallation(image);
     return this.serialized(async () => {
       const { identity } = await this.identifyDevice();
       const frames = encodeM484ManagedKeymap(image, identity);
       const before = await this.readConfigurationNow();
       const limits = before.travelLimits;
-      if (hasM484ManagedRapidSwitch(image) && !before.capabilities.advertisedRs) {
-        throw new Error("Rapid Switch is not advertised by this M484 firmware.");
-      }
       validateM484ManagedFn(image, before.fnMask);
       validateM484ManagedTravel(image, (limits.minimumReportedSteps ?? 1) * limits.stepMm, limits.maximumSteps * limits.stepMm);
       const antiShake = await this.readAntiShakeNow();

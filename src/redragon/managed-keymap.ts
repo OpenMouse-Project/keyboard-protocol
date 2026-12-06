@@ -1,3 +1,4 @@
+import { M484_KEYMAP_RECORD_SIZE } from "./keymap-pages.ts";
 import type { M484Identity } from "./identity.ts";
 import {
   encodeM484KeymapPage, encodeM484OrdinaryBinding, m484FactoryKeymap, m484KeymapBinding,
@@ -190,6 +191,17 @@ export function editM484ManagedFn(input: M484ManagedKeymap, index: number,
   const next = editManagedLayer(input, "fn", index, assignment, protectedIndices);
   validateM484ManagedFn(next, protectedIndices);
   return next;
+}
+
+/** Inspect parsed host images without discarding recovery data from older experiments. */
+export function hasM484ManagedAdvancedFn(image: M484ManagedKeymap): boolean {
+  return image.fn.some((byte, index) => index % M484_KEYMAP_RECORD_SIZE === 0 && (byte === 0x10 || byte === 0x17));
+}
+
+/** The reference firmware has not been verified to execute these assignments safely. */
+export function validateM484ManagedInstallation(image: M484ManagedKeymap): void {
+  if (hasM484ManagedRapidSwitch(image)) throw new Error("Rapid Switch installation is not hardware-verified.");
+  if (hasM484ManagedAdvancedFn(image)) throw new Error("Advanced Fn assignments are not hardware-verified.");
 }
 
 export function encodeM484ManagedKeymap(input: M484ManagedKeymap, identity: M484Identity): Uint8Array<ArrayBuffer>[] {

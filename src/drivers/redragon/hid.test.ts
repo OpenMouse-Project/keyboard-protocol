@@ -284,18 +284,17 @@ test("WebHID rejects an unsupported image before writes and faults on a partial 
   }
 });
 
-test("RS images require advertised support and distinct authorization before any managed write", async () => {
+test("RS installation is blocked even with advertised support and experimental authorization", async () => {
   const device = managedUploadDevice({ advertisedRs: true });
   const client = new RedragonM484HidClient(device.asHid());
   const { identity } = await client.readIdentity();
   const clean = createM484ManagedKeymap(identity, m484FactoryKeymap(identity)!.base);
   const pair = addM484ManagedRapidSwitch(clean, 68, 70);
-  await assert.rejects(client.applyManagedKeymap(pair, "replace-both-maps-and-banks"), /explicit authorization/);
+  for (const authorization of ["replace-both-maps-and-banks", "replace-with-experimental-rapid-switch"] as const) {
+    await assert.rejects(client.applyManagedKeymap(pair, authorization), /not hardware-verified/);
+  }
   assert.equal(device.sent.filter(isMapWrite).length, 0);
   assert.equal(client.faulted, false);
-  const result = await client.applyManagedKeymap(pair, "replace-with-experimental-rapid-switch");
-  assert.equal(result.verification, "submitted-not-readback");
-  assert.equal(device.sent.filter(isMapWrite).length, 110);
   await client.close();
 });
 
@@ -317,7 +316,7 @@ test("RS capability gate prevents writes even with experimental authorization", 
   const { identity } = await client.readIdentity();
   const clean = createM484ManagedKeymap(identity, m484FactoryKeymap(identity)!.base);
   const pair = addM484ManagedRapidSwitch(clean, 68, 70);
-  await assert.rejects(client.applyManagedKeymap(pair, "replace-with-experimental-rapid-switch"), /not advertised/);
+  await assert.rejects(client.applyManagedKeymap(pair, "replace-with-experimental-rapid-switch"), /not hardware-verified/);
   assert.equal(device.sent.filter(isMapWrite).length, 0);
   assert.equal(client.faulted, false);
   await client.close();
@@ -451,4 +450,17 @@ test("close waits for an in-flight HID open without sending identity", async () 
   await assert.rejects(pending, /closed/i);
   await closed;
   assert.equal(device.opened, false);
+});
+
+test("advanced Fn assignments remain parseable but cannot be installed on hardware", async () => {
+  const device = managedUploadDevice();
+  const client = new RedragonM484HidClient(device.asHid());
+  const { identity } = await client.readIdentity();
+  const clean = createM484ManagedKeymap(identity, m484FactoryKeymap(identity)!.base);
+  const advanced = editM484ManagedFn(clean, 68, { kind: "mt", tapUsage: 4, holdUsage: 5, holdMs: 150 }, []);
+  assert.equal(encodeM484ManagedKeymap(advanced, identity).length, 110);
+  await assert.rejects(client.applyManagedKeymap(advanced, "replace-both-maps-and-banks"), /Advanced Fn assignments are not hardware-verified/);
+  assert.equal(device.sent.filter(isMapWrite).length, 0);
+  assert.equal(client.faulted, false);
+  await client.close();
 });
