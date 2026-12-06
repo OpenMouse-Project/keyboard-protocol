@@ -14,7 +14,7 @@ export interface M484PhysicalKey {
 }
 
 /** Knob geometry placeholder plus the six entries reserved by both vendor compilers. */
-export const REDRAGON_K721WRB_ROTARY_SLOTS: readonly number[] = [15, 16, 17, 18, 19, 20, 21];
+export const REDRAGON_K721WRB_ROTARY_SLOTS: readonly number[] = Object.freeze([15, 16, 17, 18, 19, 20, 21]);
 
 type KeyGeometry = readonly [index: number, code: string, label: string, usage: number | null,
   x: number, y: number, width?: number, height?: number];
@@ -105,10 +105,10 @@ const geometry: readonly KeyGeometry[] = [
   [125, "ArrowRight", "Right", 0x4f, 596, 217],
 ];
 
-export const REDRAGON_K721WRB_LAYOUT = {
+export const REDRAGON_K721WRB_LAYOUT = Object.freeze({
   width: 653,
   height: 265,
-  keys: geometry.map(([index, code, label, factoryUsage, x, y, width = 35, height = 35]): M484PhysicalKey => ({
+  keys: Object.freeze(geometry.map(([index, code, label, factoryUsage, x, y, width = 35, height = 35]): Readonly<M484PhysicalKey> => Object.freeze({
     index, code, label, factoryUsage, x, y, width, height, shape: code === "RotaryKnob" ? "knob" : "key",
-  })) as readonly M484PhysicalKey[],
-} as const;
+  }))),
+} as const);

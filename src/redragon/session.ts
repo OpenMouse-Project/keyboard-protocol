@@ -70,14 +70,17 @@ export class M484Session {
   private request(prefix: readonly number[], decode?: undefined, cleanup?: boolean): Promise<void>;
   private async request<T>(prefix: readonly number[], decode?: (frame: Uint8Array) => T | undefined, cleanup = false): Promise<T | void> {
     if (this.failed && !cleanup) throw new Error("Reconnect the keyboard before reading M484 reports.");
+    const payload = encodeM484Request(prefix);
     let stop: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const reply = decode ? new Promise<T>(resolve => {
+      const reply = decode ? new Promise<T>((resolve, reject) => {
         stop = this.transport.onInputReport((reportId, frame) => {
           if (reportId !== M484_REPORT_ID) return;
-          const result = decode(frame);
-          if (result !== undefined) resolve(result);
+          try {
+            const result = decode(frame);
+            if (result !== undefined) resolve(result);
+          } catch (error) { reject(error); }
         });
       }) : Promise.resolve();
       const deadline = new Promise<never>((_, reject) => {
@@ -88,7 +91,7 @@ export class M484Session {
       });
       const send = Promise.resolve().then(() => {
         if (this.failed && !cleanup) throw new Error("M484 session closed.");
-        return this.transport.sendReport(M484_REPORT_ID, encodeM484Request(prefix));
+        return this.transport.sendReport(M484_REPORT_ID, payload);
       });
       const [result] = await Promise.race([Promise.all([reply, send]), deadline]);
       return result;
@@ -121,11 +124,14 @@ export class M484Session {
       this.failed = true;
       throw new Error(`Unsupported M484 keyboard product: ${identity.product}.`);
     }
-    return this.identification = { identity, model };
+    return this.identification = Object.freeze({ identity: Object.freeze(identity), model });
   }
 
   identify(): Promise<M484Identification> {
-    return this.serialized(() => this.identifyDevice());
+    return this.serialized(async () => {
+      const { identity, model } = await this.identifyDevice();
+      return { identity: { ...identity }, model };
+    });
   }
 
   private async writableModel(): Promise<M484Model> {
@@ -263,7 +269,18 @@ export class M484Session {
       const current = await this.readPollingRate();
       if (current === hz) return current;
       if (!supported.includes(current)) throw new Error("The current polling rate cannot be restored by this driver.");
-      return this.writePollingRate(hz);
+      try {
+        return await this.writePollingRate(hz);
+      } catch (error) {
+        if (this.faulted) throw error;
+        try {
+          if (await this.readPollingRate() !== current) await this.writePollingRate(current);
+        } catch (restoreError) {
+          this.failed = true;
+          throw new Error("M484 polling rate did not confirm the change or verify restoration.", { cause: restoreError });
+        }
+        throw new Error("M484 polling rate did not confirm the requested value. Original rate verified.", { cause: error });
+      }
     });
   }
 
@@ -526,15 +543,20 @@ export class M484Session {
         const target = keys.get(original.index)!;
         if (sameM484KeySettings(original, target)) continue;
         const forward = planM484KeyRestore(original, target, before.travelLimits);
-        const reverse = planM484KeyRestore(target, original, before.travelLimits);
+        planM484KeyRestore(target, original, before.travelLimits); // Preflight reverse reachability.
         const write = async (records: readonly M484KeySettings[]) => {
           for (const record of records) await this.writeKey(original.index, record);
         };
-        steps.push({ apply: () => write(forward), rollback: () => write(reverse) });
+        steps.push({ apply: () => write(forward), rollback: async () => {
+          const actual = await this.readKey(original.index);
+          if (!sameM484KeySettings(actual, original)) {
+            await write(planM484KeyRestore(actual, original, before.travelLimits));
+          }
+        } });
       }
       if (!sameM484Register(before.lighting.raw, backup.lighting)) {
         const forward = planM484LightingRestore(identity, before.lighting.raw, backup.lighting, before.lightingModes);
-        const reverse = planM484LightingRestore(identity, backup.lighting, before.lighting.raw, before.lightingModes);
+        planM484LightingRestore(identity, backup.lighting, before.lighting.raw, before.lightingModes);
         const write = async (plans: typeof forward) => {
           for (const { request, expected } of plans) {
             if (!sameM484Register((await this.writeLighting(request)).raw, expected)) {
@@ -542,7 +564,12 @@ export class M484Session {
             }
           }
         };
-        steps.push({ apply: () => write(forward), rollback: () => write(reverse) });
+        steps.push({ apply: () => write(forward), rollback: async () => {
+          const actual = await this.readLighting();
+          if (!sameM484Register(actual.raw, before.lighting.raw)) {
+            await write(planM484LightingRestore(identity, actual.raw, before.lighting.raw, before.lightingModes));
+          }
+        } });
       }
       if (before.pollingRateHz !== backup.pollingRateHz) {
         const current = before.pollingRateHz;
@@ -551,9 +578,10 @@ export class M484Session {
         if (current === null || target === null || !rates.includes(current) || !rates.includes(target)) {
           throw new Error("The backup polling rate cannot be restored by verified writes.");
         }
-        steps.push({ apply: () => this.writePollingRate(target), rollback: () => this.writePollingRate(current) });
+        steps.push({ apply: () => this.writePollingRate(target), rollback: async () => { if (await this.readPollingRate() !== current) await this.writePollingRate(current); } });
       }
       if (steps.length === 0) return before;
+      const antiShakeBefore = await this.readAntiShakeNow();
 
       const attempted: Step[] = [];
       try {
@@ -564,6 +592,7 @@ export class M484Session {
         const after = await this.readConfigurationNow();
         const expected = { ...before, lighting: after.lighting, pollingRateHz: backup.pollingRateHz, keys: after.keys };
         if (!sameM484Register(after.lighting.raw, backup.lighting) || JSON.stringify(after) !== JSON.stringify(expected)
+          || await this.readAntiShakeNow() !== antiShakeBefore
           || after.keys.length !== keys.size || after.keys.some(key => {
             const target = keys.get(key.index);
             return !target || !sameM484KeySettings(key, target);
@@ -575,11 +604,12 @@ export class M484Session {
         let restored = !this.faulted;
         for (const step of attempted.reverse()) {
           if (this.faulted) break;
-          try { await step.rollback(); } catch { restored = false; }
+          try { await step.rollback(); } catch { restored = false; this.failed = true; break; }
         }
         if (restored) {
           try {
-            restored = JSON.stringify(await this.readConfigurationNow()) === JSON.stringify(before);
+            restored = JSON.stringify(await this.readConfigurationNow()) === JSON.stringify(before)
+              && await this.readAntiShakeNow() === antiShakeBefore;
           } catch { restored = false; }
         }
         if (!restored) this.failed = true;

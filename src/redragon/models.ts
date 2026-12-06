@@ -3,7 +3,7 @@ import type { M484LightingPatch } from "./writes.ts";
 import type { M484Identity } from "./identity.ts";
 import { REDRAGON_K721WRB_LAYOUT } from "./layout.ts";
 
-export const M484_MODELS = [{
+export const M484_MODELS = Object.freeze([Object.freeze({
   name: "Redragon K721WRB",
   databaseName: "M82",
   oem: "fengrun_redragon",
@@ -14,11 +14,11 @@ export const M484_MODELS = [{
   product: "7272USZAXNHJHERGB",
   writeFirmware: "V1_13_00",
   writeBuild: "Aug 19 2024 13:42:28",
-  verifiedPollingRates: [1000, 2000, 4000, 8000],
+  verifiedPollingRates: Object.freeze([1000, 2000, 4000, 8000] as const),
   // Every vendor control for these effects passed the V1_13_00 hardware batch.
-  verifiedLightingEffects: [0, 1, 2, 3, 4, 6, 7, 8, 9, 11, 12, 14, 15, 16],
+  verifiedLightingEffects: Object.freeze([0, 1, 2, 3, 4, 6, 7, 8, 9, 11, 12, 14, 15, 16] as const),
   layout: REDRAGON_K721WRB_LAYOUT,
-}] as const;
+} as const)] as const);
 
 export type M484Model = (typeof M484_MODELS)[number];
 

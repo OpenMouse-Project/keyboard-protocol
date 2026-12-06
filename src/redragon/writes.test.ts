@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  encodeM484Request as frame, M484Session, m484LightingEffectControls, m484WritableLighting, type M484ReportTransport,
+  encodeM484Request as frame, M484Session, m484LightingEffectControls, m484WritableLighting, M484_MODELS, type M484ReportTransport,
 } from "./index.ts";
 import { encodeM484KeyWrite, encodeM484LightingWrite, patchM484LightingRegister } from "./writes.ts";
 
@@ -356,4 +356,30 @@ test("bulk writes report the confirmed prefix and leave an ambiguous edit for re
   assert.equal(transport.key.actuationSteps, 5);
   assert.equal(transport.keyWrites.length, 2);
   assert.equal(session.faulted, false);
+});
+
+test("returned identity and model cannot authorize an unsupported firmware", async () => {
+  const transport = Object.assign(new Transport(), { firmware: "V1_14_00" });
+  const session = new M484Session(transport);
+  const reported = await session.identify();
+  reported.identity.firmware = "V1_13_00";
+  assert.equal((await session.identify()).identity.firmware, "V1_14_00");
+  assert.equal(Object.isFrozen(M484_MODELS), true);
+  assert.equal(Object.isFrozen(reported.model), true);
+  assert.equal(Object.isFrozen(reported.model.verifiedPollingRates), true);
+  assert.equal(Object.isFrozen(reported.model.verifiedLightingEffects), true);
+  assert.equal(Object.isFrozen(reported.model.layout), true);
+  assert.equal(Object.isFrozen(reported.model.layout.keys), true);
+  assert.equal(Object.isFrozen(reported.model.layout.keys[0]), true);
+  await assert.rejects(session.updateKeySettings(3, { actuationSteps: 6 }), /verified firmware/);
+  assert.equal(transport.keyWrites.length, 0);
+});
+
+test("invalid RGB input is rejected without writes or faulting", async () => {
+  const transport = new Transport();
+  const session = new M484Session(transport);
+  await assert.rejects(session.updateLighting({ foreground: { r: 256, g: 0, b: 0 } }), /out of range/);
+  assert.equal(session.faulted, false);
+  assert.equal(transport.lightingWrites.length, 0);
+  await session.setLightingBrightness(1);
 });

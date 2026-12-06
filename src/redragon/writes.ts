@@ -155,11 +155,19 @@ export function patchM484LightingRegister(
   }
   if (foreground !== undefined) {
     if (!controls.foreground) throw new RangeError("The M484 effect has no foreground colour.");
-    bytes.splice(3, 3, foreground.r, foreground.g, foreground.b);
+    const channels = [foreground.r, foreground.g, foreground.b];
+    if (channels.some(value => !Number.isInteger(value) || value < 0 || value > 255)) {
+      throw new RangeError("M484 RGB channels are out of range.");
+    }
+    bytes.splice(3, 3, ...channels);
   }
   if (background !== undefined) {
     if (!controls.background) throw new RangeError("The M484 effect has no background colour.");
-    bytes.splice(6, 3, background.r, background.g, background.b);
+    const channels = [background.r, background.g, background.b];
+    if (channels.some(value => !Number.isInteger(value) || value < 0 || value > 255)) {
+      throw new RangeError("M484 RGB channels are out of range.");
+    }
+    bytes.splice(6, 3, ...channels);
   }
   if (direction !== undefined) {
     if (!controls.directions.some(value => value === direction)) throw new RangeError("The M484 effect does not accept that direction.");
