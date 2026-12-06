@@ -35,6 +35,7 @@ class Transport implements M484ReportTransport {
   afterLightingWrite?: (transport: Transport) => void;
   afterPollingWrite?: (transport: Transport) => void;
   antiShake = 3;
+  dropKeyAckAt = -1;
   firmware = "V1_13_00";
   build = "Aug 19 2024,13:42:28";
 
@@ -85,6 +86,7 @@ class Transport implements M484ReportTransport {
         };
       }
       this.afterKeyWrite?.(this, at);
+      if (this.keyWrites.length === this.dropKeyAckAt) return;
       reply([0x21, 0, 0, 0, 3, 1, 3, 2, 24]);
       reply([0x21, 0, 0, 0, 1, 0]);
     } else if (opcode === 0x0a) {
@@ -497,4 +499,13 @@ test("polling mismatch restores the original rate or faults on failed restoratio
     assert.equal(transport.pollingRate, failRestore ? 2 : 8);
     assert.equal(session.faulted, failRestore);
   }
+});
+
+test("missing backup write acknowledgement faults without speculative rollback", async () => {
+  const { transport, session, target } = await restoreFixture();
+  transport.dropKeyAckAt = 2;
+  await assert.rejects(session.restoreSettings(target), /original settings could not be verified/);
+  assert.equal(session.faulted, true);
+  assert.equal(transport.keyWrites.length, 2);
+  assert.equal(transport.lightingWrites.length, 0);
 });

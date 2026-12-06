@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createM484ManagedKeymap, encodeM484ManagedKeymap, parseM484ManagedKeymap, editM484ManagedAssignment, readM484ManagedSpecial, validateM484ManagedTravel, addM484ManagedRapidSwitch, readM484ManagedRapidSwitch, removeM484ManagedRapidSwitch, hasM484ManagedRapidSwitch, editM484ManagedFn, validateM484ManagedFn, inspectM484ManagedBinding } from "./managed-keymap.ts";
+import { removeM484UnverifiedAssignments, validateM484ManagedInstallation, hasM484ManagedAdvancedFn, createM484ManagedKeymap, encodeM484ManagedKeymap, parseM484ManagedKeymap, editM484ManagedAssignment, readM484ManagedSpecial, validateM484ManagedTravel, addM484ManagedRapidSwitch, readM484ManagedRapidSwitch, removeM484ManagedRapidSwitch, hasM484ManagedRapidSwitch, editM484ManagedFn, validateM484ManagedFn, inspectM484ManagedBinding } from "./managed-keymap.ts";
 import { encodeM484OrdinaryBinding, m484FactoryKeymap, withM484KeymapBinding } from "./keymap-pages.ts";
 import { encodeM484ManagedMacro, decodeM484ManagedMacro } from "./managed-macro.ts";
 import { uploadM484ManagedReports } from "./managed-upload.ts";
@@ -272,4 +272,22 @@ test("imported managed images cannot bypass the reference output restrictions", 
     assert.throws(() => editM484ManagedFn(clean, 14, action, []), /Unsupported/);
   }
   assert.throws(() => editM484ManagedAssignment(clean, 14, { kind: "media", code: 0xff }), /Unsupported/);
+});
+
+test("explicit recovery removes unverified assignments without changing verified bindings", () => {
+  const clean = image();
+  const macro = { kind: "macro", events: [{ usage: 4, pressed: true, delayMs: 20 }, { usage: 4, pressed: false, delayMs: 0 }] } as const;
+  const baseMacro = editM484ManagedAssignment(clean, 69, macro);
+  const verified = editM484ManagedFn(baseMacro, 46, { kind: "keyboard", usage: 0x68 }, []);
+  const pair = addM484ManagedRapidSwitch(verified, 68, 70);
+  const fnMacro = editM484ManagedFn(pair, 68, macro, []);
+  const experimental = editM484ManagedFn(fnMacro, 70, { kind: "tgl", usage: 4 }, []);
+  assert.equal(hasM484ManagedAdvancedFn(experimental), true);
+  assert.throws(() => validateM484ManagedInstallation(pair), /Rapid Switch/);
+  assert.throws(() => validateM484ManagedInstallation(editM484ManagedFn(verified, 68, macro, [])), /Advanced Fn/);
+  const recovered = removeM484UnverifiedAssignments(experimental);
+  assert.deepEqual(recovered, verified);
+  assert.doesNotThrow(() => validateM484ManagedInstallation(recovered));
+  assert.equal(hasM484ManagedAdvancedFn(experimental), true);
+  assert.deepEqual(removeM484UnverifiedAssignments(verified), verified);
 });

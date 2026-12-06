@@ -1,8 +1,7 @@
-import { M484_KEYMAP_RECORD_SIZE } from "./keymap-pages.ts";
 import type { M484Identity } from "./identity.ts";
 import {
   encodeM484KeymapPage, encodeM484OrdinaryBinding, m484FactoryKeymap, m484KeymapBinding,
-  K721WRB_ROTARY_ACTIONS, M484_KEYMAP_PAGE_COUNT, M484_KEYMAP_PLANE_SIZE, withM484KeymapBinding,
+  K721WRB_ROTARY_ACTIONS, M484_KEYMAP_PAGE_COUNT, M484_KEYMAP_PLANE_SIZE, M484_KEYMAP_RECORD_SIZE, withM484KeymapBinding,
   type M484OrdinaryAction, type M484KeymapLayer,
 } from "./keymap-pages.ts";
 import { REDRAGON_K721WRB_LAYOUT } from "./layout.ts";
@@ -202,6 +201,32 @@ export function hasM484ManagedAdvancedFn(image: M484ManagedKeymap): boolean {
 export function validateM484ManagedInstallation(image: M484ManagedKeymap): void {
   if (hasM484ManagedRapidSwitch(image)) throw new Error("Rapid Switch installation is not hardware-verified.");
   if (hasM484ManagedAdvancedFn(image)) throw new Error("Advanced Fn assignments are not hardware-verified.");
+}
+
+/** Explicit recovery transformation: retain all verified assignments in an older image. */
+export function removeM484UnverifiedAssignments(input: M484ManagedKeymap): M484ManagedKeymap {
+  const image = parseM484ManagedKeymap(input, input.identity);
+  const factory = m484FactoryKeymap(image.identity)!;
+  const base = [...image.base], fn = [...image.fn];
+  const macros = image.macros.map(slot => [...slot]);
+  const advanced = image.advanced.map(slot => [...slot]);
+  for (const [slot, record] of advanced.entries()) {
+    if (record[0] !== 4) continue;
+    const pair = advancedRecord(Uint8Array.from(record));
+    if (pair.kind !== "rs") throw new Error("Invalid M484 Rapid Switch record.");
+    for (const key of pair.keys) {
+      const offset = key.index * M484_KEYMAP_RECORD_SIZE;
+      base.splice(offset, M484_KEYMAP_RECORD_SIZE, ...m484KeymapBinding(factory.base, key.index));
+    }
+    record.fill(0);
+  }
+  for (let offset = 0; offset < fn.length; offset += M484_KEYMAP_RECORD_SIZE) {
+    if (fn[offset] === 0x10) macros[fn[offset + 2]!]!.fill(0);
+    else if (fn[offset] === 0x17) advanced[fn[offset + 1]!]!.fill(0);
+    else continue;
+    fn.fill(0, offset, offset + M484_KEYMAP_RECORD_SIZE);
+  }
+  return parseM484ManagedKeymap({ ...image, base, fn, macros, advanced }, image.identity);
 }
 
 export function encodeM484ManagedKeymap(input: M484ManagedKeymap, identity: M484Identity): Uint8Array<ArrayBuffer>[] {
