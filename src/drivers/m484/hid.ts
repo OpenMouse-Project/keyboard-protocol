@@ -1,5 +1,4 @@
 import { M484_PAYLOAD_SIZE, M484_REPORT_ID, M484_USB_PRODUCT_ID, M484_USAGE, M484_USAGE_PAGE, M484_VENDOR_ID } from "../../m484/packets.ts";
-import { canWriteM484Configuration } from "../../m484/models.ts";
 import type {
   M484Session, M484Configuration, M484Identification, M484KeyPatch,
   M484LightingPatch, M484SettingsBackup, M484TravelSample, M484ManagedKeymap, M484RawHallRow, M484CalibrationReport,
@@ -59,7 +58,7 @@ export class M484HidClient {
       && hasConfigCollection(device.collections);
   }
 
-  get faulted(): boolean { return this.loadedSession?.faulted ?? false; }
+  get faulted(): boolean { return this.loadedSession?.faulted ?? (this.closing !== undefined); }
 
   private async identify(): Promise<M484Identification> {
     if (this.faulted || this.closing) throw new Error("Reconnect the keyboard before opening an M484 session.");
@@ -179,6 +178,7 @@ export class M484HidClient {
   async readStatus(): Promise<KeyboardStatus> {
     const { identity, model } = await this.readIdentity();
     const configuration = await this.readConfiguration();
+    const { canWriteM484Configuration } = await import("../../m484/models.ts");
     return {
       brand: "Redragon", name: model.name, connectionType: "Wired", connectionDetail: "USB",
       firmware: [identity.firmware, identity.build], firmwareVersion: identity.firmware, serial: null, layout: "ANSI",
