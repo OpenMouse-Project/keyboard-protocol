@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { m484FactoryKeymap, M484_KEYMAP_PLANE_SIZE, withM484KeymapBinding } from "./keymap-pages.ts";
-import { planM484MacroAssignment, planM484MacroBindingRestore, planM484MacroSlotRestore } from "./macro.ts";
+import { planM484MacroAssignment, planM484MacroBindingRestore, planM484MacroSlotRestore } from "./research/macro.ts";
 
 test("macro plans stage only one slot and restore the binding before reclaiming it", () => {
   const { base } = m484FactoryKeymap({
