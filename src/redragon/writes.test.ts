@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  encodeM484Request as frame, M484Session, m484LightingEffectControls, m484WritableLighting, M484_MODELS, type M484ReportTransport,
+  encodeM484Request as frame, M484Session, m484LightingEffectControls, m484WritableLighting, M484_MODELS, createM484SettingsBackup, type M484ReportTransport,
 } from "./index.ts";
 import { encodeM484KeyWrite, encodeM484LightingWrite, patchM484LightingRegister } from "./writes.ts";
 
@@ -30,6 +30,11 @@ class Transport implements M484ReportTransport {
   lightingWrites: Uint8Array[] = [];
   ignoreChange = false;
   ignoreKey?: number;
+  // Inject faults after a physical write, before its readback.
+  afterKeyWrite?: (transport: Transport, index: number) => void;
+  afterLightingWrite?: (transport: Transport) => void;
+  afterPollingWrite?: (transport: Transport) => void;
+  antiShake = 3;
   firmware = "V1_13_00";
   build = "Aug 19 2024,13:42:28";
 
@@ -47,13 +52,18 @@ class Transport implements M484ReportTransport {
       reply([13, 0, 0, 1, 50, ...Buffer.from(this.build)]);
     } else if (opcode === 1) {
       reply([1, 0, 0, 0, 6, 0, 2, 1, 0, 100]);
+    } else if (opcode === 0x0e) {
+      reply([0x0e, 0, 0, 0, 22, 1]);
+    } else if (opcode === 2) {
+      reply([2, 0, 0, 0, 4, 0xa5, 0x5a, 4, 4]);
+    } else if (opcode === 0x21 && sub === 0x0a && request[6] === 0) {
+      reply([0x21, 0, 0, 0, 2, 0x0a, this.antiShake]);
     } else if (opcode === 0x21 && sub === 4) {
       reply([0x21, 0, 0, 0, 2, 4, 40]);
     } else if (opcode === 0x21 && sub === 5) {
-      assert.equal(request[6], 0);
-      assert.ok(request[7] === 2 || request[7] === 3);
+      const index = request[6]! * 22 + request[7]!;
       const { mode, actuationSteps, secondaryActuationSteps, rapidPressSteps, rapidReleaseSteps } =
-        request[7] === 2 ? this.anotherKey : this.key;
+        index === 2 ? this.anotherKey : index === 3 ? this.key : original;
       reply([0x21, 0, 0, 0, 4, 5, mode, actuationSteps, secondaryActuationSteps, rapidPressSteps, rapidReleaseSteps]);
     } else if (opcode === 0x21 && sub === 9) {
       if (request[4] === 1) reply([0x21, 0, 0, 0, 2, 9, this.pollingRate]);
@@ -61,6 +71,7 @@ class Transport implements M484ReportTransport {
         this.pollingWrites++;
         assert.deepEqual([...request.slice(0, 7)], [0x21, 0, 0, 0, 0, 9, 1]);
         if (!this.ignoreChange) this.pollingRate = request[7]!;
+        this.afterPollingWrite?.(this);
       }
     } else if (opcode === 0x21) {
       this.keyWrites.push(request);
@@ -73,6 +84,7 @@ class Transport implements M484ReportTransport {
           rapidPressSteps: rapidPressSteps!, rapidReleaseSteps: rapidReleaseSteps!,
         };
       }
+      this.afterKeyWrite?.(this, at);
       reply([0x21, 0, 0, 0, 3, 1, 3, 2, 24]);
       reply([0x21, 0, 0, 0, 1, 0]);
     } else if (opcode === 0x0a) {
@@ -93,6 +105,7 @@ class Transport implements M484ReportTransport {
         }
         if (effect === this.corruptEffect) this.lighting[3] ^= 0xff;
       }
+      this.afterLightingWrite?.(this);
     } else {
       assert.fail(`unexpected opcode ${opcode}`);
     }
@@ -382,4 +395,106 @@ test("invalid RGB input is rejected without writes or faulting", async () => {
   assert.equal(session.faulted, false);
   assert.equal(transport.lightingWrites.length, 0);
   await session.setLightingBrightness(1);
+});
+
+async function restoreFixture() {
+  const transport = new Transport();
+  const session = new M484Session(transport);
+  const { identity } = await session.identify();
+  const before = await session.readConfiguration();
+  const backup = createM484SettingsBackup(identity, before);
+  const target = { ...backup, pollingRateHz: 4000, lighting: [2, 2, ...lightRegister.slice(2)],
+    keys: backup.keys.map(key => key.index === 2 ? { ...key, actuationSteps: 8, secondaryActuationSteps: 8 }
+      : key.index === 3 ? { ...key, mode: 0, rapidPressSteps: 3, rapidReleaseSteps: 4 } : key) };
+  return { transport, session, before, target };
+}
+
+test("complete backup restore verifies heterogeneous keys, lighting and polling", async () => {
+  const { transport, session, target } = await restoreFixture();
+  const after = await session.restoreSettings(target);
+  assert.deepEqual(after.keys, target.keys);
+  assert.deepEqual(after.lighting.raw, target.lighting);
+  assert.equal(after.pollingRateHz, 4000);
+  assert.equal(transport.keyWrites.length, 3);
+  assert.equal(transport.antiShake, 3);
+});
+
+test("incompatible and non-restorable backups fail before any writes", async () => {
+  const { transport, session, target } = await restoreFixture();
+  await assert.rejects(session.restoreSettings({ ...target, identity: { ...target.identity, firmware: "V1_14_00" } }), /same M484/);
+  await assert.rejects(session.restoreSettings({ ...target, keys: target.keys.slice(1) }), /layout/);
+  await assert.rejects(session.restoreSettings({ ...target, pollingRateHz: 16000 }), /polling rate/);
+  assert.equal(transport.keyWrites.length + transport.lightingWrites.length + transport.pollingWrites, 0);
+  assert.equal(session.faulted, false);
+});
+
+test("backup rollback handles a mismatch at each stage of the multi-key transition", async () => {
+  for (const stage of [1, 2, 3]) {
+    const { transport, session, before, target } = await restoreFixture();
+    transport.afterKeyWrite = (device, index) => {
+      if (device.keyWrites.length !== stage) return;
+      // The write reached hardware, but the firmware reports a different threshold.
+      const key = index === 2 ? device.anotherKey : device.key;
+      key.rapidPressSteps = 2;
+    };
+    await assert.rejects(session.restoreSettings(target), /original settings were verified/);
+    assert.deepEqual(await session.readConfiguration(), before);
+    assert.equal(session.faulted, false);
+    assert.equal(transport.lightingWrites.length, 0);
+  }
+});
+
+test("backup rollback uses observed lighting after either stage of a Wave transition", async () => {
+  for (const stage of [1, 2]) {
+    const { transport, session, before, target } = await restoreFixture();
+    // Solid cannot directly edit speed or direction. Wave stages the saved values.
+    const lighting = [0, 2, 4, 255, 0, 0, 0, 0, 0, 2, 0, 0];
+    transport.afterLightingWrite = device => {
+      if (device.lightingWrites.length === stage) device.lighting[3] = 17;
+    };
+    await assert.rejects(session.restoreSettings({ ...target, lighting }), /original settings were verified/);
+    assert.deepEqual(await session.readConfiguration(), before);
+    assert.equal(session.faulted, false);
+  }
+});
+
+test("backup rollback faults if restoration cannot be verified", async () => {
+  const { transport, session, target } = await restoreFixture();
+  transport.afterKeyWrite = (device, index) => {
+    if (index === 3) device.key.rapidPressSteps = 2 === device.key.rapidPressSteps ? 3 : 2;
+  };
+  await assert.rejects(session.restoreSettings(target), /original settings could not be verified/);
+  assert.equal(session.faulted, true);
+});
+
+test("ambiguous backup transport failure never triggers rollback writes", async () => {
+  const { transport, session, target } = await restoreFixture();
+  transport.afterKeyWrite = device => {
+    if (device.keyWrites.length === 2) throw new Error("USB disconnected");
+  };
+  await assert.rejects(session.restoreSettings(target), /original settings could not be verified/);
+  assert.equal(session.faulted, true);
+  assert.equal(transport.keyWrites.length, 2);
+  assert.equal(transport.lightingWrites.length, 0);
+});
+
+test("backup detects drift in anti-shake, outside the restored fields", async () => {
+  const { transport, session, target } = await restoreFixture();
+  transport.afterPollingWrite = device => { device.antiShake = 4; };
+  await assert.rejects(session.restoreSettings(target), /original settings could not be verified/);
+  assert.equal(session.faulted, true);
+});
+
+test("polling mismatch restores the original rate or faults on failed restoration", async () => {
+  for (const failRestore of [false, true]) {
+    const transport = new Transport();
+    const session = new M484Session(transport);
+    transport.afterPollingWrite = device => {
+      if (device.pollingWrites === 1 || failRestore) device.pollingRate = 2;
+    };
+    await assert.rejects(session.setPollingRate(4000), /did not confirm/);
+    assert.equal(transport.pollingWrites, 2);
+    assert.equal(transport.pollingRate, failRestore ? 2 : 8);
+    assert.equal(session.faulted, failRestore);
+  }
 });
