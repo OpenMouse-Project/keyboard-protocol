@@ -5,7 +5,6 @@ import {
   encodeM484KeymapPage, encodeM484OrdinaryBinding, m484FactoryKeymap, m484KeymapBinding,
   M484_KEYMAP_PLANE_SIZE, withM484KeymapBinding,
 } from "./keymap-pages.ts";
-import { planM484KeymapPages } from "./research/keymap-pages.ts";
 
 const identity = {
   board: "M484", hardwareCode: "22", deviceClass: "KB", makerCode: "FR", product: "7272USZAXNHJHERGB",
@@ -39,27 +38,17 @@ test("rejects vendor Default zero records on any populated base page", () => {
   assert.throws(() => encodeM484KeymapPage("base", 6, vendorDefault), /slot 88/);
   assert.equal(hex(m484KeymapBinding(factory.base, 91)), "001b0000");
   assert.equal(hex(m484KeymapBinding(vendorDefault, 91)), "00000000");
-  assert.throws(() => planM484KeymapPages({ base: vendorDefault, fn: factory.base }, { base: factory.base, fn: factory.base }, []),
-    /Missing explicit/); // Recovery frames are subject to the same guard.
 });
 
-test("isolates base and Fn writes, preserves opaque neighbors and builds an exact inverse", () => {
+test("page encoding preserves opaque neighbouring bytes and uses the correct bank", () => {
   const raw = Uint8Array.of(0x7f, 0xaa, 0xbb, 0xcc);
-  const before = {
-    base: withM484KeymapBinding(factory.base, 15, raw),
-    fn: withM484KeymapBinding(new Uint8Array(M484_KEYMAP_PLANE_SIZE), 131, raw),
-  };
-  const after = {
-    base: withM484KeymapBinding(before.base, 18, encodeM484OrdinaryBinding({ kind: "media", code: 0x13 })),
-    fn: withM484KeymapBinding(before.fn, 126, encodeM484OrdinaryBinding({ kind: "mouse", button: 4 })),
-  };
-  assert.deepEqual(planM484KeymapPages(before, before, [121]), []);
-  const changes = planM484KeymapPages(before, after, [121, 131]);
-  assert.deepEqual(changes.map(({ layer, page, apply }) => [layer, page, hex(apply.subarray(0, 5))]),
-    [["base", 1, "1800000138"], ["fn", 9, "1802000918"]]);
-  assert.equal(hex(changes[0]!.apply.subarray(9, 13)), "7faabbcc");
-  assert.equal(hex(changes[1]!.apply.subarray(5, 9)), "12000400");
-  assert.equal(hex(changes[1]!.apply.subarray(25, 29)), "7faabbcc");
-  assert.deepEqual(planM484KeymapPages(after, before, [121]).map(change => change.apply), changes.map(change => change.restore));
-  assert.throws(() => planM484KeymapPages(before, after, [126]), /protected/);
+  const base = withM484KeymapBinding(factory.base, 15, raw);
+  const fn = withM484KeymapBinding(new Uint8Array(M484_KEYMAP_PLANE_SIZE), 131, raw);
+  const edited = withM484KeymapBinding(base, 18, encodeM484OrdinaryBinding({ kind: "media", code: 0x13 }));
+  const basePage = encodeM484KeymapPage("base", 1, edited);
+  const fnPage = encodeM484KeymapPage("fn", 9, fn);
+  assert.equal(hex(basePage.subarray(0, 5)), "1800000138");
+  assert.equal(hex(basePage.subarray(9, 13)), "7faabbcc");
+  assert.equal(hex(fnPage.subarray(0, 5)), "1802000918");
+  assert.equal(hex(fnPage.subarray(25, 29)), "7faabbcc");
 });

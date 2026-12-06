@@ -57,7 +57,7 @@ filters, the driver registry, and shared status types live under
 The Redragon M484 driver selects the Redragon K721WRB by its complete identity on the
 shared `0416:7372` vendor collection. It reads firmware, lighting and per-key
 actuation and rapid trigger settings. On the verified firmware it also writes
-those key settings and main brightness with read-back and monitors live travel. See the [M484 protocol notes](docs/m484-support.md)
+those key settings and main brightness with read-back and monitors live travel. See the [M484 protocol notes](docs/redragon-support.md)
 for identifiers, evidence and hardware validation status.
 
 The VIA driver matches the raw-HID collection (`0xFF60:0x61`) on any board and

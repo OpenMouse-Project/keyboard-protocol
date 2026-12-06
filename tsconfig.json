@@ -65,7 +65,6 @@
     "src/**/*"
   ],
   "exclude": [
-    "src/**/*.test.ts",
-    "src/redragon/research/**/*"
+    "src/**/*.test.ts"
   ]
 }

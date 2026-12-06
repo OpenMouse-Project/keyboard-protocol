@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createM484ManagedKeymap, encodeM484ManagedKeymap, parseM484ManagedKeymap, editM484ManagedAssignment, readM484ManagedSpecial, validateM484ManagedTravel, addM484ManagedRapidSwitch, readM484ManagedRapidSwitch, removeM484ManagedRapidSwitch, hasM484ManagedRapidSwitch, editM484ManagedFn, validateM484ManagedFn, inspectM484ManagedBinding } from "./managed-keymap.ts";
 import { encodeM484OrdinaryBinding, m484FactoryKeymap, withM484KeymapBinding } from "./keymap-pages.ts";
-import { planM484CleanKeymapTrial } from "./research/keymap-upload.ts";
 import { encodeM484ManagedMacro, decodeM484ManagedMacro } from "./managed-macro.ts";
 import { uploadM484ManagedReports } from "./managed-upload.ts";
 import type { M484ReportTransport } from "./session.ts";
@@ -16,9 +15,33 @@ const plan = () => encodeM484ManagedKeymap(image(), identity);
 test("managed image matches the hardware-tested full trial and supports JSON recovery", () => {
   const candidate = createM484ManagedKeymap(identity, withM484KeymapBinding(base, 14,
     encodeM484OrdinaryBinding({ kind: "keyboard", usage: 0x68 })));
-  const trial = planM484CleanKeymapTrial(identity, "full", "replace-with-clean-managed-baseline");
-  assert.deepEqual(encodeM484ManagedKeymap(candidate, identity), trial.apply);
-  assert.deepEqual(plan(), trial.restore);
+  const before = plan();
+  const after = encodeM484ManagedKeymap(candidate, identity);
+  assert.equal(before.length, 110);
+  assert.equal(after.length, 110);
+  assert.ok(after.every(frame => frame.length === 63));
+  for (let page = 0; page < 10; page++) {
+    const length = page === 9 ? 24 : 56;
+    assert.deepEqual([...before[page]!.subarray(0, 5)], [0x18, 0, 0, page, length]);
+    assert.deepEqual(before[page]!.subarray(5, 5 + length), base.subarray(page * 56, page * 56 + length));
+    assert.deepEqual([...before[page + 10]!.subarray(0, 5)], [0x18, 2, 0, page, length]);
+    assert.ok(before[page + 10]!.subarray(5).every(byte => byte === 0));
+  }
+  for (let slot = 0; slot < 10; slot++) {
+    for (let page = 0; page < 5; page++) {
+      const frame = before[20 + 5 * slot + page]!;
+      assert.deepEqual([...frame.subarray(0, 5)], [0x19, slot, 0, page, page === 4 ? 24 : 58]);
+      assert.ok(frame.subarray(5).every(byte => byte === 0));
+    }
+  }
+  for (let slot = 0; slot < 40; slot++) {
+    const frame = before[70 + slot]!;
+    assert.deepEqual([...frame.subarray(0, 5)], [0x22, slot, 0, 0, 50]);
+    assert.ok(frame.subarray(5).every(byte => byte === 0));
+  }
+  const differences = before.flatMap((frame, i) => Array.from(frame).flatMap((byte, j) =>
+    byte === after[i]![j] ? [] : [[i, j, byte, after[i]![j]]]));
+  assert.deepEqual(differences, [[1, 6, 0x45, 0x68]]);
   assert.deepEqual(parseM484ManagedKeymap(JSON.parse(JSON.stringify(candidate)), identity), candidate);
   assert.deepEqual([...encodeM484OrdinaryBinding({ kind: "combination", modifier: 0xe0, usage: 4 })], [0x13, 0xe0, 4, 0]);
   assert.throws(() => encodeM484OrdinaryBinding({ kind: "combination", modifier: 4, usage: 4 }), /Invalid/);

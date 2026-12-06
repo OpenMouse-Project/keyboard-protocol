@@ -55,7 +55,7 @@ the reply looks like a placeholder and gives no rotary behavior.
 | `21 00 00 00 18 04` | With reply byte 4 equal to 2, maximum steps are low at payload 6 and high at 9. Unit code at 7 uses 10 when encoded as zero, divided by 100 or 1000 depending on high precision. Minimum at 10 can be unspecified (zero). The capture gives 40 steps of 0.1 mm. |
 | `21 00 00 00 18 05 <row> <col>` | With reply byte 4 equal to 4, mode at 6 and four unsigned 16-bit values with split low/high bytes at 7/11, 8/12, 9/13, 10/14. Values are actuation, second actuation field, rapid press and rapid release. The capture has identical first and second actuation fields. The vendor uses modes 0 (rapid trigger off), `0c` and `0d` (rapid trigger on), and displays the press and release values separately. |
 | `21 00 00 00 01 09` | Polling query. Reply `21 00 00 00 02 09 08` reports a configured 8 kHz. The setting is in kHz at byte 6. |
-| `21 00 00 00 18 0a 00` | Global anti-shake query. One matching ID-1 reply began `21 00 00 00 02 0a 03`. Byte 6 contains the setting value. Range 0–7 and writes verified; see Anti-shake control below. Physical units are not established. |
+| `21 00 00 00 18 0a 00` | Global anti-shake query. One matching ID-1 reply began `21 00 00 00 02 0a 03`. Byte 6 contains the setting value. Range 0–7 and writes verified; see Supported writes and safety. Physical units are not established. |
 | asynchronous `21 00 00 00 03 01` | Row and column at 6 and 7, with little-endian travel at 8–9 in the reported travel units. This family produced 2,607 frames in the capture, with a peak of 40 steps. A generic capture ACK was `21 00 00 00 01 00`. |
 
 Reference read-back includes main effect 2, brightness step 0, speed step 3,
@@ -80,12 +80,12 @@ bits at offsets 17 and 18.
 | Actuation and independent rapid trigger | Per-key, multiple keys, all-key edits | Single-key and selection edits, using verified one-key writes per target | F2 actuation, enable/disable, press and release validated and restored. A separate two-key mask test also passed for equal settings |
 | Linked rapid trigger | Offers linked thresholds in mode `0c` | Toggle linked mode or edit a shared threshold with full record confirmation | A linked-mode write on F1 read back equal press and release thresholds and was restored |
 | Live travel | Travel test sends an arm mask, with explicit disarm | Selected keys have live meters | 206 D samples while armed, none after stop. The earlier capture contains 2,607 samples across 16 slots with the full layout armed |
-| Main lighting | Mode list from firmware, brightness, power, speed, direction and colour controls chosen by mode | Fourteen effects and the applicable controls listed above | All 116 trials read back and restored the baseline. Radar animation and brightness were confirmed visually |
+| Main lighting | Mode list from firmware, brightness, power, speed, direction and colour controls chosen by mode | Fourteen effects and the applicable controls listed in Supported writes and safety | All 116 trials read back and restored the baseline. Radar animation and brightness were confirmed visually |
 | Side lighting | Side-effect menu hidden when the device list is empty | Omitted | Side effect list is empty. A generic register reply exists |
 | Per-key RGB | Custom mode inserted in the generic effect list, but custom register reads gated by status bit 1. UI also hides the custom tile when this bit is clear | Omitted | Model has clear custom-lighting flag and no `0x0a` custom effect in its main effect reply |
 | Polling | Polling menu gated by status bit 3, which is clear on this firmware | Read and write the configured 1, 2, 4 and 8 kHz rates | All four read back and restored. The 8 → 4 kHz change persisted across USB reconnect |
 | Dead zones | Controls gated by status bit 4 | Omitted | Flag clear. Vendor uses `26 00` in both the read routine and the reset UI, so it was not safe to treat as a generic read-write capability |
-| Calibration | General calibration page has separate all-key and per-key paths. Clear per-key bit selects the all-key variant | Native all-key calibration in Advanced, with explicit confirmation and progress | 81/81 positions and terminal completion confirmed. Coefficient readback, rollback and accuracy are unverified |
+| Calibration | General calibration page has separate all-key and per-key paths. Clear per-key bit selects the all-key variant | Native all-key calibration in Diagnostics, with explicit confirmation and progress | 81/81 positions and terminal completion confirmed. Coefficient readback, rollback and accuracy are unverified |
 | Base and Fn mappings | Generic editor and per-product browser cache. Default immediately runs Apply and can stop keyboard input | Host-managed complete image with Fn protection mask and recovery journal | No onboard map readback. Full 110-report uploads retained tested base and ordinary Fn remaps across USB reconnection |
 | Rotary knob | Geometry 15, with reserved records at sparse slots 16–21 | Media-mode press and rotation in the managed image | Isolated page writes reverted; full managed upload retained F13 press. Mouse wheel output in both directions verified by owner, including reconnect |
 | Anti-shake | Windows names a global one-byte setting and uses distinct read and write selectors | Verified integer control 0–7 | Writes to 0 and 7, readback, restoration to 3 and persistence of 7 verified |
@@ -94,12 +94,12 @@ bits at offsets 17 and 18.
 | SOCD and paired-key functions | PRCS, RS and RKRT use separate capability gates and two command families | RS encoder and recovery support; no RS installation when the advertisement is clear. PRCS and RKRT omitted | Reference flags clear; PRCS reads silent. Unsupported RS trial suppressed A/D input until removed |
 | Profiles | Five browser-local profiles. Vendor switches via `21 12` when firmware reports a preset; otherwise it reapplies cached bindings, lighting and triggers | Portable OpenMouse files for Hall settings, polling and main lighting | The active-preset command `21 11` was silent in both traces. The hardware profile count is unresolved |
 | Analog gamepad | Firmware-gated mode | Omitted | Clear gamepad flag and no gamepad collection on this USB configuration |
-| Raw Hall diagnostics | Separate sensor stream | Read-only capture with bounded per-key statistics in Advanced | Native capture confirmed six ordered rows per nominal millisecond; WebHID integration still requires regression testing |
+| Raw Hall diagnostics | Separate sensor stream | Read-only capture with bounded per-key statistics in Diagnostics | Native capture confirmed six ordered rows per nominal millisecond; WebHID integration still requires regression testing |
 
 ## Supported writes and safety
 
 - Per-key writes preserve independent fields and confirm each record by read-back. Multi-key edits preflight every target; a failed write may leave the confirmed prefix changed and the failed key unconfirmed. No ambiguous transaction is automatically replayed.
-- All fourteen main lighting effects use the firmware's returned limits and effect-specific fields. The complete 12-byte register is verified after writes, with attempted verified restoration on mismatch. The 116 hardware trials restored the baseline. Radar and Striation normalize direction selectors 0/1 to read-back 6/7; see the notebook for other captured transitions.
+- All fourteen main lighting effects use the firmware's returned limits and effect-specific fields. The complete 12-byte register is verified after writes, with attempted verified restoration on mismatch. The 116 hardware trials restored the baseline. Radar and Striation normalize direction selectors 0/1 to read-back 6/7; see the linked research notebook for other captured transitions.
 - Configured polling rates of 1, 2, 4 and 8 kHz and anti-shake values 0–7 are verified by read-back. The configured rate is not a measurement of fresh key reports or latency.
 - Settings backups contain Hall settings, polling and the main lighting register, not calibration coefficients or onboard bindings. Restore matches identity and key positions, preflights forward and reverse changes, and verifies readable settings.
 
@@ -180,10 +180,8 @@ artifacts are kept outside the repository. Firmware update and factory reset
 commands were outside the original capture validation scope.
 
 
-See [the reverse-engineering notebook](m484-research.md) in the source
-repository for detailed packet evidence, historical experiments and failed
-approaches. The production package deliberately excludes research-only
-keymap and paired-key planners. No vendor bundles, binaries or raw captures
+See [the reverse-engineering notebook](https://github.com/SigmaSkid/keyboard-protocol/blob/f1f5fe97cdcd65604ff53ad018de2c84b966aad6/docs/m484-research.md) on the experimental branch for detailed packet evidence, historical experiments and failed
+approaches. Experimental planners remain on that branch. No vendor bundles, binaries or raw captures
 are distributed.
 
 ## Remaining hardware checks
