@@ -1,7 +1,7 @@
 import {
   M484_PAYLOAD_SIZE, M484_REPORT_ID, M484_USB_PRODUCT_ID, M484_USAGE, M484_USAGE_PAGE, M484_VENDOR_ID,
   canWriteM484Configuration, M484Session, type M484Configuration, type M484Identification, type M484KeyPatch,
-  type M484LightingPatch, type M484SettingsBackup, type M484TravelSample, type M484ManagedKeymap, type M484CalibrationReport,
+  type M484LightingPatch, type M484SettingsBackup, type M484TravelSample, type M484ManagedKeymap,
 } from "../../m484/index.ts";
 import type { KeyboardStatus } from "../keyboard-types.ts";
 
@@ -106,18 +106,6 @@ export class M484HidClient {
     return this.run(() => this.session.updateKeysSettings(indices, patch));
   }
 
-  probeDeadZones(authorization: "experimental-dead-zone-query") {
-    return this.run(() => this.session.probeDeadZones(authorization));
-  }
-
-  readAntiShake(): Promise<number> {
-    return this.run(() => this.session.readAntiShake());
-  }
-
-  setAntiShake(value: number, authorization: "experimental-anti-shake"): Promise<number> {
-    return this.run(() => this.session.setAntiShake(value, authorization));
-  }
-
   setPollingRate(hz: number) {
     return this.run(() => this.session.setPollingRate(hz));
   }
@@ -132,26 +120,6 @@ export class M484HidClient {
 
   setLightingBrightness(brightness: number) {
     return this.run(() => this.session.setLightingBrightness(brightness));
-  }
-
-  async calibrateAll(authorization: "experimental-all-key-calibration", signal: AbortSignal,
-    listener: (report: M484CalibrationReport) => void) {
-    if (this.travel) throw new Error("An M484 streaming operation is already running.");
-    await this.identify();
-    if (this.closing || signal.aborted) return "stopped" as const;
-    if (this.travel) throw new Error("An M484 streaming operation is already running.");
-    const abort = new AbortController();
-    const result = this.session.calibrateAll(authorization, AbortSignal.any([signal, abort.signal]), listener);
-    const finished = result.then(() => undefined);
-    // close() waits for the stop handshake before releasing the handle.
-    this.travel = { abort, finished };
-    void finished.catch(() => undefined);
-    try { return await result; }
-    catch (error) {
-      this.travel = undefined;
-      if (this.faulted) await this.close().catch(() => undefined);
-      throw error;
-    } finally { this.travel = undefined; }
   }
 
   async monitorTravel(indices: number | readonly number[], signal: AbortSignal, listener: (sample: M484TravelSample) => void): Promise<void> {

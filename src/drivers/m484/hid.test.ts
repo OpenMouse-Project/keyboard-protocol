@@ -29,11 +29,7 @@ class Device {
 
   async sendReport(id: number, request: Uint8Array) {
     assert.equal(id, 1);
-    // Anti-shake uses a send-only write followed by a separate readback.
-    // Read requests and managed uploads must still install a listener first.
-    const antiShakeWrite = request[0] === 0x21 && request[1] === 0 && request[2] === 0
-      && request[3] === 0 && request[4] === 0x18 && request[5] === 0x0a && request[6] === 1;
-    if (!antiShakeWrite) assert.ok(this.listener, "listener installed before the output report");
+    assert.ok(this.listener, "listener installed before the output report");
     this.sent.push(request);
     this.reply(this, request);
   }
@@ -210,7 +206,6 @@ test("close disarms an active travel stream before releasing the WebHID handle",
 
 function managedUploadDevice({ failAt = -1, drift = false, advertisedRs = false } = {}) {
   let writes = 0;
-  let antiShake = 3;
   return new Device([collection], (device, request) => {
     switch (request[0]) {
       case 13: device.emit(IDENTITY); device.emit(BUILD); return;
@@ -223,8 +218,8 @@ function managedUploadDevice({ failAt = -1, drift = false, advertisedRs = false 
         if (request[5] === 4) device.emit(frame([0x21, 0, 0, 0, 2, 4, 40]));
         else if (request[5] === 9) device.emit(frame([0x21, 0, 0, 0, 2, 9, 8]));
         else if (request[5] === 0x0a) {
-          if (request[6] === 1) antiShake = request[7]!;
-          else device.emit(frame([0x21, 0, 0, 0, 2, 0x0a, drift && writes ? 4 : antiShake]));
+          assert.equal(request[6], 0, "keymap upload may read but must never write the unknown register");
+          device.emit(frame([0x21, 0, 0, 0, 2, 0x0a, drift && writes ? 4 : 3]));
         }
         else if (request[5] === 5) device.emit(frame([0x21, 0, 0, 0, 4, 5, 13, 5, 5, 1, 2]));
         else assert.fail("unexpected magnetic command");
@@ -278,26 +273,6 @@ test("WebHID rejects an unsupported image before writes and faults on a partial 
     await assert.rejects(client.applyManagedKeymap(image, "replace-both-maps-and-banks"), /Reconnect/);
     assert.equal(device.sent.filter(isMapWrite).length, expectedWrites);
   }
-});
-
-test("anti-shake experimental edit reads the original value and confirms the candidate and restoration", async () => {
-  const device = managedUploadDevice();
-  const client = new M484HidClient(device.asHid());
-  assert.equal(await client.readAntiShake(), 3);
-  await assert.rejects(client.setAntiShake(8, "experimental-anti-shake"), /raw value/);
-  assert.equal(await client.setAntiShake(4, "experimental-anti-shake"), 4);
-  assert.equal(await client.readAntiShake(), 4);
-  assert.equal(await client.setAntiShake(3, "experimental-anti-shake"), 3);
-  assert.deepEqual(device.sent.filter(frame => frame[0] === 0x21 && frame[5] === 0x0a && frame[6] === 1).map(frame => [...frame.slice(0,8)]), [
-    [0x21,0,0,0,0x18,0x0a,1,4], [0x21,0,0,0,0x18,0x0a,1,3],
-  ]);
-  const antiShakeReports = device.sent.filter(frame => frame[0] === 0x21 && frame[5] === 0x0a);
-  for (const [i, report] of antiShakeReports.entries()) {
-    if (report[6] === 1) assert.equal(antiShakeReports[i + 1]?.[6], 0, "write followed by a readback");
-  }
-  assert.equal(device.sent.filter(isMapWrite).length, 0);
-  assert.equal(device.listener, undefined);
-  await client.close();
 });
 
 test("RS images require advertised support and distinct authorization before any managed write", async () => {

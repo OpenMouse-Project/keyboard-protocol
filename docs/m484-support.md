@@ -616,6 +616,8 @@ validation. PRCS/SOCD remains gated because power and table reads are silent.
 
 ### Experimental anti-shake control
 
+The following experiments are retained as protocol evidence only. The upstream-focused implementation does not expose anti-shake writes, native calibration writes or dead-zone probes. The private anti-shake register read remains in the managed keymap upload's before/after integrity check; read-only travel diagnostics are unaffected.
+
 The exact Windows UI exposes eight raw positions (0–7). The reference device
 answered the selector-0 query with 3. The selector-1 candidate is
 21 00 00 00 18 0a 01 <value>, corroborated by the related Womier protocol.

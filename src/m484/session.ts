@@ -14,8 +14,6 @@ import {
 } from "./writes.ts";
 
 import { encodeM484ManagedKeymap, parseM484ManagedKeymap, validateM484ManagedTravel, validateM484ManagedFn, hasM484ManagedRapidSwitch, type M484ManagedKeymap } from "./managed-keymap.ts";
-import { decodeM484CalibrationReport, m484CalibrationRequest, type M484CalibrationReport } from "./calibration.ts";
-import { assembleM484DeadZones, M484_DEAD_ZONE_QUERY, type M484DeadZoneProbe } from "./dead-zones.ts";
 import { uploadM484ManagedReports } from "./managed-upload.ts";
 
 export interface M484ReportTransport {
@@ -305,124 +303,8 @@ export class M484Session {
     });
   }
 
-  /** Experimental Windows-format query only. Silence is a valid probe result.
-   * Do not substitute the zero-length WebHID query/reset or issue table writes.
-   */
-  probeDeadZones(authorization: "experimental-dead-zone-query"): Promise<M484DeadZoneProbe> {
-    if (authorization !== "experimental-dead-zone-query") return Promise.reject(new Error("Explicit dead-zone probe authorization required."));
-    return this.serialized(async () => {
-      await this.writableModel();
-      const before = await this.readConfigurationNow();
-      const antiShakeBefore = await this.readAntiShakeNow();
-      const frames: number[][] = [];
-      let discarded = 0;
-      const detach = this.transport.onInputReport((id, frame) => {
-        if (id !== M484_REPORT_ID || frame[0] !== 0x26) return;
-        if (frames.length < 64) frames.push(Array.from(frame));
-        else discarded++;
-      });
-      try {
-        await this.request(M484_DEAD_ZONE_QUERY);
-        await new Promise(resolve => setTimeout(resolve, 1200));
-      } finally { detach(); }
-      const after = await this.readConfigurationNow();
-      const antiShakeAfter = await this.readAntiShakeNow();
-      return { frames, discarded, ...assembleM484DeadZones(frames),
-        advertised: before.capabilities.deadZones,
-        readableSettingsUnchanged: JSON.stringify(before) === JSON.stringify(after) && antiShakeBefore === antiShakeAfter };
-    });
-  }
-
   private readAntiShakeNow(): Promise<number> {
     return this.request([M484_COMMAND.magnetic, 0, 0, 0, 0x18, M484_MAGNETIC.antiShake, 0], decodeM484AntiShake);
-  }
-
-  readAntiShake(): Promise<number> {
-    return this.serialized(async () => {
-      await this.writableModel();
-      return this.readAntiShakeNow();
-    });
-  }
-
-  /** Experimental raw setting: the units and behavior are not established. */
-  setAntiShake(value: number, authorization: "experimental-anti-shake"): Promise<number> {
-    if (authorization !== "experimental-anti-shake" || !Number.isInteger(value) || value < 0 || value > 7) {
-      return Promise.reject(new RangeError("M484 anti-shake needs explicit authorization and a raw value from 0 to 7."));
-    }
-    return this.serialized(async () => {
-      await this.writableModel();
-      const original = await this.readAntiShakeNow();
-      if (original > 7) throw new Error("The current M484 anti-shake value cannot be restored.");
-      if (original === value) return original;
-      const before = await this.readConfigurationNow();
-      const write = async (target: number) => {
-        await this.request([M484_COMMAND.magnetic, 0, 0, 0, 0x18, M484_MAGNETIC.antiShake, 1, target]);
-        await new Promise(resolve => setTimeout(resolve, 100));
-        return this.readAntiShakeNow();
-      };
-      try {
-        const confirmed = await write(value);
-        if (confirmed === value && JSON.stringify(await this.readConfigurationNow()) === JSON.stringify(before)) return confirmed;
-        if (confirmed !== original && await write(original) !== original) throw new Error("Anti-shake restoration did not match.");
-        if (JSON.stringify(await this.readConfigurationNow()) !== JSON.stringify(before)) throw new Error("Readable settings changed.");
-      } catch (error) {
-        this.failed = true;
-        throw new Error("M484 anti-shake write or restoration could not be verified. Reconnect and check the settings.", { cause: error });
-      }
-      throw new Error("M484 anti-shake change not confirmed. Original settings were verified.");
-    });
-  }
-
-  /** Native all-key calibration. Original coefficients cannot be read or restored.
-   * Keep the progress observer installed before start and until a terminal reply.
-   */
-  calibrateAll(authorization: "experimental-all-key-calibration", signal: AbortSignal,
-    listener: (report: M484CalibrationReport) => void): Promise<"finished" | "stopped" | "failed"> {
-    if (authorization !== "experimental-all-key-calibration") return Promise.reject(new Error("Explicit M484 calibration authorization required."));
-    return this.serialized(async () => {
-      if (signal.aborted) return "stopped";
-      await this.writableModel();
-      if (signal.aborted) return "stopped";
-      let resolveTerminal!: (report: Exclude<M484CalibrationReport, { kind: "progress" }>) => void;
-      const terminal = new Promise<Exclude<M484CalibrationReport, { kind: "progress" }>>(resolve => { resolveTerminal = resolve; });
-      let result: Exclude<M484CalibrationReport, { kind: "progress" }> | undefined;
-      let cancel!: () => void;
-      const cancelled = new Promise<void>(resolve => { cancel = resolve; });
-      this.stopMonitoring = cancel;
-      signal.addEventListener("abort", cancel, { once: true });
-      const detach = this.transport.onInputReport((id, frame) => {
-        if (id !== M484_REPORT_ID || result) return;
-        const report = decodeM484CalibrationReport(frame);
-        if (!report) return;
-        if (report.kind !== "progress") { result = report; resolveTerminal(report); }
-        listener(report);
-      });
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await this.request(m484CalibrationRequest(false));
-        // A bounded user operation, not a per-report deadline: the firmware
-        // may be silent while waiting for the user to press the next key.
-        const deadline = new Promise<void>(resolve => { timer = setTimeout(resolve, 300_000); });
-        await Promise.race([terminal, cancelled, deadline]);
-        clearTimeout(timer);
-        if (result) return result.kind === "finished" ? "finished" : "failed";
-        await this.request(m484CalibrationRequest(true), undefined, true);
-        const ended = await Promise.race([terminal, new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error("M484 calibration stop was not confirmed.")), this.timeoutMs);
-        })]);
-        return ended.kind === "finished" ? "stopped" : "failed";
-      } catch (error) {
-        // An interrupted calibration may have changed coefficients. Do not
-        // automatically retry or advertise a successful rollback.
-        this.failed = true;
-        throw new Error("M484 calibration state is uncertain. Reconnect and verify keyboard behavior.", { cause: error });
-      } finally {
-        clearTimeout(timer);
-        detach();
-        signal.removeEventListener("abort", cancel);
-        this.stopMonitoring = undefined;
-      }
-    });
   }
 
   /** Monitor selected positions until aborted. Wait for this call before releasing the transport. */
