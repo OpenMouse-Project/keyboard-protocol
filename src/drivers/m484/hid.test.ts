@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { encodeM484Request as frame, M484Session, type M484ReportTransport } from "../../m484/index.ts";
+import { createM484ManagedKeymap, encodeM484ManagedKeymap, m484FactoryKeymap, encodeM484Request as frame, M484Session, type M484ReportTransport } from "../../m484/index.ts";
 import { createSupportedClient } from "../registry.ts";
 import { M484HidClient } from "./hid.ts";
 
@@ -202,4 +202,72 @@ test("close disarms an active travel stream before releasing the WebHID handle",
   assert.deepEqual(commands, [2, 3]);
   assert.equal(device.listener, undefined);
   assert.equal(device.opened, false);
+});
+
+function managedUploadDevice({ failAt = -1, drift = false } = {}) {
+  let writes = 0;
+  return new Device([collection], (device, request) => {
+    switch (request[0]) {
+      case 13: device.emit(IDENTITY); device.emit(BUILD); return;
+      case 1: device.emit(HEARTBEAT); return;
+      case 0x0e: device.emit(frame([0x0e, 0, 0, 0, 22, 1])); return;
+      case 0x0a: device.emit(frame([0x0a, 0, 0, 0, 5, 2, 0xa5, 0x5a, 4, 4])); return;
+      case 2: device.emit(frame([2, 0, 0, 0, 4, 0xa5, 0x5a, 4, 4])); return;
+      case 7: device.emit(frame([7, 0, 0, 0, 12, 2, 0, 3, 255, 0, 0, 0, 0, 0, 0, 1, 0])); return;
+      case 0x21:
+        if (request[5] === 4) device.emit(frame([0x21, 0, 0, 0, 2, 4, 40]));
+        else if (request[5] === 9) device.emit(frame([0x21, 0, 0, 0, 2, 9, 8]));
+        else if (request[5] === 0x0a) device.emit(frame([0x21, 0, 0, 0, 2, 0x0a, drift && writes ? 4 : 3]));
+        else if (request[5] === 5) device.emit(frame([0x21, 0, 0, 0, 4, 5, 13, 5, 5, 1, 2]));
+        else assert.fail("unexpected magnetic command");
+        return;
+      case 0x18:
+      case 0x19:
+      case 0x22:
+        if (writes++ === failAt) throw new Error("USB disconnected");
+        if (!(request[0] === 0x19 && request[1] === 0 && request[3] === 1)) device.emit(frame([request[0]]));
+        return;
+      default: assert.fail("unexpected managed upload command");
+    }
+  });
+}
+
+const isMapWrite = (request: Uint8Array) => [0x18, 0x19, 0x22].includes(request[0]!);
+
+test("WebHID managed upload serializes a complete image, reads settings, and reports submission without readback", async () => {
+  const device = managedUploadDevice();
+  const client = new M484HidClient(device.asHid());
+  const { identity } = await client.readIdentity();
+  const image = createM484ManagedKeymap(identity, m484FactoryKeymap(identity)!.base);
+  const expected = encodeM484ManagedKeymap(image, identity);
+  const resultPromise = client.applyManagedKeymap(image, "replace-both-maps-and-banks");
+  const readPromise = client.readConfiguration();
+  const [result, read] = await Promise.all([resultPromise, readPromise]);
+  assert.equal(result.verification, "submitted-not-readback");
+  assert.deepEqual(result.configuration, read);
+  assert.deepEqual(result.receipt.acks, { keymap: 20, macro: 49, advanced: 40 });
+  const first = device.sent.findIndex(isMapWrite);
+  assert.deepEqual(device.sent.slice(first, first + 110), expected);
+  assert.equal(device.sent.filter(isMapWrite).length, 110);
+  assert.equal(device.listener, undefined);
+  await client.close();
+});
+
+test("WebHID rejects an unsupported image before writes and faults on a partial upload or settings drift", async () => {
+  for (const [options, expectedWrites] of [[{ failAt: 30 }, 31], [{ drift: true }, 110]] as const) {
+    const device = managedUploadDevice(options);
+    const client = new M484HidClient(device.asHid());
+    const { identity } = await client.readIdentity();
+    const image = createM484ManagedKeymap(identity, m484FactoryKeymap(identity)!.base);
+    await assert.rejects(client.applyManagedKeymap({ ...image, fn: [] }, "replace-both-maps-and-banks"));
+    assert.equal(device.sent.filter(isMapWrite).length, 0);
+    assert.equal(client.faulted, false);
+    await assert.rejects(client.applyManagedKeymap(image, "replace-both-maps-and-banks"), /could not be confirmed/);
+    assert.equal(device.sent.filter(isMapWrite).length, expectedWrites);
+    assert.equal(client.faulted, true);
+    assert.equal(device.opened, false);
+    assert.equal(device.listener, undefined);
+    await assert.rejects(client.applyManagedKeymap(image, "replace-both-maps-and-banks"), /Reconnect/);
+    assert.equal(device.sent.filter(isMapWrite).length, expectedWrites);
+  }
 });
