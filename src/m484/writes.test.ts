@@ -30,6 +30,7 @@ class Transport implements M484ReportTransport {
   lightingWrites: Uint8Array[] = [];
   ignoreChange = false;
   firmware = "V1_13_00";
+  build = "Aug 19 2024,13:42:28";
 
   onInputReport(listener: (reportId: number, payload: Uint8Array) => void) {
     this.listener = listener;
@@ -42,7 +43,7 @@ class Transport implements M484ReportTransport {
     const sub = request[5];
     if (opcode === 13) {
       reply([13, 0, 0, 0, 50, ...Buffer.from(`M484,22,KB,FR,7272USZAXNHJHERGB,${this.firmware}`)]);
-      reply([13, 0, 0, 1, 50, ...Buffer.from("Aug 19 2024,13:42:28")]);
+      reply([13, 0, 0, 1, 50, ...Buffer.from(this.build)]);
     } else if (opcode === 1) {
       reply([1, 0, 0, 0, 6, 0, 2, 1, 0, 100]);
     } else if (opcode === 0x21 && sub === 4) {
@@ -164,13 +165,21 @@ test("main lighting preserves direction and colour mode and verifies read-back",
   assert.equal(transport.lightingWrites.length, 3);
 });
 
-test("writes require the reference firmware", async () => {
-  const transport = new Transport();
-  transport.firmware = "V1_14_00";
-  const session = new M484Session(transport);
-  await assert.rejects(session.updateKeySettings(3, { actuationSteps: 6 }), /verified firmware/);
-  await assert.rejects(session.setLightingBrightness(1), /verified firmware/);
-  assert.equal(transport.keyWrites.length + transport.lightingWrites.length, 0);
+test("writes and diagnostic streams require the exact reference firmware and build", async () => {
+  for (const alternate of [{ firmware: "V1_14_00" }, { build: "Aug 20 2024,13:42:28" }]) {
+    const transport = Object.assign(new Transport(), alternate);
+    const session = new M484Session(transport);
+    await assert.rejects(session.updateKeySettings(3, { actuationSteps: 6 }), /verified firmware/);
+    await assert.rejects(session.setLightingBrightness(1), /verified firmware/);
+    await assert.rejects(session.setPollingRate(4000), /verified|polling/i);
+    await assert.rejects(session.setAntiShake(7), /verified firmware/);
+    const signal = new AbortController().signal;
+    await assert.rejects(session.monitorTravel(3, signal, () => {}), /verified firmware/);
+    await assert.rejects(session.monitorRawHall(signal, () => {}), /verified firmware/);
+    await assert.rejects(session.calibrateAll("experimental-all-key-calibration", signal, () => {}), /verified firmware/);
+    assert.equal(transport.keyWrites.length + transport.lightingWrites.length + transport.pollingWrites, 0);
+    assert.equal(session.faulted, false);
+  }
 });
 
 
@@ -269,6 +278,7 @@ test("the verified firmware exposes exactly the hardware-tested controls for all
   }
   assert.deepEqual(m484WritableLighting(identity, 10).fields, ["effect"]);
   assert.deepEqual(m484WritableLighting({ ...identity, firmware: "V1_14_00" }, 4), { fields: [], effects: [] });
+  assert.deepEqual(m484WritableLighting({ ...identity, build: "Aug 20 2024 13:42:28" }, 4), { fields: [], effects: [] });
 });
 
 test("lighting rejects fields outside the current effect's controls before sending a write", async () => {

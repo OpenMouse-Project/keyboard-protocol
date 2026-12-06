@@ -13,6 +13,7 @@ export const M484_MODELS = [{
   makerCode: "FR",
   product: "7272USZAXNHJHERGB",
   writeFirmware: "V1_13_00",
+  writeBuild: "Aug 19 2024 13:42:28",
   verifiedPollingRates: [1000, 2000, 4000, 8000],
   // Every vendor control for these effects passed the V1_13_00 hardware batch.
   verifiedLightingEffects: [0, 1, 2, 3, 4, 6, 7, 8, 9, 11, 12, 14, 15, 16],
@@ -28,15 +29,20 @@ export function identifyM484Model(identity: M484Identity): M484Model | undefined
 }
 
 
-/** Firmware range on which the catalog's configuration writes have been verified. */
+function isWritableBuild(model: M484Model, identity: M484Identity): boolean {
+  return model.writeFirmware === identity.firmware && model.writeBuild === identity.build;
+}
+
+/** Only an exact hardware-verified firmware build permits configuration writes. */
 export function canWriteM484Configuration(identity: M484Identity): boolean {
-  return identifyM484Model(identity)?.writeFirmware === identity.firmware;
+  const model = identifyM484Model(identity);
+  return !!model && isWritableBuild(model, identity);
 }
 
 
 export function m484WritablePollingRates(identity: M484Identity): readonly number[] {
   const model = identifyM484Model(identity);
-  return model?.writeFirmware === identity.firmware ? model.verifiedPollingRates : [];
+  return model && isWritableBuild(model, identity) ? model.verifiedPollingRates : [];
 }
 
 
@@ -45,7 +51,7 @@ export function m484WritableLighting(identity: M484Identity, effect?: number): {
   effects: readonly number[];
 } {
   const model = identifyM484Model(identity);
-  if (model?.writeFirmware !== identity.firmware) return { fields: [], effects: [] };
+  if (!model || !isWritableBuild(model, identity)) return { fields: [], effects: [] };
   const effects: readonly number[] = model.verifiedLightingEffects;
   const fields: (keyof M484LightingPatch)[] = ["effect"];
   if (effect !== undefined && effects.includes(effect)) {

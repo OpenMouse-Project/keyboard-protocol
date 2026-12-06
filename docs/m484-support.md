@@ -25,7 +25,9 @@ The rest of the report is zero padded on short requests.
 
 The driver checks the descriptor, sends a single `0d` identification request,
 and collects both pages. The catalog matches board, hardware, class, maker and
-product. Name and USB ID are insufficient. Each request installs its input
+product. Name and USB ID are insufficient. Configuration writes and native
+sensor operations additionally require the exact verified firmware version
+and build timestamp. A different build is not implicitly writable. Each request installs its input
 listener before sending and uses a one-second deadline for send and receive.
 The capture's 82 per-key queries answered in 0.4–3.8 ms. Requests are serialized
 because there is no transaction ID. In particular, per-key settings replies
