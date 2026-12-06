@@ -184,11 +184,11 @@ bits at offsets 17 and 18.
 | Polling | Polling menu gated by status bit 3, which is clear on this firmware | Read and write the configured 1, 2, 4 and 8 kHz rates | All four read back and restored. The 8 → 4 kHz change persisted across USB reconnect |
 | Dead zones | Controls gated by status bit 4 | Omitted | Flag clear. Vendor uses `26 00` in both the read routine and the reset UI, so it was not safe to treat as a generic read-write capability |
 | Calibration | General calibration page has separate all-key and per-key paths. Clear per-key bit selects the all-key variant | Omitted | Per-key option not advertised. All-key path has no reversible read-back of original calibration |
-| Base and Fn mappings | Generic editor and per-product browser cache. Default immediately runs Apply and can stop keyboard input | Fn mask and host-side base draft. Explicit binding restoration is covered by offline tests | `18 80` and `18 82` were silent. An isolated explicit base page worked for knob press. Persistent keymap writes remain unverified |
+| Base and Fn mappings | Generic editor and per-product browser cache. Default immediately runs Apply and can stop keyboard input | Fn mask and host-side base draft. Explicit binding restoration is covered by offline tests | `18 80` and `18 82` were silent. An isolated explicit base page worked for knob press. Vendor ordinary remapping survived reconnect; our uploader remains unverified for persistence |
 | Rotary knob | Geometry 15, with reserved records at sparse slots 16–21. Both vendor compilers emit the same six fixed records. | Media-mode press and rotation in the host-side draft | F13 worked on media-mode press until USB reconnect. The original mute action returned on reconnect |
 | Anti-shake | Windows names a global one-byte setting and uses distinct read and write selectors | Read-only diagnostic decoder | Query returned the raw value 3 |
-| Macros | Generic editor, browser-local profile data, and ten slot queries `19 80`–`19 89` | Omitted | No slot replies in the vendor initialization capture |
-| DKS, MT, TGL | General advanced editor for magnetic models with 40 records referenced from the base/Fn map | Shared codecs and restoration tests for both layers. Device editing is gated | Owner confirmed MT tap B and hold A on X with 150 ms. `22 80` returned an unflagged, zero-length reply in both traces. DKS and TGL remain unverified |
+| Macros | Generic editor, browser-local profile data, and ten slot queries `19 80`–`19 89` | Omitted | No slot replies in the vendor initialization capture; vendor-configured macros later survived reconnect |
+| DKS, MT, TGL | General advanced editor for magnetic models with 40 records referenced from the base/Fn map | Shared codecs and restoration tests for both layers. Device editing is gated | Owner confirmed MT tap B and hold A on X with 150 ms. `22 80` returned an unflagged, zero-length reply in both traces. The owner later confirmed vendor-configured DKS, MT and TGL survived reconnect |
 | SOCD and paired-key functions | PRCS, RS and RKRT use separate capability gates and two command families | Decode advertisements and PRCS reply formats for diagnostics. No controls | Flags clear. The live PRCS power and pair reads were silent. RS and RKRT have no confirmed slot read-back |
 | Profiles | Five browser-local profiles. Vendor switches via `21 12` when firmware reports a preset; otherwise it reapplies cached bindings, lighting and triggers | Portable OpenMouse files for Hall settings, polling and main lighting | The active-preset command `21 11` was silent in both traces. The hardware profile count is unresolved |
 | Analog gamepad | Firmware-gated mode | Omitted | Clear gamepad flag and no gamepad collection on this USB configuration |
@@ -269,8 +269,8 @@ the K721WRB reconnected, both immediately and after a 60-second idle period.
 The Windows packet builder uses the same command and layer flag for its
 full and remainder pages. The retail SDK maps the Windows keymap builder's
 internal `17` to wire `18`. A complete-base trial is prepared with an explicit
-factory recovery plane. Firmware-side completion and persistent keymap
-programming remain unverified.
+factory recovery plane. Firmware-side completion and persistence using our own keymap
+uploader remain unverified.
 
 The reset-to-zero encoding, the full-table rewrite, and when the firmware
 makes individual writes active are separate questions. The captured `18`
