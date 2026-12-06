@@ -29,7 +29,11 @@ class Device {
 
   async sendReport(id: number, request: Uint8Array) {
     assert.equal(id, 1);
-    assert.ok(this.listener, "listener installed before the output report");
+    // Anti-shake uses a send-only write followed by a separate readback.
+    // Read requests and managed uploads must still install a listener first.
+    const antiShakeWrite = request[0] === 0x21 && request[1] === 0 && request[2] === 0
+      && request[3] === 0 && request[4] === 0x18 && request[5] === 0x0a && request[6] === 1;
+    if (!antiShakeWrite) assert.ok(this.listener, "listener installed before the output report");
     this.sent.push(request);
     this.reply(this, request);
   }
@@ -287,7 +291,12 @@ test("anti-shake experimental edit reads the original value and confirms the can
   assert.deepEqual(device.sent.filter(frame => frame[0] === 0x21 && frame[5] === 0x0a && frame[6] === 1).map(frame => [...frame.slice(0,8)]), [
     [0x21,0,0,0,0x18,0x0a,1,4], [0x21,0,0,0,0x18,0x0a,1,3],
   ]);
+  const antiShakeReports = device.sent.filter(frame => frame[0] === 0x21 && frame[5] === 0x0a);
+  for (const [i, report] of antiShakeReports.entries()) {
+    if (report[6] === 1) assert.equal(antiShakeReports[i + 1]?.[6], 0, "write followed by a readback");
+  }
   assert.equal(device.sent.filter(isMapWrite).length, 0);
+  assert.equal(device.listener, undefined);
   await client.close();
 });
 
