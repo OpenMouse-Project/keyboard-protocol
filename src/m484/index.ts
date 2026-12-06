@@ -13,3 +13,4 @@ export * from "./keymap-upload.ts";
 export * from "./managed-keymap.ts";
 export { M484_MACRO_EVENT_LIMIT, type M484MacroEvent } from "./managed-macro.ts";
 export * from "./calibration.ts";
+export * from "./dead-zones.ts";

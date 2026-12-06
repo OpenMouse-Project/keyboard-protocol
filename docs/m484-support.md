@@ -637,3 +637,22 @@ completion from the mask. Only the exact writable reference identity can
 enter the experimental operation; the session is exclusive and listens
 before starting. Stopping may retain changed coefficients. No original
 calibration readback or rollback exists. No factory reset is sent.
+
+Owner validation on the exact reference firmware: 81 of 81 magnetic positions
+appeared in a monotonically increasing progress mask, with a terminal status
+of zero after 110.5 seconds. The readable configuration and anti-shake (0)
+were unchanged. This establishes native all-key calibration completion, not
+calibration quality or persistence of the coefficients.
+
+### Experimental dead-zone query
+
+The Windows-format candidate is 26 00 00 00 01 00. The vendor WebHID parser
+reads pages 0 through 4 at 29 pairs per page (132 slots total); the final page
+should contain 16 pairs. Each pair is top then bottom. The decoder deliberately
+requires exact expected lengths, all five pages and no conflicting duplicates
+before presenting a table. Unrecognized or missing responses are evidence, not
+permission to write. The probe sends only the Windows query, captures opcode
+26 responses for 1.2 seconds and compares readable settings before/after.
+The capability flag remains clear on the reference model. No table write or
+zero-length reset is implemented. An unadvertised query cannot guarantee that
+unknown firmware state was unchanged.

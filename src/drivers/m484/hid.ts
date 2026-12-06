@@ -106,6 +106,10 @@ export class M484HidClient {
     return this.run(() => this.session.updateKeysSettings(indices, patch));
   }
 
+  probeDeadZones(authorization: "experimental-dead-zone-query") {
+    return this.run(() => this.session.probeDeadZones(authorization));
+  }
+
   readAntiShake(): Promise<number> {
     return this.run(() => this.session.readAntiShake());
   }
