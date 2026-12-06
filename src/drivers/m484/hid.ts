@@ -1,7 +1,8 @@
-import {
-  M484_PAYLOAD_SIZE, M484_REPORT_ID, M484_USB_PRODUCT_ID, M484_USAGE, M484_USAGE_PAGE, M484_VENDOR_ID,
-  canWriteM484Configuration, M484Session, type M484Configuration, type M484Identification, type M484KeyPatch,
-  type M484LightingPatch, type M484SettingsBackup, type M484TravelSample, type M484ManagedKeymap, type M484RawHallRow, type M484CalibrationReport,
+import { M484_PAYLOAD_SIZE, M484_REPORT_ID, M484_USB_PRODUCT_ID, M484_USAGE, M484_USAGE_PAGE, M484_VENDOR_ID } from "../../m484/packets.ts";
+import { canWriteM484Configuration } from "../../m484/models.ts";
+import type {
+  M484Session, M484Configuration, M484Identification, M484KeyPatch,
+  M484LightingPatch, M484SettingsBackup, M484TravelSample, M484ManagedKeymap, M484RawHallRow, M484CalibrationReport,
 } from "../../m484/index.ts";
 import type { KeyboardStatus } from "../keyboard-types.ts";
 
@@ -18,13 +19,26 @@ function hasConfigCollection(collections: readonly HIDCollectionInfo[]): boolean
 }
 
 export class M484HidClient {
-  private readonly session: M484Session;
+  private loadedSession?: M484Session;
   private opening?: Promise<void>;
   private closing?: Promise<void>;
   private stream?: { abort: AbortController; finished: Promise<void> };
 
-  constructor(readonly device: HIDDevice) {
-    this.session = new M484Session({
+  constructor(readonly device: HIDDevice) {}
+
+  private get session(): M484Session {
+    if (!this.loadedSession) throw new Error("M484 session is not open.");
+    return this.loadedSession;
+  }
+
+  private async openHandle(): Promise<void> {
+    const device = this.device;
+    if (!M484HidClient.isCandidate(device)) throw new Error("M484 configuration collection is unavailable.");
+    // The registry can inspect and construct candidates synchronously without
+    // including the session, codecs and managed upload logic in the entry chunk.
+    const { M484Session } = await import("../../m484/session.ts");
+    if (this.closing) throw new Error("M484 session closed.");
+    this.loadedSession = new M484Session({
       sendReport: (reportId, payload) => device.sendReport(reportId, payload),
       onInputReport: listener => {
         const handle = (event: HIDInputReportEvent) => {
@@ -36,6 +50,7 @@ export class M484HidClient {
         return () => device.removeEventListener("inputreport", handle);
       },
     });
+    if (!device.opened) await device.open();
   }
 
   /** Descriptor-level candidate. Only the identity exchange selects a model. */
@@ -44,18 +59,14 @@ export class M484HidClient {
       && hasConfigCollection(device.collections);
   }
 
-  get faulted(): boolean { return this.session.faulted; }
-
-  private async openHandle(): Promise<void> {
-    if (!M484HidClient.isCandidate(this.device)) throw new Error("M484 configuration collection is unavailable.");
-    if (!this.device.opened) await this.device.open();
-  }
+  get faulted(): boolean { return this.loadedSession?.faulted ?? false; }
 
   private async identify(): Promise<M484Identification> {
     if (this.faulted || this.closing) throw new Error("Reconnect the keyboard before opening an M484 session.");
     const opening = this.opening ??= this.openHandle();
     try {
       await opening;
+      if (this.closing) throw new Error("M484 session closed.");
       return await this.session.identify();
     } catch (error) {
       await this.close().catch(() => undefined);
@@ -69,10 +80,10 @@ export class M484HidClient {
     if (this.closing) return this.closing;
     const travel = this.stream;
     if (travel) travel.abort.abort();
-    else this.session.close();
+    else this.loadedSession?.close();
     return this.closing = (async () => {
       await travel?.finished.catch(() => undefined);
-      this.session.close();
+      this.loadedSession?.close();
       await this.opening?.catch(() => undefined);
       if (this.device.opened && this.opening) await this.device.close();
     })();

@@ -413,3 +413,42 @@ test("closing the WebHID handle stops calibration before releasing it", async ()
   assert.equal(device.listener, undefined);
   assert.equal(device.opened, false);
 });
+
+test("M484 construction and closing an unused candidate do not open HID", async () => {
+  const device = new Device([collection], () => assert.fail("unused candidate must not send"));
+  const client = new M484HidClient(device.asHid());
+  assert.equal(client.faulted, false);
+  assert.equal(device.opened, false);
+  await client.close();
+  await assert.rejects(client.open(), /Reconnect/);
+  assert.equal(device.opened, false);
+  assert.deepEqual(device.sent, []);
+});
+
+test("closing during lazy initialization cannot send identity or leak a handle", async () => {
+  const device = new Device([collection], () => assert.fail("closed candidate must not send"));
+  const client = new M484HidClient(device.asHid());
+  const opening = client.open();
+  const closed = client.close();
+  await assert.rejects(opening, /closed/i);
+  await closed;
+  assert.equal(device.opened, false);
+  assert.equal(device.listener, undefined);
+});
+
+test("close waits for an in-flight HID open without sending identity", async () => {
+  let entered!: () => void;
+  let release!: () => void;
+  const opening = new Promise<void>(resolve => { entered = resolve; });
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  const device = new Device([collection], () => assert.fail("closing candidate must not send"));
+  device.open = async () => { entered(); await blocked; device.opened = true; };
+  const client = new M484HidClient(device.asHid());
+  const pending = client.open();
+  await opening;
+  const closed = client.close();
+  release();
+  await assert.rejects(pending, /closed/i);
+  await closed;
+  assert.equal(device.opened, false);
+});
