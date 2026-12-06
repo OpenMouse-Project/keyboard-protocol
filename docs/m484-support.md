@@ -583,3 +583,17 @@ before uploading. A failed transfer faults the session without automatic replay.
 The normal status probes are not a save command. Successful submission checks
 readable configuration and anti-shake, not the contents of the keymap or its
 persistence. After reconnect, physically verify the remap and sentinels.
+
+### Managed advanced assignments
+
+The full ordinary transaction and subsequent Ctrl+A and rotary-press edits
+were owner-confirmed persistent through OpenMouse. The advanced vendor capture
+also contains keyboard event macros and MT/DKS/TGL records, with owner-reported
+persistence. The managed model now retains these records across ordinary edits,
+uses one owner per slot, reuses a replaced slot and clears only an unreferenced
+removed record. Fn overrides, RS/RKRT, shared/opaque bank records, and unknown
+macro modes are rejected. The first macro scope is keyboard press/release events
+with delay-after (big-endian milliseconds), balanced key state and play once.
+DKS is initially limited to tap actions at up to four thresholds, validated
+against the live travel range. Other DKS step codes remain offline only.
+New advanced uploads through OpenMouse still require physical validation.

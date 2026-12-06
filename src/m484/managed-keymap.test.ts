@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createM484ManagedKeymap, encodeM484ManagedKeymap, parseM484ManagedKeymap } from "./managed-keymap.ts";
+import { createM484ManagedKeymap, encodeM484ManagedKeymap, parseM484ManagedKeymap, editM484ManagedAssignment, readM484ManagedSpecial, validateM484ManagedTravel } from "./managed-keymap.ts";
 import { encodeM484OrdinaryBinding, m484FactoryKeymap, withM484KeymapBinding } from "./keymap-pages.ts";
 import { planM484CleanKeymapTrial } from "./keymap-upload.ts";
+import { encodeM484ManagedMacro, decodeM484ManagedMacro } from "./managed-macro.ts";
 import { uploadM484ManagedReports } from "./managed-upload.ts";
 import type { M484ReportTransport } from "./session.ts";
 
@@ -68,4 +69,58 @@ test("interruptions stop without replay and silent stages fail", async () => {
     await assert.rejects(uploadM484ManagedReports(fake.io, plan(), frame => fake.io.sendReport(1, frame), async () => {}));
     assert.ok(fake.detached());
   }
+});
+
+test("full mixed image keeps ordinary and rotary remaps and reclaims only the edited slot", () => {
+  let draft = image();
+  draft = editM484ManagedAssignment(draft, 14, { kind: "combination", modifier: 0xe0, usage: 4 });
+  draft = editM484ManagedAssignment(draft, 16, { kind: "keyboard", usage: 0x68 });
+  const mt = { kind: "mt", tapUsage: 13, holdUsage: 14, holdMs: 500 } as const;
+  const tgl = { kind: "tgl", usage: 20 } as const;
+  const dks = { kind: "dks", thresholdsMm: [0.2, 3.6, 3.6, 0.2], actions: [
+    { usage: 13, steps: [1, 0, 0, 0] }, { usage: 14, steps: [0, 1, 0, 0] },
+    { usage: 15, steps: [0, 0, 1, 0] }, { usage: 12, steps: [0, 0, 0, 1] },
+  ] } as const;
+  const events = [{ usage: 4, pressed: true, delayMs: 50 }, { usage: 4, pressed: false, delayMs: 0 }];
+  draft = editM484ManagedAssignment(draft, 90, dks);
+  draft = editM484ManagedAssignment(draft, 91, mt);
+  draft = editM484ManagedAssignment(draft, 92, tgl);
+  draft = editM484ManagedAssignment(draft, 69, { kind: "macro", events });
+  assert.deepEqual(draft.base.slice(14 * 4, 15 * 4), [0x13, 0xe0, 4, 0]);
+  assert.deepEqual(draft.base.slice(16 * 4, 17 * 4), [0, 0x68, 0, 0]);
+  assert.deepEqual(readM484ManagedSpecial(draft, 90), dks);
+  assert.deepEqual(readM484ManagedSpecial(draft, 91), mt);
+  assert.deepEqual(readM484ManagedSpecial(draft, 92), tgl);
+  assert.deepEqual(readM484ManagedSpecial(draft, 69), { kind: "macro", events });
+  const frames = encodeM484ManagedKeymap(draft, identity);
+  assert.equal(frames.length, 110);
+  assert.deepEqual([...frames[70]!.slice(0, 10)], [0x22, 0, 0, 0, 50, 1, 2, 36, 36, 2]);
+  assert.deepEqual([...frames[20]!.slice(5, 21)], [0, 0, 0, 8, 0, 1, 0, 0, 4, 0x10, 0, 50, 4, 0, 0, 0]);
+  assert.throws(() => validateM484ManagedTravel(draft, 0.1, 3), /travel/);
+  validateM484ManagedTravel(draft, 0.1, 4);
+  const replaced = editM484ManagedAssignment(draft, 91, { ...mt, holdMs: 150 });
+  assert.deepEqual(replaced.base, draft.base);
+  assert.deepEqual(replaced.advanced[0], draft.advanced[0]);
+  assert.deepEqual(replaced.advanced[2], draft.advanced[2]);
+  const removed = editM484ManagedAssignment(replaced, 69, "factory");
+  assert.ok(removed.macros[0]!.every(byte => byte === 0));
+  assert.deepEqual(removed.advanced, replaced.advanced);
+  assert.deepEqual(parseM484ManagedKeymap(JSON.parse(JSON.stringify(removed)), identity), removed);
+  assert.throws(() => editM484ManagedAssignment(draft, 16, mt), /physical/);
+  assert.throws(() => parseM484ManagedKeymap({ ...draft, base: [...withM484KeymapBinding(Uint8Array.from(draft.base), 68, Uint8Array.of(0x17, 1, 1, 0))] }, identity), /shared/);
+});
+
+test("macro records require balanced keyboard events and reject unknown headers", () => {
+  const events = [{ usage: 4, pressed: true, delayMs: 200 }, { usage: 4, pressed: false, delayMs: 0 }];
+  const raw = encodeM484ManagedMacro(2, events);
+  assert.deepEqual(decodeM484ManagedMacro(2, raw), events);
+  assert.throws(() => encodeM484ManagedMacro(0, [events[0]!, events[0]!]));
+  assert.throws(() => encodeM484ManagedMacro(0, [{ ...events[0]!, usage: 0 }, events[1]!]));
+  raw[1] = 2;
+  assert.throws(() => decodeM484ManagedMacro(2, raw), /header/);
+  let draft = image();
+  for (const key of [2,3,4,5,7,8,9,10,11,12]) draft = editM484ManagedAssignment(draft, key, { kind: "macro", events });
+  assert.throws(() => editM484ManagedAssignment(draft, 13, { kind: "macro", events }), /ten/);
+  draft = editM484ManagedAssignment(draft, 2, "factory");
+  assert.doesNotThrow(() => editM484ManagedAssignment(draft, 13, { kind: "macro", events }));
 });

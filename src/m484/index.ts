@@ -11,3 +11,4 @@ export { planM484PrcsTrial } from "./paired-keys.ts";
 export type { M484KeyPatch, M484LightingPatch, M484Rgb } from "./writes.ts";
 export * from "./keymap-upload.ts";
 export * from "./managed-keymap.ts";
+export { M484_MACRO_EVENT_LIMIT, type M484MacroEvent } from "./managed-macro.ts";

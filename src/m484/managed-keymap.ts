@@ -1,11 +1,13 @@
 import type { M484Identity } from "./identity.ts";
 import {
   encodeM484KeymapPage, encodeM484OrdinaryBinding, m484FactoryKeymap, m484KeymapBinding,
-  K721WRB_ROTARY_ACTIONS, M484_KEYMAP_PAGE_COUNT, M484_KEYMAP_PLANE_SIZE,
+  K721WRB_ROTARY_ACTIONS, M484_KEYMAP_PAGE_COUNT, M484_KEYMAP_PLANE_SIZE, withM484KeymapBinding,
+  type M484OrdinaryAction,
 } from "./keymap-pages.ts";
 import { REDRAGON_K721WRB_LAYOUT } from "./layout.ts";
 import { encodeM484MacroSlot } from "./macro.ts";
-import { M484_ADVANCED_RECORD_SIZE, M484_ADVANCED_SLOT_COUNT } from "./advanced-record.ts";
+import { decodeM484AdvancedRecord, encodeM484AdvancedRecord, M484_ADVANCED_RECORD_SIZE, M484_ADVANCED_SLOT_COUNT, type M484SingleKeyAdvancedAssignment } from "./advanced-record.ts";
+import { decodeM484ManagedMacro, encodeM484ManagedMacro, type M484MacroEvent } from "./managed-macro.ts";
 import { encodeM484Request, M484_COMMAND } from "./packets.ts";
 
 const FORMAT = "openmouse-m484-managed-keymap-v1";
@@ -55,7 +57,24 @@ function checkOrdinary(binding: Uint8Array): void {
   if (!equal(binding, encoded)) throw new Error("Invalid managed M484 binding.");
 }
 
-/** First live scope: ordinary base assignments only. Do not silently erase unsupported bank data. */
+type PhysicalAdvanced = Extract<M484SingleKeyAdvancedAssignment, { kind: "mt" | "tgl" | "dks" }>;
+export type M484ManagedAssignment = M484OrdinaryAction | PhysicalAdvanced | { kind: "macro"; events: readonly M484MacroEvent[] };
+
+const physical = new Map(REDRAGON_K721WRB_LAYOUT.keys.flatMap(key =>
+  key.factoryUsage === null ? [] : [[key.index, key.factoryUsage] as const]));
+
+function advancedRecord(bytes: Uint8Array): PhysicalAdvanced {
+  const value = decodeM484AdvancedRecord(bytes);
+  if (!value || value.kind === "rs" || value.kind === "rkrt"
+    || !equal(bytes, encodeM484AdvancedRecord(value))) throw new Error("Unsupported managed M484 advanced record.");
+  if (value.kind === "dks" && (value.thresholdsMm.some(mm => mm < 0.1 || mm > 4)
+    || value.actions.some(action => action?.steps.some(step => step > 1)))) {
+    throw new Error("M484 DKS currently supports tap actions within reference travel limits.");
+  }
+  return value;
+}
+
+/** Require a complete canonical managed image. Fn overrides are not supported. */
 export function parseM484ManagedKeymap(input: unknown, identity: M484Identity): M484ManagedKeymap {
   const factory = m484FactoryKeymap(identity);
   if (!factory || !record(input) || input.format !== FORMAT || input.source !== "host-managed") {
@@ -69,14 +88,33 @@ export function parseM484ManagedKeymap(input: unknown, identity: M484Identity): 
   const fn = bytes(input.fn, M484_KEYMAP_PLANE_SIZE);
   const macros = bank(input.macros, 10, 256);
   const advanced = bank(input.advanced, M484_ADVANCED_SLOT_COUNT, M484_ADVANCED_RECORD_SIZE);
-  if (fn.some(Boolean) || macros.some(slot => slot.some(Boolean)) || advanced.some(slot => slot.some(Boolean))) {
-    throw new Error("Nonempty M484 Fn, macro and advanced assignments are not supported by this uploader yet.");
-  }
+  if (fn.some(Boolean)) throw new Error("Nonempty M484 Fn overrides are not supported.");
+  const macroRefs = new Set<number>();
+  const advancedRefs = new Set<number>();
   const plane = Uint8Array.from(base);
   for (let index = 0; index < base.length / 4; index++) {
     const binding = m484KeymapBinding(plane, index);
-    if (editable.has(index)) checkOrdinary(binding);
+    if (editable.has(index)) {
+      const [tag, code, slot, flags] = binding;
+      if (tag === 0x10) {
+        if (physical.get(index) !== code || flags !== 0 || !macros[slot!] || macroRefs.has(slot!)) {
+          throw new Error("Invalid or shared M484 macro binding.");
+        }
+        decodeM484ManagedMacro(slot!, Uint8Array.from(macros[slot!]!));
+        macroRefs.add(slot!);
+      } else if (tag === 0x17) {
+        if (!physical.has(index) || code !== slot || flags !== 0 || !advanced[slot!] || advancedRefs.has(slot!)) {
+          throw new Error("Invalid or shared M484 advanced binding.");
+        }
+        advancedRecord(Uint8Array.from(advanced[slot!]!));
+        advancedRefs.add(slot!);
+      } else checkOrdinary(binding);
+    }
     else if (!equal(binding, m484KeymapBinding(factory.base, index))) throw new Error("A reserved M484 position was changed.");
+  }
+  if (macros.some((slot, i) => !macroRefs.has(i) && slot.some(Boolean))
+    || advanced.some((slot, i) => !advancedRefs.has(i) && slot.some(Boolean))) {
+    throw new Error("Unreferenced M484 bank record.");
   }
   return { format: FORMAT, source: "host-managed", identity: { ...identity }, base, fn, macros, advanced };
 }
@@ -100,4 +138,55 @@ export function encodeM484ManagedKeymap(input: M484ManagedKeymap, identity: M484
   image.macros.forEach((slot, index) => frames.push(...encodeM484MacroSlot(index, Uint8Array.from(slot))));
   image.advanced.forEach((slot, index) => frames.push(encodeM484Request([M484_COMMAND.advancedKeys, index, 0, 0, slot.length, ...slot])));
   return frames;
+}
+
+/** Edit one assignment in the host image, preserving every unrelated record.
+ * The entire resulting image is uploaded in vendor order, never as isolated writes.
+ */
+export function editM484ManagedAssignment(input: M484ManagedKeymap, index: number,
+  assignment: M484ManagedAssignment | "factory"): M484ManagedKeymap {
+  const image = parseM484ManagedKeymap(input, input.identity);
+  if (!editable.has(index)) throw new Error("Reserved M484 position.");
+  const factory = m484FactoryKeymap(image.identity)!;
+  const plane = Uint8Array.from(image.base);
+  const old = m484KeymapBinding(plane, index);
+  const macros = image.macros.map(slot => [...slot]);
+  const advanced = image.advanced.map(slot => [...slot]);
+  if (old[0] === 0x10) macros[old[2]!] = Array<number>(256).fill(0);
+  if (old[0] === 0x17) advanced[old[1]!] = Array<number>(M484_ADVANCED_RECORD_SIZE).fill(0);
+  let binding: Uint8Array;
+  if (assignment === "factory") binding = m484KeymapBinding(factory.base, index);
+  else if (assignment.kind === "macro") {
+    const usage = physical.get(index);
+    if (usage === undefined) throw new Error("M484 macros require a physical key.");
+    const slot = old[0] === 0x10 ? old[2]! : macros.findIndex(record => !record.some(Boolean));
+    if (slot < 0) throw new Error("All ten M484 macro slots are occupied.");
+    macros[slot] = [...encodeM484ManagedMacro(slot, assignment.events)];
+    binding = Uint8Array.of(0x10, usage, slot, 0);
+  } else if (assignment.kind === "mt" || assignment.kind === "tgl" || assignment.kind === "dks") {
+    if (!physical.has(index)) throw new Error("M484 advanced assignments require a physical key.");
+    const slot = old[0] === 0x17 ? old[1]! : advanced.findIndex(record => !record.some(Boolean));
+    if (slot < 0) throw new Error("All forty M484 advanced slots are occupied.");
+    advanced[slot] = [...encodeM484AdvancedRecord(assignment)];
+    binding = Uint8Array.of(0x17, slot, slot, 0);
+  } else binding = encodeM484OrdinaryBinding(assignment);
+  return parseM484ManagedKeymap({ ...image, base: [...withM484KeymapBinding(plane, index, binding)], macros, advanced }, image.identity);
+}
+
+export function readM484ManagedSpecial(input: M484ManagedKeymap, index: number):
+  PhysicalAdvanced | { kind: "macro"; events: readonly M484MacroEvent[] } | undefined {
+  const image = parseM484ManagedKeymap(input, input.identity);
+  const binding = m484KeymapBinding(Uint8Array.from(image.base), index);
+  if (binding[0] === 0x10) return { kind: "macro", events: decodeM484ManagedMacro(binding[2]!, Uint8Array.from(image.macros[binding[2]!]!)) };
+  if (binding[0] === 0x17) return advancedRecord(Uint8Array.from(image.advanced[binding[1]!]!));
+}
+
+export function validateM484ManagedTravel(image: M484ManagedKeymap, minimumMm: number, maximumMm: number): void {
+  for (const slot of image.advanced) {
+    if (!slot.some(Boolean)) continue;
+    const value = advancedRecord(Uint8Array.from(slot));
+    if (value.kind === "dks" && value.thresholdsMm.some(mm => mm < minimumMm - 1e-8 || mm > maximumMm + 1e-8)) {
+      throw new RangeError("M484 DKS thresholds are outside the reported travel range.");
+    }
+  }
 }

@@ -13,7 +13,7 @@ import {
   planM484LightingRestore, planM484LightingUpdate, sameM484Register, type M484KeyPatch, type M484LightingPatch,
 } from "./writes.ts";
 
-import { encodeM484ManagedKeymap, parseM484ManagedKeymap, type M484ManagedKeymap } from "./managed-keymap.ts";
+import { encodeM484ManagedKeymap, parseM484ManagedKeymap, validateM484ManagedTravel, type M484ManagedKeymap } from "./managed-keymap.ts";
 import { uploadM484ManagedReports } from "./managed-upload.ts";
 
 export interface M484ReportTransport {
@@ -352,6 +352,8 @@ export class M484Session {
       const { identity } = await this.identifyDevice();
       const frames = encodeM484ManagedKeymap(image, identity);
       const before = await this.readConfigurationNow();
+      const limits = before.travelLimits;
+      validateM484ManagedTravel(image, (limits.minimumReportedSteps ?? 1) * limits.stepMm, limits.maximumSteps * limits.stepMm);
       const readAntiShake = () => this.request(
         [M484_COMMAND.magnetic, 0, 0, 0, 0x18, M484_MAGNETIC.antiShake, 0], decodeM484AntiShake);
       const antiShake = await readAntiShake();
