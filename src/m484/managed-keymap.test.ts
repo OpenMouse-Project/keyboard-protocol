@@ -200,3 +200,30 @@ test("shared macro capacity and recovery of legacy RS images",()=>{
   assert.deepEqual(removeM484ManagedRapidSwitch(parseM484ManagedKeymap(pair,identity),68),image());
   assert.throws(()=>parseM484ManagedKeymap({...pair,fn:[...withM484KeymapBinding(Uint8Array.from(pair.fn),68,Uint8Array.of(0x17,0,0,0))]},identity),/Rapid Switch/);
 });
+
+test("hardware-confirmed mouse outputs round-trip in the managed image and page upload", () => {
+  const clean = image();
+  let draft = clean;
+  for (const button of [1, 2] as const) {
+    draft = editM484ManagedAssignment(draft, 14, { kind: "mouse", button });
+    assert.deepEqual(draft.base.slice(14 * 4, 15 * 4), [0x12, 0, button, 0]);
+  }
+  draft = editM484ManagedAssignment(draft, 17, { kind: "wheel", direction: -1 });
+  draft = editM484ManagedAssignment(draft, 18, { kind: "wheel", direction: 1 });
+  assert.deepEqual(draft.base.slice(17 * 4, 19 * 4), [0x12, 1, 0xff, 0, 0x12, 1, 1, 0]);
+  assert.deepEqual(parseM484ManagedKeymap(JSON.parse(JSON.stringify(draft)), identity), draft);
+  const frames = encodeM484ManagedKeymap(draft, identity);
+  const page = frames.find(frame => frame[0] === 0x18 && frame[1] === 0 && frame[3] === 1)!;
+  assert.deepEqual([...page.slice(5, 25)], draft.base.slice(14 * 4, 19 * 4));
+  assert.deepEqual(draft.fn, clean.fn);
+  assert.deepEqual(draft.macros, clean.macros);
+  assert.deepEqual(draft.advanced, clean.advanced);
+  for (const index of [14, 17, 18]) draft = editM484ManagedAssignment(draft, index, "factory");
+  assert.deepEqual(draft, clean);
+});
+
+test("reject malformed mouse wheel bindings in managed images", () => {
+  for (const bytes of [[0x12, 1, 0, 0], [0x12, 1, 2, 0], [0x12, 1, 1, 1], [0x12, 2, 1, 0]]) {
+    assert.throws(() => createM484ManagedKeymap(identity, withM484KeymapBinding(base, 17, Uint8Array.from(bytes))));
+  }
+});

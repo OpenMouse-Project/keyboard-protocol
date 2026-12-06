@@ -51,7 +51,10 @@ function checkOrdinary(binding: Uint8Array): void {
   let encoded: Uint8Array;
   if (tag === 0) encoded = encodeM484OrdinaryBinding({ kind: "keyboard", usage: code! });
   else if (tag === 7 && code! >= 0x10 && code! <= 0x16) encoded = encodeM484OrdinaryBinding({ kind: "media", code: code! });
-  else if (tag === 0x12) encoded = encodeM484OrdinaryBinding({ kind: "mouse", button: extra as 1 | 2 | 4 | 8 | 16 });
+  else if (tag === 0x12 && code === 0) encoded = encodeM484OrdinaryBinding({ kind: "mouse", button: extra as 1 | 2 | 4 | 8 | 16 });
+  else if (tag === 0x12 && code === 1 && (extra === 1 || extra === 0xff)) {
+    encoded = encodeM484OrdinaryBinding({ kind: "wheel", direction: extra === 1 ? 1 : -1 });
+  }
   else if (tag === 0x13 && flags === 0) encoded = encodeM484OrdinaryBinding({ kind: "combination", modifier: code!, usage: extra! });
   else throw new Error("Unsupported managed M484 binding.");
   if (!equal(binding, encoded)) throw new Error("Invalid managed M484 binding.");

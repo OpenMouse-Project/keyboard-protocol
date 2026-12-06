@@ -52,7 +52,8 @@ export type M484OrdinaryAction =
   | { kind: "keyboard"; usage: number }
   | { kind: "media"; code: number }
   | { kind: "combination"; modifier: number; usage: number }
-  | { kind: "mouse"; button: 1 | 2 | 4 | 8 | 16 };
+  | { kind: "mouse"; button: 1 | 2 | 4 | 8 | 16 }
+  | { kind: "wheel"; direction: 1 | -1 };
 
 export function encodeM484OrdinaryBinding(action: M484OrdinaryAction): Uint8Array<ArrayBuffer> {
   switch (action.kind) {
@@ -78,6 +79,9 @@ export function encodeM484OrdinaryBinding(action: M484OrdinaryAction): Uint8Arra
       break;
     case "mouse":
       if ([1, 2, 4, 8, 16].includes(action.button)) return Uint8Array.of(0x12, 0, action.button, 0);
+      break;
+    case "wheel":
+      if (action.direction === 1 || action.direction === -1) return Uint8Array.of(0x12, 1, action.direction === 1 ? 1 : 0xff, 0);
       break;
   }
   throw new RangeError("Invalid M484 ordinary assignment.");

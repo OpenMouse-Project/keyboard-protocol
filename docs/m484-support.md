@@ -601,8 +601,14 @@ The owner subsequently confirmed that macro, MT, TGL, DKS and the existing
 F13 rotary-press assignment survived unplugging, waiting and reconnecting after
 an OpenMouse upload. This verifies the tested assignments on the reference
 firmware, not every possible action, threshold, macro timing or removal path.
-Rotation remapping, mouse actions, unsupported playback modes and advanced
-record types still need separate validation.
+Owner validation on V1_13_00 (2026-12-06): isolated base page writes mapped
+F12 to left and right mouse click, and media-mode rotary slots 17/18 to scroll
+down/up. The owner confirmed actual input for all four outputs. The restoration
+writes were acknowledged, and readable settings remained unchanged. Wheel
+bindings use 12 01 FF 00 (down) and 12 01 01 00 (up). Other mouse buttons,
+Fn-layer mouse outputs and persistence of these new outputs after a full managed
+upload remain unverified. Explicit 18 80/82 reads of pages 0, 1 and 9 returned
+no reports. Unsupported playback modes and advanced records remain out of scope.
 
 ### Experimental Rapid Switch
 
