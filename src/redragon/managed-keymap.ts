@@ -210,7 +210,7 @@ export function removeM484UnverifiedAssignments(input: M484ManagedKeymap): M484M
   const base = [...image.base], fn = [...image.fn];
   const macros = image.macros.map(slot => [...slot]);
   const advanced = image.advanced.map(slot => [...slot]);
-  for (const [slot, record] of advanced.entries()) {
+  for (const record of advanced) {
     if (record[0] !== 4) continue;
     const pair = advancedRecord(Uint8Array.from(record));
     if (pair.kind !== "rs") throw new Error("Invalid M484 Rapid Switch record.");
