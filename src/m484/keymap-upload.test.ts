@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { planM484CleanKeymapTrial, type M484UploadExtent } from "./keymap-upload.ts";
+import { planM484CleanKeymapTrial, type M484UploadExtent } from "./research/keymap-upload.ts";
 import { encodeM484MacroSlot } from "./macro.ts";
 import { encodeM484KeymapPage, m484FactoryKeymap } from "./keymap-pages.ts";
 

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createM484ManagedKeymap, encodeM484ManagedKeymap, parseM484ManagedKeymap, editM484ManagedAssignment, readM484ManagedSpecial, validateM484ManagedTravel, addM484ManagedRapidSwitch, readM484ManagedRapidSwitch, removeM484ManagedRapidSwitch, hasM484ManagedRapidSwitch, editM484ManagedFn, validateM484ManagedFn, inspectM484ManagedBinding } from "./managed-keymap.ts";
 import { encodeM484OrdinaryBinding, m484FactoryKeymap, withM484KeymapBinding } from "./keymap-pages.ts";
-import { planM484CleanKeymapTrial } from "./keymap-upload.ts";
+import { planM484CleanKeymapTrial } from "./research/keymap-upload.ts";
 import { encodeM484ManagedMacro, decodeM484ManagedMacro } from "./managed-macro.ts";
 import { uploadM484ManagedReports } from "./managed-upload.ts";
 import type { M484ReportTransport } from "./session.ts";

@@ -5,7 +5,7 @@ import {
   m484AdvancedReferences, planM484AdvancedAssignment, planM484AdvancedRemoval, planM484AdvancedSlotRestore,
   planM484DepthPriorityAssignment,
   planM484OrdinaryBindingRestore,
-} from "./keymap.ts";
+} from "./research/keymap.ts";
 import type { M484AdvancedAssignment } from "./advanced-record.ts";
 import { m484MatrixAddress } from "./matrix.ts";
 import { REDRAGON_K721WRB_LAYOUT, REDRAGON_K721WRB_ROTARY_SLOTS } from "./layout.ts";

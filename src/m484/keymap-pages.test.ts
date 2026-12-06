@@ -3,8 +3,9 @@ import { test } from "node:test";
 import { REDRAGON_K721WRB_LAYOUT } from "./layout.ts";
 import {
   encodeM484KeymapPage, encodeM484OrdinaryBinding, m484FactoryKeymap, m484KeymapBinding,
-  M484_KEYMAP_PLANE_SIZE, planM484KeymapPages, withM484KeymapBinding,
+  M484_KEYMAP_PLANE_SIZE, withM484KeymapBinding,
 } from "./keymap-pages.ts";
+import { planM484KeymapPages } from "./research/keymap-pages.ts";
 
 const identity = {
   board: "M484", hardwareCode: "22", deviceClass: "KB", makerCode: "FR", product: "7272USZAXNHJHERGB",

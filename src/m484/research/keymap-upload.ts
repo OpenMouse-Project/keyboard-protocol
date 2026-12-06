@@ -1,11 +1,11 @@
-import type { M484Identity } from "./identity.ts";
+import type { M484Identity } from "../identity.ts";
 import {
   encodeM484KeymapPage, encodeM484OrdinaryBinding, m484FactoryKeymap, m484KeymapBinding,
   M484_KEYMAP_PAGE_COUNT, M484_KEYMAP_PLANE_SIZE, withM484KeymapBinding,
-} from "./keymap-pages.ts";
-import { encodeM484MacroSlot } from "./macro.ts";
-import { M484_ADVANCED_RECORD_SIZE, M484_ADVANCED_SLOT_COUNT } from "./advanced-record.ts";
-import { encodeM484Request, M484_COMMAND } from "./packets.ts";
+} from "../keymap-pages.ts";
+import { encodeM484MacroSlot } from "../macro.ts";
+import { M484_ADVANCED_RECORD_SIZE, M484_ADVANCED_SLOT_COUNT } from "../advanced-record.ts";
+import { encodeM484Request, M484_COMMAND } from "../packets.ts";
 
 export type M484UploadExtent = "planes" | "planes-and-macros" | "full";
 

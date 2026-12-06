@@ -9,7 +9,7 @@ export * from "./session.ts";
 export {
   K721WRB_ROTARY_ACTIONS, M484_KEYMAP_RECORD_SIZE, M484_KEYMAP_PLANE_SIZE, M484_KEYMAP_PAGE_SIZE, M484_KEYMAP_PAGE_COUNT,
   isM484KeymapReferenceBuild, m484FactoryKeymap, encodeM484OrdinaryBinding, m484KeymapBinding, withM484KeymapBinding,
-  encodeM484KeymapPage, type M484OrdinaryAction, type M484KeymapLayer, type M484KeymapPages,
+  encodeM484KeymapPage, type M484OrdinaryAction, type M484KeymapLayer,
 } from "./keymap-pages.ts";
 export type { M484KeyPatch, M484LightingPatch, M484Rgb } from "./writes.ts";
 export * from "./managed-keymap.ts";

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { encodeM484Request } from "./packets.ts";
-import { decodeM484PrcsPage, decodeM484PrcsPower, planM484PrcsTrial } from "./paired-keys.ts";
+import { decodeM484PrcsPage, decodeM484PrcsPower, planM484PrcsTrial } from "./research/paired-keys.ts";
 
 test("PRCS power requires data rather than an empty reply", () => {
   const reply = encodeM484Request([0x24, 2, 0, 0, 6, 1, 0, 0, 0, 0xe0, 0x16]);

@@ -1,4 +1,4 @@
-import { encodeM484Request, M484_COMMAND, M484_PAYLOAD_SIZE } from "./packets.ts";
+import { encodeM484Request, M484_COMMAND, M484_PAYLOAD_SIZE } from "../packets.ts";
 
 const modes = ["lastInput", "firstKey", "secondKey", "neutral"] as const;
 type PrcsMode = (typeof modes)[number];

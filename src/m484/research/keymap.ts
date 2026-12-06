@@ -1,15 +1,15 @@
 import {
   decodeM484AdvancedRecord, encodeM484AdvancedRecord, M484_ADVANCED_BINDING_TAG, M484_ADVANCED_RECORD_SIZE,
   M484_ADVANCED_SLOT_COUNT, type M484DepthPriorityAssignment, type M484SingleKeyAdvancedAssignment,
-} from "./advanced-record.ts";
-import { decodeM484FnMask } from "./configuration.ts";
-import { REDRAGON_K721WRB_LAYOUT, REDRAGON_K721WRB_ROTARY_SLOTS, type M484PhysicalKey } from "./layout.ts";
-import { m484MatrixAddress } from "./matrix.ts";
-import { M484_COMMAND, M484_PAYLOAD_SIZE } from "./packets.ts";
+} from "../advanced-record.ts";
+import { decodeM484FnMask } from "../configuration.ts";
+import { REDRAGON_K721WRB_LAYOUT, REDRAGON_K721WRB_ROTARY_SLOTS, type M484PhysicalKey } from "../layout.ts";
+import { m484MatrixAddress } from "../matrix.ts";
+import { M484_COMMAND, M484_PAYLOAD_SIZE } from "../packets.ts";
 import {
   M484_KEYMAP_RECORD_SIZE as bindingSize, M484_KEYMAP_PLANE_SIZE as planeSize,
   M484_KEYMAP_PAGE_SIZE as pageSize, M484_KEYMAP_PAGE_COUNT as pageCount, type M484KeymapLayer as Layer,
-} from "./keymap-pages.ts";
+} from "../keymap-pages.ts";
 type Key = { layer: Layer; index: number };
 
 type Snapshot = {
