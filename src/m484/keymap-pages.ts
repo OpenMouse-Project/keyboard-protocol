@@ -51,6 +51,7 @@ export function m484FactoryKeymap(identity: M484Identity) {
 export type M484OrdinaryAction =
   | { kind: "keyboard"; usage: number }
   | { kind: "media"; code: number }
+  | { kind: "combination"; modifier: number; usage: number }
   | { kind: "mouse"; button: 1 | 2 | 4 | 8 | 16 };
 
 export function encodeM484OrdinaryBinding(action: M484OrdinaryAction): Uint8Array<ArrayBuffer> {
@@ -59,6 +60,14 @@ export function encodeM484OrdinaryBinding(action: M484OrdinaryAction): Uint8Arra
       const { usage } = action;
       if (Number.isInteger(usage) && ((usage >= 4 && usage <= 0xa4) || (usage >= 0xe0 && usage <= 0xe7))) {
         return Uint8Array.of(0, usage, 0, 0);
+      }
+      break;
+    }
+    case "combination": {
+      const { modifier, usage } = action;
+      if (Number.isInteger(modifier) && modifier >= 0xe0 && modifier <= 0xe7
+        && Number.isInteger(usage) && usage >= 4 && usage <= 0xa4) {
+        return Uint8Array.of(0x13, modifier, usage, 0);
       }
       break;
     }

@@ -1,6 +1,6 @@
 import { matchesM484BackupIdentity, parseM484SettingsBackup, type M484SettingsBackup } from "./backup.ts";
 import {
-  decodeM484Capabilities, decodeM484FnMask, decodeM484KeySettings, decodeM484Lighting,
+  decodeM484AntiShake, decodeM484Capabilities, decodeM484FnMask, decodeM484KeySettings, decodeM484Lighting,
   decodeM484LightingModes, decodeM484PollingRate, decodeM484TravelLimits, decodeM484TravelSample, isM484WritableTriggerMode, m484TriggerRanges,
   M484_TRIGGER_MODE, type M484Capabilities, type M484KeySettings,
 } from "./configuration.ts";
@@ -12,6 +12,9 @@ import {
   decodeM484MagneticAck, encodeM484KeyWrite, encodeM484LightingWrite, m484LightingWriteRegister,
   planM484LightingRestore, planM484LightingUpdate, sameM484Register, type M484KeyPatch, type M484LightingPatch,
 } from "./writes.ts";
+
+import { encodeM484ManagedKeymap, parseM484ManagedKeymap, type M484ManagedKeymap } from "./managed-keymap.ts";
+import { uploadM484ManagedReports } from "./managed-upload.ts";
 
 export interface M484ReportTransport {
   sendReport(reportId: number, payload: Uint8Array<ArrayBuffer>): Promise<void>;
@@ -336,6 +339,33 @@ export class M484Session {
         this.stopMonitoring = undefined;
         // An arm acknowledgement can be lost after the device starts streaming.
         await this.request([...header, M484_MAGNETIC.stopTravel], decodeM484MagneticAck, true);
+      }
+    });
+  }
+
+  /** Explicit whole-image replacement. Transport success is not keymap readback. */
+  async applyManagedKeymap(input: M484ManagedKeymap, authorization: "replace-both-maps-and-banks") {
+    if (authorization !== "replace-both-maps-and-banks") throw new Error("Explicit M484 replacement authorization required.");
+    // Copy/validate before queuing so edits cannot race a waiting operation.
+    const image = parseM484ManagedKeymap(input, input.identity);
+    return this.serialized(async () => {
+      const { identity } = await this.identifyDevice();
+      const frames = encodeM484ManagedKeymap(image, identity);
+      const before = await this.readConfigurationNow();
+      const readAntiShake = () => this.request(
+        [M484_COMMAND.magnetic, 0, 0, 0, 0x18, M484_MAGNETIC.antiShake, 0], decodeM484AntiShake);
+      const antiShake = await readAntiShake();
+      try {
+        const receipt = await uploadM484ManagedReports(this.transport, frames, frame => this.request([...frame]));
+        const configuration = await this.readConfigurationNow();
+        if (JSON.stringify(before) !== JSON.stringify(configuration) || antiShake !== await readAntiShake()) {
+          throw new Error("Readable M484 settings changed during the keymap upload.");
+        }
+        return { configuration, receipt, verification: "submitted-not-readback" as const };
+      } catch (error) {
+        // Unknown partial state: no blind replay or automatic rollback.
+        this.failed = true;
+        throw new Error("M484 keymap upload could not be confirmed. Reconnect and use a known managed recovery image or Fn+Esc.", { cause: error });
       }
     });
   }

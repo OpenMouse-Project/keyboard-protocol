@@ -561,3 +561,25 @@ and recover instead of escalating. Compare F12/F13, F11, Enter and the
 same Fn shortcut. Check the actual USB re-enumeration. The matched recovery
 restores the proposed managed baseline, not unknown original Fn/bank data.
 Live production keymap writes remain gated.
+
+### Full managed upload (reference build only)
+
+The owner confirmed that our explicit base + zero Fn + empty macro and
+advanced banks (all 110 reports) retained F12-to-F13 after USB reconnection,
+with normal typing, Fn+F3 volume and the rotary knob still working. A previous
+20-report control failed after replug and required Fn+Esc; its cause is unknown.
+The successful trial had 20 keymap, 49 macro and 40 advanced acknowledgments,
+zero Download-status bytes and no immediate readable settings drift. Post-boot
+Hall/RGB readback was not obtained.
+
+The managed image is a host-authored JSON recovery file, not device readback.
+The first live scope supports ordinary base keys and media-mode rotary slots;
+Fn and lighting-mode rotary bindings are protected. Nonempty Fn and assignment
+banks are rejected instead of silently discarded. The combination format
+13 e0 04 00 was captured for Ctrl+A; other single modifiers and output types
+require additional physical validation. All writes replace both maps and both
+banks and require explicit authorization. Save the previous managed image
+before uploading. A failed transfer faults the session without automatic replay.
+The normal status probes are not a save command. Successful submission checks
+readable configuration and anti-shake, not the contents of the keymap or its
+persistence. After reconnect, physically verify the remap and sentinels.

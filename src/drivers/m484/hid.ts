@@ -1,7 +1,7 @@
 import {
   M484_PAYLOAD_SIZE, M484_REPORT_ID, M484_USB_PRODUCT_ID, M484_USAGE, M484_USAGE_PAGE, M484_VENDOR_ID,
   canWriteM484Configuration, M484Session, type M484Configuration, type M484Identification, type M484KeyPatch,
-  type M484LightingPatch, type M484SettingsBackup, type M484TravelSample,
+  type M484LightingPatch, type M484SettingsBackup, type M484TravelSample, type M484ManagedKeymap,
 } from "../../m484/index.ts";
 import type { KeyboardStatus } from "../keyboard-types.ts";
 
@@ -92,6 +92,10 @@ export class M484HidClient {
 
   readConfiguration(): Promise<M484Configuration> {
     return this.run(() => this.session.readConfiguration());
+  }
+
+  applyManagedKeymap(image: M484ManagedKeymap, authorization: "replace-both-maps-and-banks") {
+    return this.run(() => this.session.applyManagedKeymap(image, authorization));
   }
 
   restoreSettings(backup: M484SettingsBackup): Promise<M484Configuration> {
