@@ -719,3 +719,13 @@ After disable it allows a 250 ms drain and observes a 250 ms quiet
 window; a continuing stream faults the session. No persistent settings
 or calibration writes are involved. Browser throughput and cleanup
 still require a live WebHID test.
+
+### Managed upload acknowledgment policy
+
+The production uploader requires 20 keymap ACKs, 49–50 macro ACKs, 40
+advanced ACKs and at least one status response, matching the successful
+reference capture (one missing macro ACK). Insufficient or excess counts
+fault the session and leave the browser recovery journal pending. These
+counts are unaddressed and cannot establish individual-record correctness
+or flash persistence. Do not retry automatically. This stricter acceptance
+policy requires live regression testing before release.

@@ -206,7 +206,7 @@ test("close disarms an active travel stream before releasing the WebHID handle",
   assert.equal(device.opened, false);
 });
 
-function managedUploadDevice({ failAt = -1, drift = false, advertisedRs = false, allowAntiShake = false, rejectAntiShake = false } = {}) {
+function managedUploadDevice({ failAt = -1, drift = false, advertisedRs = false, allowAntiShake = false, rejectAntiShake = false, missingAckAt = -1 } = {}) {
   let writes = 0;
   let antiShake = 3;
   return new Device([collection], (device, request) => {
@@ -236,7 +236,7 @@ function managedUploadDevice({ failAt = -1, drift = false, advertisedRs = false,
       case 0x19:
       case 0x22:
         if (writes++ === failAt) throw new Error("USB disconnected");
-        if (!(request[0] === 0x19 && request[1] === 0 && request[3] === 1)) device.emit(frame([request[0]]));
+        if (writes - 1 !== missingAckAt && !(request[0] === 0x19 && request[1] === 0 && request[3] === 1)) device.emit(frame([request[0]]));
         return;
       default: assert.fail("unexpected managed upload command");
     }
@@ -265,7 +265,8 @@ test("WebHID managed upload serializes a complete image, reads settings, and rep
 });
 
 test("WebHID rejects an unsupported image before writes and faults on a partial upload or settings drift", async () => {
-  for (const [options, expectedWrites] of [[{ failAt: 30 }, 31], [{ drift: true }, 110]] as const) {
+  for (const [options, expectedWrites] of [[{ failAt: 30 }, 31], [{ drift: true }, 110],
+    [{ missingAckAt: 0 }, 110], [{ missingAckAt: 25 }, 110], [{ missingAckAt: 109 }, 110]] as const) {
     const device = managedUploadDevice(options);
     const client = new M484HidClient(device.asHid());
     const { identity } = await client.readIdentity();
