@@ -17,6 +17,7 @@ export const M484_COMMAND = {
   macro: 0x19,
   magnetic: 0x21,
   advancedKeys: 0x22,
+  rawHall: 0x23,
   prcs: 0x24,
 } as const;
 

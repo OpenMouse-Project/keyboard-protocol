@@ -1,7 +1,7 @@
 import {
   M484_PAYLOAD_SIZE, M484_REPORT_ID, M484_USB_PRODUCT_ID, M484_USAGE, M484_USAGE_PAGE, M484_VENDOR_ID,
   canWriteM484Configuration, M484Session, type M484Configuration, type M484Identification, type M484KeyPatch,
-  type M484LightingPatch, type M484SettingsBackup, type M484TravelSample, type M484ManagedKeymap,
+  type M484LightingPatch, type M484SettingsBackup, type M484TravelSample, type M484ManagedKeymap, type M484RawHallRow,
 } from "../../m484/index.ts";
 import type { KeyboardStatus } from "../keyboard-types.ts";
 
@@ -21,7 +21,7 @@ export class M484HidClient {
   private readonly session: M484Session;
   private opening?: Promise<void>;
   private closing?: Promise<void>;
-  private travel?: { abort: AbortController; finished: Promise<void> };
+  private stream?: { abort: AbortController; finished: Promise<void> };
 
   constructor(readonly device: HIDDevice) {
     this.session = new M484Session({
@@ -67,7 +67,7 @@ export class M484HidClient {
 
   close(): Promise<void> {
     if (this.closing) return this.closing;
-    const travel = this.travel;
+    const travel = this.stream;
     if (travel) travel.abort.abort();
     else this.session.close();
     return this.closing = (async () => {
@@ -130,22 +130,30 @@ export class M484HidClient {
     return this.run(() => this.session.setAntiShake(value));
   }
 
-  async monitorTravel(indices: number | readonly number[], signal: AbortSignal, listener: (sample: M484TravelSample) => void): Promise<void> {
-    if (this.travel) throw new Error("An M484 travel monitor is already running.");
+  monitorTravel(indices: number | readonly number[], signal: AbortSignal, listener: (sample: M484TravelSample) => void): Promise<void> {
+    return this.monitor(signal, combined => this.session.monitorTravel(indices, combined, listener));
+  }
+
+  monitorRawHall(signal: AbortSignal, listener: (row: M484RawHallRow) => void): Promise<void> {
+    return this.monitor(signal, combined => this.session.monitorRawHall(combined, listener));
+  }
+
+  private async monitor(signal: AbortSignal, start: (signal: AbortSignal) => Promise<void>): Promise<void> {
+    if (this.stream) throw new Error("An M484 monitor is already running.");
     await this.identify();
     if (this.closing || signal.aborted) return;
-    if (this.travel) throw new Error("An M484 travel monitor is already running.");
+    if (this.stream) throw new Error("An M484 monitor is already running.");
     const abort = new AbortController();
-    const finished = this.session.monitorTravel(indices, AbortSignal.any([signal, abort.signal]), listener);
-    this.travel = { abort, finished };
+    const finished = start(AbortSignal.any([signal, abort.signal]));
+    this.stream = { abort, finished };
     try {
       await finished;
     } catch (error) {
-      this.travel = undefined;
+      this.stream = undefined;
       if (this.faulted) await this.close().catch(() => undefined);
       throw error;
     } finally {
-      this.travel = undefined;
+      this.stream = undefined;
     }
   }
 

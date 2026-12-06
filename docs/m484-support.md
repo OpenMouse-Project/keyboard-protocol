@@ -695,3 +695,23 @@ and DKS bindings now use the same host editor and bank allocator on both layers.
 Each macro or single-key advanced slot has exactly one owner across the two
 planes; RS remains base-only. Fn special execution and persistence are not yet
 validated on hardware. No additional device commands or upload stages are used.
+
+### Raw Hall telemetry (verified K721WRB firmware)
+
+Volatile command `23 00 00 00 01 01` starts the sensor stream;
+`23 00 00 00 01 00` stops it. There is no command acknowledgement.
+The 63-byte WebHID payload is `23 00 00 <row 1–6> 2c`, followed by
+22 big-endian unsigned 16-bit sensor counts, then padding. The decoder
+returns zero-based matrix rows. Counts are not normalized travel or
+millimetres. On the exact V1_13_00 reference device, native captures
+confirmed six ordered rows per nominal millisecond, 81 populated
+positions and a clean stop. This is a reporting rate, not proof of ADC
+sampling or browser delivery rate.
+
+The diagnostic is exclusive with other configuration operations and
+travel monitoring. It installs its listener before enabling, times out
+if no rows arrive, and attempts disable even when enabling fails.
+After disable it allows a 250 ms drain and observes a 250 ms quiet
+window; a continuing stream faults the session. No persistent settings
+or calibration writes are involved. Browser throughput and cleanup
+still require a live WebHID test.

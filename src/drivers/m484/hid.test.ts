@@ -3,6 +3,7 @@ import test from "node:test";
 import { editM484ManagedFn, addM484ManagedRapidSwitch, createM484ManagedKeymap, encodeM484ManagedKeymap, m484FactoryKeymap, encodeM484Request as frame, M484Session, type M484ReportTransport } from "../../m484/index.ts";
 import { createSupportedClient } from "../registry.ts";
 import { M484HidClient } from "./hid.ts";
+import { decodeM484RawHallRow } from "../../m484/raw-hall.ts";
 
 const IDENTITY = frame([13, 0, 0, 0, 50, ...Buffer.from("M484,22,KB,FR,7272USZAXNHJHERGB,V1_13_00")]);
 const BUILD = frame([13, 0, 0, 1, 50, ...Buffer.from("Aug 19 2024,13:42:28")]);
@@ -346,4 +347,44 @@ test("anti-shake reports a rejected write without publishing the candidate", asy
   assert.equal(client.faulted, false);
   assert.equal(await client.readAntiShake(), 3);
   await client.close();
+});
+
+test("raw Hall decoder validates framing and preserves big-endian unsigned counts", () => {
+  const values = Array.from({ length: 22 }, (_, i) => i === 21 ? 65535 : 256 + i);
+  const row = frame([0x23, 0, 0, 6, 44, ...values.flatMap(v => [v >> 8, v & 255])]);
+  assert.deepEqual(decodeM484RawHallRow(row), { row: 5, samples: Uint16Array.from(values) });
+  for (const [index, value] of [[0, 0x21], [1, 1], [2, 1], [3, 0], [3, 7], [4, 43]] as const) {
+    const bad = row.slice();
+    bad[index] = value;
+    assert.equal(decodeM484RawHallRow(bad), undefined);
+  }
+  assert.equal(decodeM484RawHallRow(row.subarray(0, 62)), undefined);
+});
+
+test("raw Hall capture arms with a listener, excludes concurrent monitors, and disables before closing", async () => {
+  let arm!: () => void;
+  const armed = new Promise<void>(resolve => { arm = resolve; });
+  const commands: number[] = [];
+  const device = new Device([collection], (device, request) => {
+    if (request[0] === 13) { device.emit(IDENTITY); device.emit(BUILD); return; }
+    assert.equal(request[0], 0x23);
+    assert.deepEqual(request, frame([0x23, 0, 0, 0, 1, request[5]!]));
+    commands.push(request[5]!);
+    if (request[5] === 1) {
+      device.emit(frame([0x23, 0, 0, 1, 44, 0x12, 0x34]));
+      arm();
+    } else assert.equal(device.opened, true);
+  });
+  const client = new M484HidClient(device.asHid());
+  const sink = new AbortController();
+  const values: number[] = [];
+  const running = client.monitorRawHall(sink.signal, row => values.push(row.samples[0]!));
+  await armed;
+  await assert.rejects(client.monitorTravel(68, sink.signal, () => undefined), /already running/);
+  await client.close();
+  await running;
+  assert.deepEqual(commands, [1, 0]);
+  assert.deepEqual(values, [0x1234]);
+  assert.equal(device.listener, undefined);
+  assert.equal(device.opened, false);
 });

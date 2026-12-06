@@ -15,6 +15,7 @@ import {
 
 import { encodeM484ManagedKeymap, parseM484ManagedKeymap, validateM484ManagedTravel, validateM484ManagedFn, hasM484ManagedRapidSwitch, type M484ManagedKeymap } from "./managed-keymap.ts";
 import { uploadM484ManagedReports } from "./managed-upload.ts";
+import { decodeM484RawHallRow, type M484RawHallRow } from "./raw-hall.ts";
 
 export interface M484ReportTransport {
   sendReport(reportId: number, payload: Uint8Array<ArrayBuffer>): Promise<void>;
@@ -382,6 +383,65 @@ export class M484Session {
         this.stopMonitoring = undefined;
         // An arm acknowledgement can be lost after the device starts streaming.
         await this.request([...header, M484_MAGNETIC.stopTravel], decodeM484MagneticAck, true);
+      }
+    });
+  }
+
+  /** Volatile raw sensor diagnostic; exclusive and limited to the verified identity. */
+  monitorRawHall(signal: AbortSignal, listener: (row: M484RawHallRow) => void): Promise<void> {
+    return this.serialized(async () => {
+      if (signal.aborted) return;
+      await this.writableModel();
+      if (signal.aborted) return;
+      const header = [M484_COMMAND.rawHall, 0, 0, 0, 1];
+      let resolveFirst!: () => void;
+      const first = new Promise<void>(resolve => { resolveFirst = resolve; });
+      const stopped = new Promise<void>(resolve => { this.stopMonitoring = resolve; });
+      const stop = this.stopMonitoring!;
+      let startupTimer: ReturnType<typeof setTimeout> | undefined;
+      let rows = 0;
+      let capturing = true;
+      let attempted = false;
+      const detach = this.transport.onInputReport((reportId, frame) => {
+        if (reportId !== M484_REPORT_ID) return;
+        const row = decodeM484RawHallRow(frame);
+        if (!row) return;
+        rows++;
+        resolveFirst();
+        if (capturing && !signal.aborted) listener(row);
+      });
+      signal.addEventListener("abort", stop, { once: true });
+      try {
+        if (signal.aborted || this.failed) return;
+        attempted = true;
+        await this.request([...header, 1]);
+        const timeout = new Promise<never>((_, reject) => {
+          startupTimer = setTimeout(() => reject(new Error("No M484 raw Hall reports received.")), 2000);
+        });
+        await Promise.race([first, stopped, timeout]);
+        clearTimeout(startupTimer);
+        await stopped;
+      } finally {
+        capturing = false;
+        clearTimeout(startupTimer);
+        try {
+          if (attempted) {
+            // There is no acknowledgement. Allow in-flight reports to drain,
+            // then check a quiet window before allowing another operation.
+            await this.request([...header, 0], undefined, true);
+            await new Promise(resolve => setTimeout(resolve, 250));
+            const drained = rows;
+            await new Promise(resolve => setTimeout(resolve, 250));
+            if (rows !== drained) {
+              this.failed = true;
+              throw new Error("M484 raw Hall stream did not stop. Reconnect the keyboard.");
+            }
+          }
+        } finally {
+          detach();
+          signal.removeEventListener("abort", stop);
+          this.stopMonitoring = undefined;
+        }
       }
     });
   }
