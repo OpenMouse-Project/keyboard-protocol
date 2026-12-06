@@ -9,3 +9,4 @@ export * from "./session.ts";
 export * from "./keymap-pages.ts";
 export { planM484PrcsTrial } from "./paired-keys.ts";
 export type { M484KeyPatch, M484LightingPatch, M484Rgb } from "./writes.ts";
+export * from "./keymap-upload.ts";

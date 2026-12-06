@@ -526,3 +526,38 @@ it. A live Linux hidraw session matched the reference values. The owner's
 write and travel results are summarized above. Raw reports and validation
 artifacts are kept outside the repository. Firmware, reset and calibration
 commands were outside the validation scope.
+
+### Controlled keymap persistence investigation
+
+On the exact reference build, isolated base pages and a complete explicit
+base plane activated remaps but reverted after a USB power cycle. A later
+vendor WebHID test retained an ordinary F12-to-F13 remap across reconnect;
+a separate owner-confirmed test retained macros, DKS, MT and TGL. The vendor
+also disabled keys omitted from its sparse base map, so its complete payload
+must not be replayed as a recovery image. Fn+Esc recovered ordinary typing.
+
+Six captured vendor uploads each sent 20 mapping reports, 50 macro reports
+and 40 advanced reports in that order. Their Fn payloads were all zero.
+This establishes the vendor's transmitted bytes, not the original factory
+Fn plane or bank contents. Acknowledgments can be missing and the ordinary
+status byte 13 was zero; neither establishes persistence.
+
+The offline `planM484CleanKeymapTrial` generates matched control, candidate
+and recovery transactions for 20, 70 or 110 reports. It changes exactly
+physical F12's ordinary base usage (0x45 to 0x68), uses the explicit
+factory base template, and deliberately initializes the selected Fn/bank
+domains to zero under explicit clean-managed-baseline authorization.
+The 20-report extent leaves both banks untouched; the 70-report extent
+initializes macros; the 110-report extent initializes both banks. These
+are hypotheses for controlled hardware tests, not verified persistence
+paths or full hardware backups. Do not run them over custom assignments.
+
+Before each new extent, establish a factory-reset baseline with the owner,
+save readable settings separately, and verify a recovery method. Use the
+matched unchanged-F12 control first, verify ordinary input and a previously
+working Fn shortcut live and after USB power cycling, and only then try
+the candidate. If any input is lost or settings drift unexpectedly, stop
+and recover instead of escalating. Compare F12/F13, F11, Enter and the
+same Fn shortcut. Check the actual USB re-enumeration. The matched recovery
+restores the proposed managed baseline, not unknown original Fn/bank data.
+Live production keymap writes remain gated.

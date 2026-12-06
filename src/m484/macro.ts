@@ -43,7 +43,11 @@ function usedSlots({ base, fn }: M484KeymapPages): Set<number> {
   return slots;
 }
 
-function encodeSlot(slot: number, record: Uint8Array): Uint8Array<ArrayBuffer>[] {
+/** Serialize one complete macro slot; the caller owns the source bytes. */
+export function encodeM484MacroSlot(slot: number, record: Uint8Array): Uint8Array<ArrayBuffer>[] {
+  if (!Number.isInteger(slot) || slot < 0 || slot >= macroSlotCount || record.length !== macroSlotSize) {
+    throw new RangeError("Invalid M484 macro slot or incomplete record.");
+  }
   const reports = [];
   for (let start = 0, page = 0; start < macroSlotSize; start += macroPageSize, page++) {
     const body = record.subarray(start, start + macroPageSize);
@@ -74,7 +78,7 @@ export function planM484MacroAssignment(snapshot: MacroSnapshot, layer: M484Keym
   const next = { ...snapshot, [layer]: withM484KeymapBinding(snapshot[layer], index, binding) };
   const [page] = planM484KeymapPages(snapshot, next, snapshot.fnProtected);
   const restorePoint: RestorePoint = { layer, index, slot, original, binding, record: Uint8Array.from(record) };
-  return { stage: encodeSlot(slot, record), activate: page!.apply, restorePoint };
+  return { stage: encodeM484MacroSlot(slot, record), activate: page!.apply, restorePoint };
 }
 
 export function planM484MacroBindingRestore(snapshot: MacroSnapshot, point: RestorePoint) {
@@ -98,5 +102,5 @@ export function planM484MacroSlotRestore(snapshot: MacroSnapshot, point: Restore
   if (!current) throw new Error("Invalid M484 macro restore point.");
   if (isEmpty(current)) return [];
   if (!equal(current, point.record)) throw new Error("The M484 macro slot changed since allocation.");
-  return encodeSlot(point.slot, new Uint8Array(macroSlotSize));
+  return encodeM484MacroSlot(point.slot, new Uint8Array(macroSlotSize));
 }
