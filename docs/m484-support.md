@@ -620,18 +620,25 @@ requires separate experimental authorization. This is not hardware-confirmed
 support; behavior, depth priority, persistence and removal need physical
 validation. PRCS/SOCD remains gated because power and table reads are silent.
 
-### Experimental anti-shake control
+### Anti-shake control (verified K721WRB firmware)
 
-The following experiments are retained as protocol evidence only. The upstream-focused implementation does not expose anti-shake writes, native calibration writes or dead-zone probes. The private anti-shake register read remains in the managed keymap upload's before/after integrity check; read-only travel diagnostics are unaffected.
+The exact reference V1_13_00 device supports the global sensor stability
+register: read `21 00 00 00 18 0a 00`, write
+`21 00 00 00 18 0a 01 <value>`. The vendor exposes integer positions 0–7.
+Hardware tests read the original value 3, confirmed writes to 0 and 7,
+restored 3, and verified that 7 survived USB disconnection/reconnection.
+The driver gates this operation to the existing verified writable identity,
+validates the range, serializes writes, checks readback and compares other
+readable settings. It does not write keymaps or calibration coefficients.
 
-The exact Windows UI exposes eight raw positions (0–7). The reference device
-answered the selector-0 query with 3. The selector-1 candidate is
-21 00 00 00 18 0a 01 <value>, corroborated by the related Womier protocol.
-The driver requires explicit experimental authorization, reads the original,
-checks candidate readback and the other readable settings, and attempts to
-restore the original on a mismatch when the session remains usable.
-No units, zero semantics, behavioral effect or persistence are yet established.
-The existing Hall settings backup does not include this separate raw register.
+Static analysis of the separately obtained V1.13.01 firmware indicates
+directional persistence filtering, with a configurable counter threshold
+of value + 3 and adaptive fixed thresholds. At its nominal 1 kHz scan
+rate the configurable branch requires 4–11 samples from a reset counter.
+This is not a guaranteed input latency; algorithm equivalence on V1_13_00
+is unverified. Do not label the register in milliseconds. The Hall settings
+backup still excludes this separate register. Native calibration writes
+and dead-zone probes remain experimental and are not exposed.
 
 ### Experimental native all-key calibration
 

@@ -29,7 +29,8 @@ class Device {
 
   async sendReport(id: number, request: Uint8Array) {
     assert.equal(id, 1);
-    assert.ok(this.listener, "listener installed before the output report");
+    const antiShakeWrite = request[0] === 0x21 && request[5] === 0x0a && request[6] === 1;
+    if (!antiShakeWrite) assert.ok(this.listener, "listener installed before the output report");
     this.sent.push(request);
     this.reply(this, request);
   }
@@ -204,8 +205,9 @@ test("close disarms an active travel stream before releasing the WebHID handle",
   assert.equal(device.opened, false);
 });
 
-function managedUploadDevice({ failAt = -1, drift = false, advertisedRs = false } = {}) {
+function managedUploadDevice({ failAt = -1, drift = false, advertisedRs = false, allowAntiShake = false, rejectAntiShake = false } = {}) {
   let writes = 0;
+  let antiShake = 3;
   return new Device([collection], (device, request) => {
     switch (request[0]) {
       case 13: device.emit(IDENTITY); device.emit(BUILD); return;
@@ -218,8 +220,13 @@ function managedUploadDevice({ failAt = -1, drift = false, advertisedRs = false 
         if (request[5] === 4) device.emit(frame([0x21, 0, 0, 0, 2, 4, 40]));
         else if (request[5] === 9) device.emit(frame([0x21, 0, 0, 0, 2, 9, 8]));
         else if (request[5] === 0x0a) {
-          assert.equal(request[6], 0, "keymap upload may read but must never write the unknown register");
-          device.emit(frame([0x21, 0, 0, 0, 2, 0x0a, drift && writes ? 4 : 3]));
+          if (request[6] === 1) {
+            assert.ok(allowAntiShake, "keymap upload must never write the anti-shake register");
+            if (!rejectAntiShake) antiShake = request[7]!;
+          } else {
+            assert.equal(request[6], 0);
+            device.emit(frame([0x21, 0, 0, 0, 2, 0x0a, drift && writes ? 4 : antiShake]));
+          }
         }
         else if (request[5] === 5) device.emit(frame([0x21, 0, 0, 0, 4, 5, 13, 5, 5, 1, 2]));
         else assert.fail("unexpected magnetic command");
@@ -311,5 +318,32 @@ test("RS capability gate prevents writes even with experimental authorization", 
   await assert.rejects(client.applyManagedKeymap(pair, "replace-with-experimental-rapid-switch"), /not advertised/);
   assert.equal(device.sent.filter(isMapWrite).length, 0);
   assert.equal(client.faulted, false);
+  await client.close();
+});
+
+test("anti-shake reads and verifies the endpoints and restoration without map writes", async () => {
+  const device = managedUploadDevice({ allowAntiShake: true });
+  const client = new M484HidClient(device.asHid());
+  assert.equal(await client.readAntiShake(), 3);
+  for (const invalid of [-1, 8, 1.5, NaN]) await assert.rejects(client.setAntiShake(invalid), /integer/);
+  for (const value of [0, 7, 3]) {
+    assert.equal(await client.setAntiShake(value), value);
+    assert.equal(await client.readAntiShake(), value);
+  }
+  const reports = device.sent.filter(r => r[0] === 0x21 && r[5] === 0x0a);
+  assert.deepEqual(reports.filter(r => r[6] === 1).map(r => r[7]), [0, 7, 3]);
+  for (const [index, report] of reports.entries()) {
+    if (report[6] === 1) assert.equal(reports[index + 1]?.[6], 0);
+  }
+  assert.equal(device.sent.filter(isMapWrite).length, 0);
+  await client.close();
+});
+
+test("anti-shake reports a rejected write without publishing the candidate", async () => {
+  const device = managedUploadDevice({ allowAntiShake: true, rejectAntiShake: true });
+  const client = new M484HidClient(device.asHid());
+  await assert.rejects(client.setAntiShake(7), /Original settings were verified/);
+  assert.equal(client.faulted, false);
+  assert.equal(await client.readAntiShake(), 3);
   await client.close();
 });

@@ -122,6 +122,14 @@ export class M484HidClient {
     return this.run(() => this.session.setLightingBrightness(brightness));
   }
 
+  readAntiShake(): Promise<number> {
+    return this.run(() => this.session.readAntiShake());
+  }
+
+  setAntiShake(value: number): Promise<number> {
+    return this.run(() => this.session.setAntiShake(value));
+  }
+
   async monitorTravel(indices: number | readonly number[], signal: AbortSignal, listener: (sample: M484TravelSample) => void): Promise<void> {
     if (this.travel) throw new Error("An M484 travel monitor is already running.");
     await this.identify();
