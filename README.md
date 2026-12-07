@@ -60,7 +60,10 @@ actuation and Rapid Trigger, lighting, polling rate and anti-shake with readback
 managed base/Fn keymaps, media-mode rotary remapping, macros and DKS/MT/TGL
 assignments on both layers; live travel, native all-key calibration and raw Hall
 telemetry. Keymap, macro and advanced assignment images are host-managed because
-no onboard readback was identified. Unsupported firmware features remain gated.
+no onboard readback was identified. Consecutive full-image replacement,
+including macro removal and reuse, was verified on hardware through OpenMouse.
+No onboard profile switching was identified. RS, RKRT, PRCS, switch selection
+and configurable dead zones are unsupported on the reference firmware.
 See the [M484 protocol notes](docs/redragon-support.md) for the supported scope,
 validation evidence and firmware limitations.
 

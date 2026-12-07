@@ -69,8 +69,8 @@ the configured value. It is not a measurement of keyboard interrupt delivery.
 
 ## Feature matrix for M82 firmware V1_13_00 (current support)
 
-The vendor app is shared by many products. The table distinguishes an actual
-model gate from a visible editor whose hardware path is still unverified.
+The vendor app is shared by many products. The table distinguishes verified
+functionality, unsupported firmware features and implementation scope.
 The model entry sets `hasLight`. Its status replies set none of the optional
 bits at offsets 17 and 18.
 
@@ -83,16 +83,16 @@ bits at offsets 17 and 18.
 | Main lighting | Mode list from firmware, brightness, power, speed, direction and colour controls chosen by mode | Fourteen effects and the applicable controls listed in Supported writes and safety | All 116 trials read back and restored the baseline. Radar animation and brightness were confirmed visually |
 | Side lighting | Side-effect menu hidden when the device list is empty | Omitted | Side effect list is empty. A generic register reply exists |
 | Per-key RGB | Custom mode inserted in the generic effect list, but custom register reads gated by status bit 1. UI also hides the custom tile when this bit is clear | Omitted | Model has clear custom-lighting flag and no `0x0a` custom effect in its main effect reply |
-| Polling | Polling menu gated by status bit 3, which is clear on this firmware | Read and write the configured 1, 2, 4 and 8 kHz rates | All four read back and restored. The 8 → 4 kHz change persisted across USB reconnect |
+| Polling | Exposed by the Windows driver, not the web driver on this product; web menu gated by status bit 3, which is clear | Read and write the configured 1, 2, 4 and 8 kHz rates | All four read back and restored. The 8 → 4 kHz change persisted across USB reconnect |
 | Dead zones | Controls gated by status bit 4 | Omitted | Flag clear; Windows-format query silent on V1_13_00. V1.13.01 dispatcher rejects opcode `26` (see below) |
 | Calibration | General calibration page has separate all-key and per-key paths. Clear per-key bit selects the all-key variant | Native all-key calibration in Diagnostics, with explicit confirmation and progress | 81/81 positions and terminal completion confirmed. Coefficient readback, rollback and accuracy are unverified |
-| Base and Fn mappings | Generic editor and per-product browser cache. Default immediately runs Apply and can stop keyboard input | Host-managed complete image with Fn protection mask and recovery journal | No onboard map readback. Full 110-report uploads retained tested base and ordinary Fn remaps across USB reconnection |
-| Rotary knob | Geometry 15, with reserved records at sparse slots 16–21 | Media-mode press and rotation in the managed image | Isolated page writes reverted; full managed upload retained F13 press. Mouse wheel output in both directions verified by owner, including reconnect |
-| Anti-shake | Windows names a global one-byte setting and uses distinct read and write selectors | Verified integer control 0–7 | Writes to 0 and 7, readback, restoration to 3 and persistence of 7 verified |
-| Macros | Generic editor, browser-local profile data, and ten slot queries `19 80`–`19 89` | Managed base/Fn play-once keyboard macros | No slot readback. Base and Fn macro execution verified by the contributor |
+| Base and Fn mappings | Generic editor and per-product browser cache. Default immediately runs Apply and can stop keyboard input | Host-managed complete image with Fn protection mask and recovery journal | No onboard map readback. Full 110-report uploads retained tested base and ordinary Fn remaps across USB reconnection; consecutive replacement verified (see below) |
+| Rotary knob | Remapping not exposed by the vendor web driver; geometry 15, reserved records at sparse slots 16–21 | Media-mode press and rotation in the managed image | Isolated page writes reverted; full managed upload retained F13 press. Mouse wheel output in both directions verified by owner, including reconnect |
+| Anti-shake | Undocumented control not exposed in the vendor configurator UI; Windows driver contains a global one-byte register with distinct read and write selectors | Verified integer control 0–7 | Writes to 0 and 7, readback, restoration to 3 and persistence of 7 verified |
+| Macros | Generic editor, browser-local profile data, and ten slot queries `19 80`–`19 89` | Managed base/Fn play-once keyboard macros | No slot readback. Base and Fn execution, replacement, removal and slot reuse verified |
 | DKS, MT, TGL | General advanced editor for magnetic models with 40 records referenced from the base/Fn map | Managed base/Fn single-key advanced assignments; DKS taps only | Base DKS, MT and TGL persisted through OpenMouse upload and reconnect. Fn DKS, MT and TGL execution verified by the contributor; no bank readback |
-| SOCD and paired-key functions | PRCS, RS and RKRT use separate capability gates and two command families | RS encoder and recovery support; no live RS installation. PRCS and RKRT omitted | Reference flags clear; PRCS reads silent. RS trial suppressed A/D input until removed. V1.13.01 dispatcher and advanced-record handler explain these results (see below) |
-| Profiles | Five browser-local profiles. Vendor switches via `21 12` when firmware reports a preset; otherwise it reapplies cached bindings, lighting and triggers | Portable OpenMouse files for Hall settings, polling and main lighting | The active-preset command `21 11` was silent in both traces. The hardware profile count is unresolved |
+| Snap Tap (PRCS/SOCD), Rappy Snappy (RS), Rapid Keystroke (RKRT) | Generic editors use separate capability gates and command families | Unsupported on the reference firmware; RS records retained only for legacy image recovery | PRCS queries silent; RS trial suppressed A/D input until removed. Static analysis of V1.13.01 rejects PRCS commands and shows no execution branch for RS or RKRT (see below) |
+| Profiles | Five browser-local profiles. Vendor switches via `21 12` when firmware reports a preset; otherwise it reapplies cached bindings, lighting and triggers | Portable OpenMouse files for Hall settings, polling and main lighting | No onboard profile switching identified. The active-preset query `21 11` was silent in both traces; fixed persistent keymap storage in V1.13.01 is consistent with one onboard configuration. The five vendor presets are host-managed |
 | Analog gamepad | Firmware-gated mode | Omitted | Clear gamepad flag and no gamepad collection on this USB configuration |
 | Raw Hall diagnostics | Separate sensor stream | Read-only capture with bounded per-key statistics in Diagnostics | Native capture confirmed six ordered rows per nominal millisecond; contributor reports completed WebHID regression testing |
 
@@ -119,8 +119,15 @@ protocol or proof that all M484 revisions behave identically.
   records have no execution branch in this handler. Accepting an advanced
   record or acknowledging its upload does not demonstrate executable
   support. The V1_13_00 RS trial suppressed A/D input until the assignment
-  was removed, consistent with this behavior. RKRT has not been tested
-  on hardware.
+  was removed, corroborating the same rejection path used for RKRT.
+  Both record types are classified as unsupported; no live installation
+  is offered. The RKRT classification is based on static analysis, not
+  a separately recorded physical RKRT trial.
+- The keymap handler and persistent storage routines in V1.13.01 use
+  fixed base and Fn regions without a profile selector. Together with the
+  silent active-preset query on V1_13_00, this supports treating the
+  vendor's five profiles as host-side presets rather than independently
+  stored onboard profiles. No onboard profile-switching support is exposed.
 - The status response builder at image offset `0xf1bc` declares a
   six-byte body and does not populate the extended RS, RKRT and dead-zone
   advertisement fields. The V1_13_00 capture has those flags clear.
@@ -139,12 +146,17 @@ The firmware binary and decompiled source are not distributed.
 - Per-key writes preserve independent fields and confirm each record by read-back. Multi-key edits preflight every target; a failed write may leave the confirmed prefix changed and the failed key unconfirmed. No ambiguous transaction is automatically replayed.
 - All fourteen main lighting effects use the firmware's returned limits and effect-specific fields. The complete 12-byte register is verified after writes, with attempted verified restoration on mismatch. The 116 hardware trials restored the baseline. Radar and Striation normalize direction selectors 0/1 to read-back 6/7; see the linked research notebook for other captured transitions.
 - Configured polling rates of 1, 2, 4 and 8 kHz and anti-shake values 0–7 are verified by read-back. The configured USB rate is independent of the approximately 1 kHz complete matrix telemetry rate measured in native captures. The configured rate does not establish USB interrupt delivery, fresh key reports or latency; the telemetry rate does not establish the ADC conversion frequency.
-- Static analysis of V1.13.01 indicates that anti-shake applies directional persistence filtering, with a configurable counter threshold of the register value plus three and additional fixed adaptive thresholds. The setting is dimensionless, not a latency in milliseconds. Algorithm equivalence with the hardware-tested V1_13_00 build has not been established.
+- Static analysis of V1.13.01 indicates that anti-shake applies directional persistence filtering, with a configurable counter threshold of the register value plus three and additional fixed adaptive thresholds. The setting is dimensionless, not a latency in milliseconds. Configuration and persistence are verified on V1_13_00; practical filtering effectiveness and exact algorithm equivalence across firmware builds have not been quantified.
 - Settings backups contain per-key Hall settings, polling and the main lighting register. They do not contain anti-shake, calibration coefficients or onboard bindings. Restore matches identity and key positions, preflights forward and reverse changes, and verifies that anti-shake remains unchanged. On a confirmed mismatch, rollback is planned from observed current records; ambiguous transport failures stop further writes.
 
 ## Host-managed keymaps
 
-The exact reference firmware did not answer attempted map or bank reads. The
+The exact reference firmware did not answer attempted map or bank reads.
+A host-side configuration image is therefore required for editing and
+recovery. During development, the manufacturer's configurator repeatedly
+left the contributor's keyboard in a nonfunctional input state. OpenMouse
+uses explicit replacement authorization and a recovery journal rather than
+assuming that a cached image is a hardware backup. The
 factory base template is derived from the physical layout and vendor compiler;
 zero Fn records mean no custom override, not a readback of factory shortcuts.
 The image includes two 528-byte planes, ten 256-byte macro slots and forty
@@ -161,7 +173,25 @@ failure: 38 of 40 advanced acknowledgments despite functional macro output.
 The trace contains advanced writes spaced roughly 0.32 ms apart. Every
 managed write now waits up to 250 ms for its ACK and a settling interval
 before proceeding. An unconfirmed write faults the session without retry
-or further writes. This change requires physical validation.
+or further writes.
+
+The corrected synchronization was physically verified using two distinct
+configuration images submitted consecutively through OpenMouse/WebHID.
+Both transactions sent all 110 reports with exact expected payloads,
+received 20/50/40 acknowledgments and had no overlapping unacknowledged
+writes. The contributor confirmed the following input behavior without a
+factory reset or reconnection between uploads:
+
+| Input | First image | Replacement image |
+| --- | --- | --- |
+| Fn + J | Macro `abc` | Macro `def` |
+| Fn + K | F13 | Macro `adsd` |
+| L | Macro `xyz` | Factory L |
+| Media-mode knob press | F13 | F13 |
+
+This verifies full-image replacement for the tested mappings, including
+macro replacement, removal, slot reuse, ordinary-to-macro Fn reassignment
+and preservation of unrelated assignments.
 These unaddressed replies do not verify individual records or persistence.
 Interrupted uploads fault the session; the previous host-managed image is kept
 for explicit recovery, not automatic replay.
@@ -240,14 +270,17 @@ are distributed.
 ## Validation scope
 
 Physical hardware validation targets the K721WRB with the exact reference
-V1_13_00 firmware build. The contributor reports completion of the final
-WebHID diagnostics, managed-upload acknowledgement and recovery, and
-mouse-button persistence checks, and physical validation of Fn macros, MT,
-DKS and TGL. The measured capture results above are
-retained separately from these later regression results.
+V1_13_00 firmware build. Physical validation covers the supported feature matrix, including WebHID
+diagnostics, managed-upload recovery, mouse-button persistence and base/Fn
+macros, MT, DKS and TGL. The final synchronized-upload regression test
+confirmed consecutive full-image replacement through OpenMouse as detailed
+above. MT, DKS and TGL were validated in earlier hardware trials, not
+separately rerun in that final replacement test.
 
-The support scope excludes unsupported paired-key functions, RKRT,
-configurable dead zones, other firmware builds and other models.
+RS, RKRT, PRCS, switch selection and configurable dead zones are classified
+as unsupported for the reference firmware, not outstanding validation tasks.
+Onboard profile switching is not supported by this implementation. Other
+firmware builds and keyboard models are outside the verified scope.
 Calibration coefficient readback, rollback and absolute travel accuracy are
 not established. Configured USB polling rate and observed raw Hall sweep
 rate are distinct; no USB interrupt scheduling or ADC timing measurement
