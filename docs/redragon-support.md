@@ -84,17 +84,55 @@ bits at offsets 17 and 18.
 | Side lighting | Side-effect menu hidden when the device list is empty | Omitted | Side effect list is empty. A generic register reply exists |
 | Per-key RGB | Custom mode inserted in the generic effect list, but custom register reads gated by status bit 1. UI also hides the custom tile when this bit is clear | Omitted | Model has clear custom-lighting flag and no `0x0a` custom effect in its main effect reply |
 | Polling | Polling menu gated by status bit 3, which is clear on this firmware | Read and write the configured 1, 2, 4 and 8 kHz rates | All four read back and restored. The 8 → 4 kHz change persisted across USB reconnect |
-| Dead zones | Controls gated by status bit 4 | Omitted | Flag clear. Vendor uses `26 00` in both the read routine and the reset UI, so it was not safe to treat as a generic read-write capability |
+| Dead zones | Controls gated by status bit 4 | Omitted | Flag clear; Windows-format query silent on V1_13_00. V1.13.01 dispatcher rejects opcode `26` (see below) |
 | Calibration | General calibration page has separate all-key and per-key paths. Clear per-key bit selects the all-key variant | Native all-key calibration in Diagnostics, with explicit confirmation and progress | 81/81 positions and terminal completion confirmed. Coefficient readback, rollback and accuracy are unverified |
 | Base and Fn mappings | Generic editor and per-product browser cache. Default immediately runs Apply and can stop keyboard input | Host-managed complete image with Fn protection mask and recovery journal | No onboard map readback. Full 110-report uploads retained tested base and ordinary Fn remaps across USB reconnection |
 | Rotary knob | Geometry 15, with reserved records at sparse slots 16–21 | Media-mode press and rotation in the managed image | Isolated page writes reverted; full managed upload retained F13 press. Mouse wheel output in both directions verified by owner, including reconnect |
 | Anti-shake | Windows names a global one-byte setting and uses distinct read and write selectors | Verified integer control 0–7 | Writes to 0 and 7, readback, restoration to 3 and persistence of 7 verified |
 | Macros | Generic editor, browser-local profile data, and ten slot queries `19 80`–`19 89` | Managed base-layer play-once keyboard macros | No slot readback. Tested macro assignment survived a full OpenMouse upload and reconnect; advanced Fn assignments unverified |
 | DKS, MT, TGL | General advanced editor for magnetic models with 40 records referenced from the base/Fn map | Managed base-layer single-key advanced assignments; DKS taps only | Tested base DKS, MT and TGL persisted through OpenMouse upload and reconnect. Advanced Fn behavior unverified; no bank readback |
-| SOCD and paired-key functions | PRCS, RS and RKRT use separate capability gates and two command families | RS encoder and recovery support; no live RS installation. PRCS and RKRT omitted | Reference flags clear; PRCS reads silent. Unsupported RS trial suppressed A/D input until removed |
+| SOCD and paired-key functions | PRCS, RS and RKRT use separate capability gates and two command families | RS encoder and recovery support; no live RS installation. PRCS and RKRT omitted | Reference flags clear; PRCS reads silent. RS trial suppressed A/D input until removed. V1.13.01 dispatcher and advanced-record handler explain these results (see below) |
 | Profiles | Five browser-local profiles. Vendor switches via `21 12` when firmware reports a preset; otherwise it reapplies cached bindings, lighting and triggers | Portable OpenMouse files for Hall settings, polling and main lighting | The active-preset command `21 11` was silent in both traces. The hardware profile count is unresolved |
 | Analog gamepad | Firmware-gated mode | Omitted | Clear gamepad flag and no gamepad collection on this USB configuration |
 | Raw Hall diagnostics | Separate sensor stream | Read-only capture with bounded per-key statistics in Diagnostics | Native capture confirmed six ordered rows per nominal millisecond; WebHID integration still requires regression testing |
+
+## Firmware limitations (static analysis of V1.13.01)
+
+The separately obtained M484 V1.13.01 firmware image was decompiled and
+examined alongside the hardware results for V1_13_00. These are findings
+about this firmware family, not general restrictions of the Redragon
+protocol or proof that all M484 revisions behave identically.
+
+- The vendor HID command dispatcher at image offset `0x10098` reads the
+  opcode after the report ID and returns immediately for values above
+  `0x23`, before looking up a handler. The generic vendor software's Snap
+  Tap/PRCS (`0x24`), switch selection (`0x25`) and configurable top/bottom
+  dead-zone (`0x26`) command families are therefore rejected by this
+  dispatcher regardless of their remaining payload. On V1_13_00, both
+  WebHID- and Windows-format PRCS queries were silent, as were the Windows
+  switch catalogue and dead-zone queries. This does not imply the absence
+  of internal sensor filtering or travel thresholds.
+- The advanced-key event handler at image offset `0x2e62` dispatches
+  record types `01` (DKS), `02` (MT) and `03` (TGL), and returns
+  without emitting an action for other types. The vendor-format RS
+  (Rappy Snappy/depth priority, `04`) and RKRT (rapid keystroke, `05`)
+  records have no execution branch in this handler. Accepting an advanced
+  record or acknowledging its upload does not demonstrate executable
+  support. The V1_13_00 RS trial suppressed A/D input until the assignment
+  was removed, consistent with this behavior. RKRT has not been tested
+  on hardware.
+- The status response builder at image offset `0xf1bc` declares a
+  six-byte body and does not populate the extended RS, RKRT and dead-zone
+  advertisement fields. The V1_13_00 capture has those flags clear.
+  Advertisement alone is not authoritative, as configured polling-rate
+  support demonstrates.
+
+The decompilation has unresolved indirect calls, and V1.13.01 has not
+been hardware-validated here. The identified paths corroborate the
+V1_13_00 observations but do not rule out undocumented alternate paths.
+Do not enable these unsupported controls or relax managed-upload
+restrictions on the strength of the generic vendor UI or an upload ACK.
+The firmware binary and decompiled source are not distributed.
 
 ## Supported writes and safety
 
