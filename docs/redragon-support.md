@@ -156,8 +156,12 @@ mask, and requires 20/50/40 acknowledgments plus status response.
 The first macro write erases the macro flash sector; reference captures show
 its first ACK arriving about 91 ms after transmission. The earlier 50 ms
 pacing window allowed a subsequent page to be sent before that reply.
-Each macro page now waits up to 250 ms for its ACK before proceeding, and
-an unconfirmed page faults the session without retry or further writes.
+Native A/B testing with identical 110-report images reproduced a separate
+failure: 38 of 40 advanced acknowledgments despite functional macro output.
+The trace contains advanced writes spaced roughly 0.32 ms apart. Every
+managed write now waits up to 250 ms for its ACK and a settling interval
+before proceeding. An unconfirmed write faults the session without retry
+or further writes. This change requires physical validation.
 These unaddressed replies do not verify individual records or persistence.
 Interrupted uploads fault the session; the previous host-managed image is kept
 for explicit recovery, not automatic replay.

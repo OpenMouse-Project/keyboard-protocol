@@ -266,7 +266,7 @@ test("WebHID managed upload serializes a complete image, reads settings, and rep
 
 test("WebHID rejects an unsupported image before writes and faults on a partial upload or settings drift", async () => {
   for (const [options, expectedWrites] of [[{ failAt: 30 }, 31], [{ drift: true }, 110],
-    [{ missingAckAt: 0 }, 110], [{ missingAckAt: 25 }, 26], [{ missingAckAt: 109 }, 110]] as const) {
+    [{ missingAckAt: 0 }, 1], [{ missingAckAt: 25 }, 26], [{ missingAckAt: 75 }, 76], [{ missingAckAt: 109 }, 110]] as const) {
     const device = managedUploadDevice(options);
     const client = new RedragonM484HidClient(device.asHid());
     const { identity } = await client.readIdentity();

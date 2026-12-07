@@ -28,19 +28,22 @@ export async function uploadM484ManagedReports(
   });
   try {
     for (const frame of frames) {
-      const prior = acks.macro;
+      const stage = frame[0] === M484_COMMAND.keymap ? "keymap"
+        : frame[0] === M484_COMMAND.macro ? "macro"
+        : frame[0] === M484_COMMAND.advancedKeys ? "advanced" : undefined;
+      if (!stage) throw new Error("Unexpected M484 managed upload command.");
+      const prior = acks[stage];
       await send(frame);
       sent++;
-      if (frame[0] === M484_COMMAND.macro) {
-        // The first page erases the entire macro flash sector. Reference
-        // captures show its first reply can arrive ~91 ms after sending.
-        // Never start another page while the preceding write is unconfirmed:
-        // firmware accumulates pages into one shared slot buffer.
-        for (let attempt = 0; attempt < 50 && acks.macro === prior; attempt++) await pause(5);
-        if (acks.macro !== prior + 1) {
-          throw new Error(`Unconfirmed M484 macro write (slot ${frame[1]}, page ${frame[3]}).`);
-        }
-      } else await pause(1);
+      // Replies are unaddressed. Keep at most one write outstanding.
+      // In native traces, consecutive advanced writes less than 1 ms apart
+      // lost acknowledgments. The first macro flash erase took about 91 ms.
+      for (let attempt = 0; attempt < 50 && acks[stage] === prior; attempt++) await pause(5);
+      if (acks[stage] !== prior + 1) {
+        throw new Error(`Unconfirmed M484 ${stage} write (bank/slot ${frame[1]}, page ${frame[3]}).`);
+      }
+      // Preserve a small inter-write settling interval even for immediate ACKs.
+      await pause(1);
     }
     for (let i = 0; i < 3; i++) {
       await pause(i === 0 ? 200 : 1000);

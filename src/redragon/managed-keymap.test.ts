@@ -137,6 +137,38 @@ test("missing macro page acknowledgement stops before the next page", async () =
   assert.ok(fake.detached());
 });
 
+test("all managed writes wait for their own acknowledgment", async () => {
+  let listener: ((id: number, bytes: Uint8Array) => void) | undefined;
+  let now = 0;
+  let pending: { due: number; command: number } | undefined;
+  let writes = 0;
+  const reply = (command: number) => {
+    const ack = new Uint8Array(63);
+    ack[0] = command;
+    listener?.(1, ack);
+  };
+  const io: M484ReportTransport = {
+    async sendReport(_id, frame) {
+      assert.equal(pending, undefined, "must not overlap unaddressed writes");
+      if (frame[0] === 1) { reply(1); return; }
+      const delay = writes++ === 20 ? 91 : 2;
+      pending = { due: now + delay, command: frame[0]! };
+    },
+    onInputReport(fn) { listener = fn; return () => { listener = undefined; }; },
+  };
+  const receipt = await uploadM484ManagedReports(io, plan(), frame => io.sendReport(1, frame), async ms => {
+    now += ms;
+    if (pending && now >= pending.due) {
+      const command = pending.command;
+      pending = undefined;
+      reply(command);
+    }
+  });
+  assert.equal(writes, 110);
+  assert.deepEqual(receipt.acks, { keymap: 20, macro: 50, advanced: 40 });
+  assert.equal(listener, undefined);
+});
+
 test("interruptions stop without replay and silent stages fail", async () => {
   for (const fake of [transport(31), transport(-1, true)]) {
     await assert.rejects(uploadM484ManagedReports(fake.io, plan(), frame => fake.io.sendReport(1, frame), async () => {}));
