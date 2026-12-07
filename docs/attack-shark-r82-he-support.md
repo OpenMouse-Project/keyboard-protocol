@@ -1,4 +1,4 @@
-# Attack Shark R82 HE
+# Attack Shark R82 HE support
 
 The first RY5088 entry identifies the wired R82 HE and implements per-key
 magnetic actuation and release point settings. The HID client requires VID:PID
