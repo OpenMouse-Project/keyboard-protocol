@@ -599,7 +599,8 @@ export class M484Session {
         let restored = !this.faulted;
         for (const step of attempted.reverse()) {
           if (this.faulted) break;
-          try { await step.rollback(); } catch { restored = false; this.failed = true; break; }
+          // A verified exchange can fail without losing transport synchronization.
+          try { await step.rollback(); } catch { restored = false; }
         }
         if (restored) {
           try {

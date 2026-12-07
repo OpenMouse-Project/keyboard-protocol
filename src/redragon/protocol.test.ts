@@ -102,6 +102,11 @@ test("status and lighting respect lengths, capture flags and the empty side-effe
   const lighting = encodeM484Request([7, 0, 0, 0, 12, 2, 0, 3, 255, 0, 0, 0, 0, 0, 0, 1, 0]);
   assert.deepEqual(decodeM484Lighting(lighting)?.foreground, { r: 255, g: 0, b: 0 });
   assert.equal(decodeM484Lighting(lighting)?.enabled, true);
-  lighting[4] = 11;
-  assert.equal(decodeM484Lighting(lighting), undefined);
+  for (const length of [11, 13]) {
+    lighting[4] = length;
+    assert.equal(decodeM484Lighting(lighting), undefined);
+    lighting[0] = 8;
+    assert.equal(decodeM484Lighting(lighting, true), undefined);
+    lighting[0] = 7;
+  }
 });

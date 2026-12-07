@@ -4,6 +4,10 @@ import type {
   M484LightingPatch, M484SettingsBackup, M484TravelSample, M484ManagedKeymap, M484RawHallRow, M484CalibrationReport,
 } from "../../redragon/index.ts";
 import type { KeyboardStatus } from "../keyboard-types.ts";
+import "../webhid.js";
+
+// Replies are unaddressed: only one live session may own a HID handle.
+const owners = new WeakMap<HIDDevice, RedragonM484HidClient>();
 
 function hasM484Report(reports: readonly HIDReportInfo[]): boolean {
   return reports.some(report => report.reportId === M484_REPORT_ID
@@ -33,6 +37,8 @@ export class RedragonM484HidClient {
   private async openHandle(): Promise<void> {
     const device = this.device;
     if (!RedragonM484HidClient.isCandidate(device)) throw new Error("M484 configuration collection is unavailable.");
+    if (owners.has(device)) throw new Error("An M484 session already owns this HID device.");
+    owners.set(device, this);
     // The registry can inspect and construct candidates synchronously without
     // including the session, codecs and managed upload logic in the entry chunk.
     const { M484Session } = await import("../../redragon/session.ts");
@@ -84,7 +90,9 @@ export class RedragonM484HidClient {
       await travel?.finished.catch(() => undefined);
       this.loadedSession?.close();
       await this.opening?.catch(() => undefined);
-      if (this.device.opened && this.opening) await this.device.close();
+      if (owners.get(this.device) !== this) return;
+      if (this.device.opened) await this.device.close();
+      owners.delete(this.device);
     })();
   }
 
@@ -104,16 +112,20 @@ export class RedragonM484HidClient {
     return this.run(() => this.session.readConfiguration());
   }
 
-  applyManagedKeymap(image: M484ManagedKeymap, authorization: "replace-both-maps-and-banks" | "replace-with-experimental-rapid-switch") {
-    return this.run(() => this.session.applyManagedKeymap(image, authorization));
+  async applyManagedKeymap(image: M484ManagedKeymap, authorization: "replace-both-maps-and-banks" | "replace-with-experimental-rapid-switch") {
+    const snapshot = structuredClone(image);
+    return this.run(() => this.session.applyManagedKeymap(snapshot, authorization));
   }
 
-  restoreSettings(backup: M484SettingsBackup): Promise<M484Configuration> {
-    return this.run(() => this.session.restoreSettings(backup));
+  async restoreSettings(backup: M484SettingsBackup): Promise<M484Configuration> {
+    const snapshot = structuredClone(backup);
+    return this.run(() => this.session.restoreSettings(snapshot));
   }
 
   updateKeysSettings(indices: readonly number[], patch: M484KeyPatch) {
-    return this.run(() => this.session.updateKeysSettings(indices, patch));
+    const selection = [...indices];
+    const update = { ...patch };
+    return this.run(() => this.session.updateKeysSettings(selection, update));
   }
 
   setPollingRate(hz: number) {
@@ -121,11 +133,13 @@ export class RedragonM484HidClient {
   }
 
   updateKeySettings(index: number, patch: M484KeyPatch) {
-    return this.run(() => this.session.updateKeySettings(index, patch));
+    const update = { ...patch };
+    return this.run(() => this.session.updateKeySettings(index, update));
   }
 
-  updateLighting(patch: M484LightingPatch) {
-    return this.run(() => this.session.updateLighting(patch));
+  async updateLighting(patch: M484LightingPatch) {
+    const update = structuredClone(patch);
+    return this.run(() => this.session.updateLighting(update));
   }
 
   setLightingBrightness(brightness: number) {
@@ -141,7 +155,8 @@ export class RedragonM484HidClient {
   }
 
   monitorTravel(indices: number | readonly number[], signal: AbortSignal, listener: (sample: M484TravelSample) => void): Promise<void> {
-    return this.monitor(signal, combined => this.session.monitorTravel(indices, combined, listener));
+    const selection = typeof indices === "number" ? indices : [...indices];
+    return this.monitor(signal, combined => this.session.monitorTravel(selection, combined, listener));
   }
 
   monitorRawHall(signal: AbortSignal, listener: (row: M484RawHallRow) => void): Promise<void> {
@@ -155,6 +170,7 @@ export class RedragonM484HidClient {
   }
 
   private async monitor<T>(signal: AbortSignal, start: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
+    if (signal.aborted) return;
     if (this.stream) throw new Error("An M484 monitor is already running.");
     await this.identify();
     if (this.closing || signal.aborted) return;

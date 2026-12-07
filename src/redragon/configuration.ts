@@ -64,7 +64,7 @@ export function decodeM484LightingModes(frame: Uint8Array, side = false) {
 
 export function decodeM484Lighting(frame: Uint8Array, side = false) {
   const body = m484ReplyBody(frame, side ? M484_COMMAND.sideLighting : M484_COMMAND.lighting);
-  if (!body || body.length < 12 || body[11]! > 1) return;
+  if (!body || body.length !== 12 || body[11]! > 1) return;
   const [effect, brightness, speed, r, g, b, backgroundR, backgroundG, backgroundB, direction, colorMode, power] = body;
   return {
     effect: effect!, brightness: brightness!, speed: speed!, direction: direction!, colorMode: colorMode!,

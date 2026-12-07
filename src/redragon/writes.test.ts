@@ -86,8 +86,8 @@ class Transport implements M484ReportTransport {
         };
       }
       this.afterKeyWrite?.(this, at);
-      if (this.keyWrites.length === this.dropKeyAckAt) return;
       reply([0x21, 0, 0, 0, 3, 1, 3, 2, 24]);
+      if (this.keyWrites.length === this.dropKeyAckAt) return;
       reply([0x21, 0, 0, 0, 1, 0]);
     } else if (opcode === 0x0a) {
       reply([0x0a, 0, 0, 0, 18, 2, 1, 3, 9, 4, 0, 14, 15, 6, 7, 11, 12, 16, 8, 0xa5, 0x5a, 4, 4]);
@@ -461,12 +461,14 @@ test("backup rollback uses observed lighting after either stage of a Wave transi
 });
 
 test("backup rollback faults if restoration cannot be verified", async () => {
-  const { transport, session, target } = await restoreFixture();
+  const { transport, session, before, target } = await restoreFixture();
   transport.afterKeyWrite = (device, index) => {
     if (index === 3) device.key.rapidPressSteps = 2 === device.key.rapidPressSteps ? 3 : 2;
   };
   await assert.rejects(session.restoreSettings(target), /original settings could not be verified/);
   assert.equal(session.faulted, true);
+  const { index: _, ...originalKey } = before.keys.find(key => key.index === 2)!;
+  assert.deepEqual(transport.anotherKey, originalKey);
 });
 
 test("ambiguous backup transport failure never triggers rollback writes", async () => {

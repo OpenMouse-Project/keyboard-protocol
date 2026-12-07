@@ -27,8 +27,11 @@ The driver checks the descriptor, sends a single `0d` identification request,
 and collects both pages. The catalog matches board, hardware, class, maker and
 product. Name and USB ID are insufficient. Configuration writes and native
 sensor operations additionally require the exact verified firmware version
-and build timestamp. A different build is not implicitly writable. Each request installs its input
-listener before sending and uses a one-second deadline for send and receive.
+and build timestamp. A different build is not implicitly writable. Every request
+has a one-second send deadline; requests expecting decoded replies also install
+an input listener before sending and await the reply within the same deadline.
+Managed uploads collect acknowledgements through a separate upload listener.
+Only one active Redragon client may own a given HIDDevice object.
 The capture's 82 per-key queries answered in 0.4–3.8 ms. Requests are serialized
 because there is no transaction ID. In particular, per-key settings replies
 carry no matrix address. A timeout ends the session to prevent a late answer

@@ -133,6 +133,62 @@ test("read-only configuration follows sparse addresses and rejects asynchronous 
   assert.equal(device.opened, false);
 });
 
+test("only the correct report ID can supply an identification page", async () => {
+  const device = new Device([collection], device => {
+    device.emit(IDENTITY, 2);
+    device.emit(BUILD);
+  });
+  const client = new RedragonM484HidClient(device.asHid());
+  await assert.rejects(client.open(), /timed out/);
+  assert.equal(device.opened, false);
+});
+
+test("ownership is acquired on open, not construction, and released after close", async () => {
+  const device = new Device([collection], device => { device.emit(IDENTITY); device.emit(BUILD); });
+  const owner = new RedragonM484HidClient(device.asHid());
+  const contender = new RedragonM484HidClient(device.asHid());
+  const unopened = new RedragonM484HidClient(device.asHid());
+  const next = new RedragonM484HidClient(device.asHid());
+  const opened = owner.open();
+  await assert.rejects(contender.open(), /already owns/);
+  await opened;
+  await unopened.close();
+  await contender.close();
+  assert.equal(device.opened, true);
+  assert.equal((await owner.readIdentity()).identity.product, "7272USZAXNHJHERGB");
+  assert.equal(device.sent.length, 1);
+  await owner.close();
+  await next.open();
+  assert.equal(device.sent.length, 2);
+  await next.close();
+});
+
+test("failed identification releases the device for a new client", async () => {
+  let reply = false;
+  const device = new Device([collection], device => {
+    device.emit(IDENTITY);
+    if (reply) device.emit(BUILD);
+  });
+  const first = new RedragonM484HidClient(device.asHid());
+  await assert.rejects(first.open(), /timed out/);
+  reply = true;
+  const next = new RedragonM484HidClient(device.asHid());
+  await next.open();
+  await next.close();
+});
+
+test("pre-aborted diagnostics never open or send to the device", async () => {
+  const device = new Device([collection], () => assert.fail("cancelled diagnostic sent a report"));
+  const client = new RedragonM484HidClient(device.asHid());
+  const signal = AbortSignal.abort();
+  const listener = () => assert.fail("cancelled diagnostic emitted data");
+  await client.monitorTravel(68, signal, listener);
+  await client.monitorRawHall(signal, listener);
+  assert.equal(await client.calibrateAll("experimental-all-key-calibration", signal, listener), "stopped");
+  assert.equal(device.opened, false);
+  assert.equal(device.sent.length, 0);
+});
+
 test("a missing identification page faults the session and prevents sending a second request", async () => {
   const device = new Device([collection], device => device.emit(IDENTITY));
   const client = new RedragonM484HidClient(device.asHid());
@@ -178,6 +234,27 @@ test("transport close cancels the pending reply and stops queued transactions", 
   assert.equal(sent, 1);
 });
 
+
+test("key update selection and patch are captured before identification", async () => {
+  const device = new Device([collection], (device, request) => {
+    if (request[0] === 13) { device.emit(IDENTITY); device.emit(BUILD); return; }
+    if (request[0] === 1) { device.emit(HEARTBEAT); return; }
+    assert.equal(request[0], 0x21);
+    if (request[5] === 4) device.emit(frame([0x21, 0, 0, 0, 2, 4, 40]));
+    else if (request[5] === 5) {
+      assert.deepEqual([...request.slice(6, 8)], [2, 2]);
+      device.emit(frame([0x21, 0, 0, 0, 4, 5, 13, 5, 5, 1, 2]));
+    } else assert.fail("unchanged key settings should not require a write");
+  });
+  const client = new RedragonM484HidClient(device.asHid());
+  const indices = [46];
+  const patch = { actuationSteps: 5 };
+  const pending = client.updateKeysSettings(indices, patch);
+  indices[0] = 68;
+  patch.actuationSteps = 7;
+  assert.equal((await pending)[0]!.index, 46);
+  await client.close();
+});
 
 test("close disarms an active travel stream before releasing the WebHID handle", async () => {
   let arm!: () => void;
@@ -252,6 +329,9 @@ test("WebHID managed upload serializes a complete image, reads settings, and rep
   const image = createM484ManagedKeymap(identity, m484FactoryKeymap(identity)!.base);
   const expected = encodeM484ManagedKeymap(image, identity);
   const resultPromise = client.applyManagedKeymap(image, "replace-both-maps-and-banks");
+  // Mutate the caller-owned nested image while the facade is awaiting identity.
+  (image.base as number[]).fill(0);
+  (image.macros[0] as number[]).fill(255);
   const readPromise = client.readConfiguration();
   const [result, read] = await Promise.all([resultPromise, readPromise]);
   assert.equal(result.verification, "submitted-not-readback");
