@@ -42,9 +42,9 @@ test("actuation write page matches the captured 1.4 mm values and checksum", () 
 });
 
 test("actuation write commits the last page and refuses unsafe columns", () => {
-  const values = Array.from({ length: 128 }, (_, index) => index);
+  const values = Array.from({ length: 128 }, (_, index) => index === 0 ? 0 : 20 + index);
   const lastPage = ry5088BuildMagneticWritePage(0, 4, values, true);
-  assert.deepEqual([...lastPage.subarray(0, 10)], [0x65, 0, 1, 4, 1, 0, 0, 0x94, 112, 0]);
+  assert.deepEqual([...lastPage.subarray(0, 10)], [0x65, 0, 1, 4, 1, 0, 0, 0x94, 132, 0]);
   assert.throws(() => ry5088BuildMagneticWritePage(0, 5, values), /page must be 0–4/);
   assert.throws(() => ry5088BuildMagneticWritePage(0, 0, values.slice(1)), /exactly 128/);
   assert.throws(() => ry5088BuildMagneticWritePage(0, 0, values.map((value, index) => index === 0 ? 65536 : value)), /unsigned 16-bit/);
