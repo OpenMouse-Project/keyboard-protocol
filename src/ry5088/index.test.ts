@@ -47,7 +47,7 @@ test("actuation write commits the last page and refuses unsafe columns", () => {
   assert.deepEqual([...lastPage.subarray(0, 10)], [0x65, 0, 1, 4, 1, 0, 0, 0x94, 132, 0]);
   assert.throws(() => ry5088BuildMagneticWritePage(0, 5, values), /page must be 0–4/);
   assert.throws(() => ry5088BuildMagneticWritePage(0, 0, values.slice(1)), /exactly 128/);
-  assert.throws(() => ry5088BuildMagneticWritePage(0, 0, values.map((value, index) => index === 0 ? 65536 : value)), /unsigned 16-bit/);
+  assert.throws(() => ry5088BuildMagneticWritePage(0, 0, values.map((value, index) => index === 0 ? 65536 : value)), /zero for unused slots/);
   assert.throws(() => ry5088BuildMagneticWritePage(2, 0, values), /Only the R82 HE actuation and release columns/);
 });
 
