@@ -103,7 +103,7 @@ export class Ry5088KeyboardHidClient {
   }
 
   private async readMagneticTravel(subop: number): Promise<number[]> {
-    if (!this.identityVerified) await this.readStatus();
+    if (!this.identityVerified) await this.readStatusInternal();
     await this.open();
     const values: number[] = [];
     for (let page = 0; page < RY5088_MAGNETIC_READ_PAGE_COUNT; page += 1) {
