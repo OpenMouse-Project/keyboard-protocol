@@ -208,9 +208,9 @@ firmware selects the Fn or base record before the shared output dispatch
 `0x10782`/`0x107be`, OR-ing and clearing the button mask without a layer or
 individual-button gate, or writing the wheel byte. Its HID mouse descriptor
 at `0x2001c` declares five buttons. The vendor key catalog also lists all five
-button masks and both wheel directions. Fn mouse/wheel, additional mouse
-buttons and intentional Fn disabling are enabled on this evidence; physical
-regression testing of these newly exposed choices is still required.
+button masks and both wheel directions. The contributor subsequently confirmed
+key disabling and Fn-layer mouse inputs, including Mouse 4 and Mouse 5,
+through the OpenMouse web UI on the reference hardware.
 Media rotary slots 16–18 are editable; lighting-mode rotary slots are reserved.
 Macro slots hold balanced keyboard press/release events with delay-after,
 play once. MT, TGL and tap-only DKS use one owner per slot across both layers.
@@ -287,9 +287,10 @@ diagnostics, managed-upload recovery, mouse-button persistence and base/Fn
 macros, MT, DKS and TGL. The final synchronized-upload regression test
 confirmed consecutive full-image replacement through OpenMouse as detailed
 above. MT, DKS and TGL were validated in earlier hardware trials, not
-separately rerun in that final replacement test. The newly exposed ordinary
-mouse outputs and explicit disable controls described above have firmware-backed
-encodings and require a physical smoke test before being marked hardware-verified.
+separately rerun in that final replacement test. Subsequent hardware testing
+confirmed key disabling and Fn-layer mouse inputs, including Mouse 4 and
+Mouse 5. The additional base-layer mouse buttons use the same firmware output
+handler; no separate per-button base-layer test is claimed.
 
 RS, RKRT, PRCS, switch selection and configurable dead zones are classified
 as unsupported for the reference firmware, not outstanding validation tasks.
