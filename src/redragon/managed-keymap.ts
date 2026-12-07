@@ -192,23 +192,16 @@ export function editM484ManagedFn(input: M484ManagedKeymap, index: number,
   return next;
 }
 
-/** Inspect parsed host images without discarding recovery data from older experiments. */
-export function hasM484ManagedAdvancedFn(image: M484ManagedKeymap): boolean {
-  return image.fn.some((byte, index) => index % M484_KEYMAP_RECORD_SIZE === 0 && (byte === 0x10 || byte === 0x17));
-}
-
-/** The reference firmware has not been verified to execute these assignments safely. */
+/** RS is parseable for legacy recovery, but cannot be installed on the reference firmware. */
 export function validateM484ManagedInstallation(image: M484ManagedKeymap): void {
   if (hasM484ManagedRapidSwitch(image)) throw new Error("Rapid Switch installation is not hardware-verified.");
-  if (hasM484ManagedAdvancedFn(image)) throw new Error("Advanced Fn assignments are not hardware-verified.");
 }
 
 /** Explicit recovery transformation: retain all verified assignments in an older image. */
 export function removeM484UnverifiedAssignments(input: M484ManagedKeymap): M484ManagedKeymap {
   const image = parseM484ManagedKeymap(input, input.identity);
   const factory = m484FactoryKeymap(image.identity)!;
-  const base = [...image.base], fn = [...image.fn];
-  const macros = image.macros.map(slot => [...slot]);
+  const base = [...image.base];
   const advanced = image.advanced.map(slot => [...slot]);
   for (const record of advanced) {
     if (record[0] !== 4) continue;
@@ -220,13 +213,7 @@ export function removeM484UnverifiedAssignments(input: M484ManagedKeymap): M484M
     }
     record.fill(0);
   }
-  for (let offset = 0; offset < fn.length; offset += M484_KEYMAP_RECORD_SIZE) {
-    if (fn[offset] === 0x10) macros[fn[offset + 2]!]!.fill(0);
-    else if (fn[offset] === 0x17) advanced[fn[offset + 1]!]!.fill(0);
-    else continue;
-    fn.fill(0, offset, offset + M484_KEYMAP_RECORD_SIZE);
-  }
-  return parseM484ManagedKeymap({ ...image, base, fn, macros, advanced }, image.identity);
+  return parseM484ManagedKeymap({ ...image, base, advanced }, image.identity);
 }
 
 export function encodeM484ManagedKeymap(input: M484ManagedKeymap, identity: M484Identity): Uint8Array<ArrayBuffer>[] {

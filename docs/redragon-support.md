@@ -89,8 +89,8 @@ bits at offsets 17 and 18.
 | Base and Fn mappings | Generic editor and per-product browser cache. Default immediately runs Apply and can stop keyboard input | Host-managed complete image with Fn protection mask and recovery journal | No onboard map readback. Full 110-report uploads retained tested base and ordinary Fn remaps across USB reconnection |
 | Rotary knob | Geometry 15, with reserved records at sparse slots 16–21 | Media-mode press and rotation in the managed image | Isolated page writes reverted; full managed upload retained F13 press. Mouse wheel output in both directions verified by owner, including reconnect |
 | Anti-shake | Windows names a global one-byte setting and uses distinct read and write selectors | Verified integer control 0–7 | Writes to 0 and 7, readback, restoration to 3 and persistence of 7 verified |
-| Macros | Generic editor, browser-local profile data, and ten slot queries `19 80`–`19 89` | Managed base-layer play-once keyboard macros | No slot readback. Tested base-layer macro assignment survived a full OpenMouse upload and reconnect. Fn macro installation is outside the supported scope |
-| DKS, MT, TGL | General advanced editor for magnetic models with 40 records referenced from the base/Fn map | Managed base-layer single-key advanced assignments; DKS taps only | Tested base DKS, MT and TGL persisted through OpenMouse upload and reconnect. Fn advanced assignments are outside the supported scope; no bank readback |
+| Macros | Generic editor, browser-local profile data, and ten slot queries `19 80`–`19 89` | Managed base/Fn play-once keyboard macros | No slot readback. Base and Fn macro execution verified by the contributor |
+| DKS, MT, TGL | General advanced editor for magnetic models with 40 records referenced from the base/Fn map | Managed base/Fn single-key advanced assignments; DKS taps only | Base DKS, MT and TGL persisted through OpenMouse upload and reconnect. Fn DKS, MT and TGL execution verified by the contributor; no bank readback |
 | SOCD and paired-key functions | PRCS, RS and RKRT use separate capability gates and two command families | RS encoder and recovery support; no live RS installation. PRCS and RKRT omitted | Reference flags clear; PRCS reads silent. RS trial suppressed A/D input until removed. V1.13.01 dispatcher and advanced-record handler explain these results (see below) |
 | Profiles | Five browser-local profiles. Vendor switches via `21 12` when firmware reports a preset; otherwise it reapplies cached bindings, lighting and triggers | Portable OpenMouse files for Hall settings, polling and main lighting | The active-preset command `21 11` was silent in both traces. The hardware profile count is unresolved |
 | Analog gamepad | Firmware-gated mode | Omitted | Clear gamepad flag and no gamepad collection on this USB configuration |
@@ -163,11 +163,12 @@ wheel directions. Other mouse buttons and Fn mouse/wheel overrides are rejected.
 Media rotary slots 16–18 are editable; lighting-mode rotary slots are reserved.
 Macro slots hold balanced keyboard press/release events with delay-after,
 play once. MT, TGL and tap-only DKS use one owner per slot across both layers.
-DKS thresholds are checked against reported travel. Advanced Fn assignments
-(including Fn macros) are intentionally outside the supported scope. They and
-RS remain parseable for editing older recovery images, but live installation
-is blocked regardless of capability advertisement or authorization. PRCS
-and RKRT are not exposed.
+DKS thresholds are checked against reported travel. Play-once macros and
+DKS, MT and TGL assignments are supported on both base and unprotected Fn
+positions, sharing their respective banks across layers. RS remains parseable
+for editing older recovery images, but live installation is blocked regardless
+of capability advertisement or authorization. Recovery removes RS pairs while
+preserving valid base and Fn assignments. PRCS and RKRT are not exposed.
 
 Physical persistence was confirmed for tested ordinary base/Fn remaps, Ctrl+A,
 rotary press/scroll, macro, MT, TGL and DKS. Left/right mouse click writes
@@ -232,11 +233,12 @@ are distributed.
 Physical hardware validation targets the K721WRB with the exact reference
 V1_13_00 firmware build. The contributor reports completion of the final
 WebHID diagnostics, managed-upload acknowledgement and recovery, and
-mouse-button persistence checks. The measured capture results above are
+mouse-button persistence checks, and physical validation of Fn macros, MT,
+DKS and TGL. The measured capture results above are
 retained separately from these later regression results.
 
-The support scope excludes advanced Fn assignments, unsupported paired-key
-functions, configurable dead zones, other firmware builds and other models.
+The support scope excludes unsupported paired-key functions, RKRT,
+configurable dead zones, other firmware builds and other models.
 Calibration coefficient readback, rollback and absolute travel accuracy are
 not established. Configured USB polling rate and observed raw Hall sweep
 rate are distinct; no USB interrupt scheduling or ADC timing measurement

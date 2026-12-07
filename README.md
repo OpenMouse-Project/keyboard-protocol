@@ -57,8 +57,8 @@ filters, the driver registry, and shared status types live under
 The Redragon M484 driver selects the Redragon K721WRB by its complete identity on the
 shared `0416:7372` vendor collection. On the verified firmware it supports per-key
 actuation and Rapid Trigger, lighting, polling rate and anti-shake with readback;
-managed base/Fn keymaps, media-mode rotary remapping, base-layer macros and
-DKS/MT/TGL assignments; live travel, native all-key calibration and raw Hall
+managed base/Fn keymaps, media-mode rotary remapping, macros and DKS/MT/TGL
+assignments on both layers; live travel, native all-key calibration and raw Hall
 telemetry. Keymap, macro and advanced assignment images are host-managed because
 no onboard readback was identified. Unsupported firmware features remain gated.
 See the [M484 protocol notes](docs/redragon-support.md) for the supported scope,

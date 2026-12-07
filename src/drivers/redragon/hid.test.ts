@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { editM484ManagedFn, addM484ManagedRapidSwitch, createM484ManagedKeymap, encodeM484ManagedKeymap, m484FactoryKeymap, encodeM484Request as frame, M484Session, type M484ReportTransport } from "../../redragon/index.ts";
+import { editM484ManagedFn, addM484ManagedRapidSwitch, createM484ManagedKeymap, encodeM484ManagedKeymap, m484FactoryKeymap, encodeM484Request as frame, M484Session, type M484ReportTransport, type M484ManagedAssignment } from "../../redragon/index.ts";
 import { createSupportedClient } from "../registry.ts";
 import { RedragonM484HidClient } from "./hid.ts";
 import { decodeM484RawHallRow } from "../../redragon/raw-hall.ts";
@@ -452,15 +452,26 @@ test("close waits for an in-flight HID open without sending identity", async () 
   assert.equal(device.opened, false);
 });
 
-test("advanced Fn assignments remain parseable but cannot be installed on hardware", async () => {
+test("verified Fn macro, MT, DKS and toggle assignments upload through the live protection mask", async () => {
   const device = managedUploadDevice();
   const client = new RedragonM484HidClient(device.asHid());
   const { identity } = await client.readIdentity();
-  const clean = createM484ManagedKeymap(identity, m484FactoryKeymap(identity)!.base);
-  const advanced = editM484ManagedFn(clean, 68, { kind: "mt", tapUsage: 4, holdUsage: 5, holdMs: 150 }, []);
-  assert.equal(encodeM484ManagedKeymap(advanced, identity).length, 110);
-  await assert.rejects(client.applyManagedKeymap(advanced, "replace-both-maps-and-banks"), /Advanced Fn assignments are not hardware-verified/);
+  let image = createM484ManagedKeymap(identity, m484FactoryKeymap(identity)!.base);
+  const assignments: readonly [number, M484ManagedAssignment][] = [
+    [68, { kind: "macro", events: [{ usage: 4, pressed: true, delayMs: 20 }, { usage: 4, pressed: false, delayMs: 0 }] }],
+    [69, { kind: "mt", tapUsage: 4, holdUsage: 5, holdMs: 150 }],
+    [70, { kind: "dks", thresholdsMm: [0.2, 3.6, 3.6, 0.2], actions: [{ usage: 13, steps: [1, 0, 0, 0] }, null, null, null] }],
+    [91, { kind: "tgl", usage: 4 }],
+  ];
+  for (const [index, assignment] of assignments) {
+    const blocked = editM484ManagedFn(image, 0, assignment, []);
+    await assert.rejects(client.applyManagedKeymap(blocked, "replace-both-maps-and-banks"), /protected/);
+    image = editM484ManagedFn(image, index, assignment, []);
+  }
   assert.equal(device.sent.filter(isMapWrite).length, 0);
+  const result = await client.applyManagedKeymap(image, "replace-both-maps-and-banks");
+  assert.equal(result.verification, "submitted-not-readback");
+  assert.deepEqual(device.sent.filter(isMapWrite), encodeM484ManagedKeymap(image, identity));
   assert.equal(client.faulted, false);
   await client.close();
 });
