@@ -118,13 +118,26 @@ are lost as well, though neither feature reports persistence; Logi Options+
 and Solaar keep these settings on the host and write them again after each
 reconnect.
 
+`watchLink()` tells a host when to do that, following the link the way the
+shared-receiver driver follows LIGHTSPEED mice: it reports the keyboard
+offline when it switches off (requests then fail at once instead of timing
+out) and online when it returns. Switching the K400 Plus on produces two
+signals, captured here as sent: the receiver's link-up
+notification `10 01 41 04 a1 4d 40` (flags bit 6 clear, wpid `0x404D`
+little-endian; `61` instead of `a1` is the link going down), and the
+keyboard's own `0x1D4B` wireless-status event `11 01 04 00 01 01 01`
+(reconnection, reconfiguration requested, power switch). The receiver sends
+`0x41` only after the wireless bit (`0x000100`) is set in its notification
+register `0x00`, which reads `00 00 00` on a freshly plugged receiver; the
+watcher sets it, as Solaar does, keeping the other bits.
+
 Results on that K400 Plus, Windows 11, through the OpenMouse UI:
 
 | Setting | Result |
 | --- | --- |
 | Fn inversion (`0x40A2`) | Works; lost when the keyboard powers off |
 | Disable keys (`0x4521`) | Works; lost when the keyboard powers off (mask read back as `0x00`) |
-| Pointer speed (`0x6501` parameter 4) | Works; lost when the keyboard powers off |
+| Pointer speed (`0x6501` parameter 4) | Works; lost when the keyboard powers off. The keyboard stores any 16-bit scale factor, but the pointer gets no faster above `0x1FF` (200%) and is still slower below `0x2E`, so the range offered is 10%–200% (`0x1A`–`0x1FF`) |
 | Natural scrolling (gesture 45) | Works; lost when the keyboard powers off |
 | Taps (gestures 1, 2, 10, 30) | Bits change and read back, no effect. The firmware does not flag them `showInUi`; tapping follows gesture 34 instead |
 | Edge swipes (64, 65, 67), pinch zoom (84) | Bits change and read back, no visible effect. Flagged `showInUi`, but these are Windows 8 charm gestures |

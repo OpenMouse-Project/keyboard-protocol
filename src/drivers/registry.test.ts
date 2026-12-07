@@ -9,11 +9,13 @@ import { SteelSeriesKeyboardHidClient } from "./steelseries/hid.ts";
 import { KeychronHidClient } from "./keychron/hid.ts";
 import { ArbiterKeyboardHidClient } from "./arbiter/hid.ts";
 import { AtkKeyboardHidClient } from "./atk/hid.ts";
+import { AulaKeyboardHidClient } from "./aula/hid.ts";
 import { ViaHidClient } from "./via/hid.ts";
 import { DEVICE_DRIVERS, clientSupportScore, createSupportedClient, deviceBrand } from "./registry.ts";
 import {
   ARBITER_HID_FILTERS,
   ATK_HID_FILTERS,
+  AULA_HID_FILTERS,
   MCHOSE_HID_FILTERS,
   REDRAGON_HID_FILTERS,
   GLORIOUS_HID_FILTERS,
@@ -22,6 +24,7 @@ import {
   KOCHI_HID_FILTERS,
   LOGITECH_HID_FILTERS,
   RAZER_HID_FILTERS,
+  RY5088_HID_FILTERS,
   STEELSERIES_HID_FILTERS,
   VIA_HID_FILTERS,
   VENDOR_ID,
@@ -92,7 +95,7 @@ const LOGITECH_RECEIVER_DEVICE = (): HIDDevice =>
 test("DEVICE_DRIVERS lists one branded entry per supported protocol", () => {
   assert.deepEqual(
     DEVICE_DRIVERS.map((driver) => driver.brand),
-    ["Kochi", "Wooting", "Wuque Studio", "Razer", "Logitech", "SteelSeries", "Keychron", "Arbiter Studio", "ATK", "MCHOSE", "Redragon", "Glorious", "VIA"],
+    ["Kochi", "Wooting", "Wuque Studio", "Razer", "Logitech", "SteelSeries", "Keychron", "Arbiter Studio", "ATK", "MCHOSE", "Redragon", "Attack Shark", "AULA", "Glorious", "VIA"],
   );
 });
 
@@ -113,6 +116,14 @@ test("an ATK keyboard goes to the ATK driver while another vendor's VIA board st
   assert.equal(deviceBrand(createSupportedClient(atk)!), "ATK");
   const unlisted = fakeDevice({ vendorId: 0x373b, productId: 0x1176, collections: [collection(0xff60, 0x61)] });
   assert.ok(createSupportedClient(unlisted) instanceof ViaHidClient);
+});
+
+test("an AULA HERO 68 XS 8K receiver goes to the AULA driver instead of VIA", () => {
+  const aula = fakeDevice({ vendorId: 0x372e, productId: 0x106c, collections: [collection(0xff60, 0x61)] });
+  assert.ok(createSupportedClient(aula) instanceof AulaKeyboardHidClient);
+  assert.equal(deviceBrand(createSupportedClient(aula)!), "AULA");
+  const other = fakeDevice({ vendorId: 0x372e, productId: 0x9999, collections: [collection(0xff60, 0x61)] });
+  assert.ok(createSupportedClient(other) instanceof ViaHidClient);
 });
 
 test("createSupportedClient returns the matching driver client", () => {
@@ -239,6 +250,8 @@ test("SUPPORTED_HID_FILTERS concatenates the vendor filter sets with no duplicat
     ...ARBITER_HID_FILTERS,
     ...ATK_HID_FILTERS,
     ...MCHOSE_HID_FILTERS,
+    ...RY5088_HID_FILTERS,
+    ...AULA_HID_FILTERS,
     ...GLORIOUS_HID_FILTERS,
     ...REDRAGON_HID_FILTERS,
     ...VIA_HID_FILTERS,
