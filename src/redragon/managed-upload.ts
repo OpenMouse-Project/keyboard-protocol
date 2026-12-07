@@ -17,7 +17,6 @@ export async function uploadM484ManagedReports(
   const acks = { keymap: 0, macro: 0, advanced: 0 };
   const statusByte13: number[] = [];
   let sent = 0;
-  let macroWaitTimeouts = 0;
   const detach = transport.onInputReport((id, frame) => {
     if (id !== M484_REPORT_ID || frame.length !== M484_PAYLOAD_SIZE) return;
     if (frame[0] === M484_COMMAND.status) statusByte13.push(frame[13]!);
@@ -33,8 +32,14 @@ export async function uploadM484ManagedReports(
       await send(frame);
       sent++;
       if (frame[0] === M484_COMMAND.macro) {
-        for (let attempt = 0; attempt < 10 && acks.macro === prior; attempt++) await pause(5);
-        if (acks.macro === prior) macroWaitTimeouts++;
+        // The first page erases the entire macro flash sector. Reference
+        // captures show its first reply can arrive ~91 ms after sending.
+        // Never start another page while the preceding write is unconfirmed:
+        // firmware accumulates pages into one shared slot buffer.
+        for (let attempt = 0; attempt < 50 && acks.macro === prior; attempt++) await pause(5);
+        if (acks.macro !== prior + 1) {
+          throw new Error(`Unconfirmed M484 macro write (slot ${frame[1]}, page ${frame[3]}).`);
+        }
       } else await pause(1);
     }
     for (let i = 0; i < 3; i++) {
@@ -42,14 +47,11 @@ export async function uploadM484ManagedReports(
       await send(encodeM484Request([M484_COMMAND.status]));
     }
     await pause(200);
-    // The persistent reference trial returned 20/49/40 acknowledgments for
-    // 20/50/40 reports. Accept the observed single missing macro ACK, but do
-    // not mark a substantially under-acknowledged or duplicated upload as
-    // submitted. Counts are evidence of transport only, not record readback.
-    if (acks.keymap !== 20 || acks.macro < 49 || acks.macro > 50
+    // Counts are evidence of transport only, not record readback.
+    if (acks.keymap !== 20 || acks.macro !== 50
       || acks.advanced !== 40 || !statusByte13.length) {
       throw new Error(`Incomplete M484 upload acknowledgments (${acks.keymap}/${acks.macro}/${acks.advanced}) or missing status response.`);
     }
-    return { sent, acks, macroWaitTimeouts, statusByte13 };
+    return { sent, acks, macroWaitTimeouts: 0, statusByte13 };
   } finally { detach(); }
 }

@@ -152,7 +152,12 @@ The image includes two 528-byte planes, ten 256-byte macro slots and forty
 (opcode 18, bank 0 or 2), 50 macro pages (19) and 40 advanced records (22).
 Isolated pages were not reliable across reconnection. A live upload requires
 explicit authorization, validates the entire image and a fresh Fn protection
-mask, and requires 20/49–50/40 acknowledgments plus status response.
+mask, and requires 20/50/40 acknowledgments plus status response.
+The first macro write erases the macro flash sector; reference captures show
+its first ACK arriving about 91 ms after transmission. The earlier 50 ms
+pacing window allowed a subsequent page to be sent before that reply.
+Each macro page now waits up to 250 ms for its ACK before proceeding, and
+an unconfirmed page faults the session without retry or further writes.
 These unaddressed replies do not verify individual records or persistence.
 Interrupted uploads fault the session; the previous host-managed image is kept
 for explicit recovery, not automatic replay.

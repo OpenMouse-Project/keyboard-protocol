@@ -58,14 +58,14 @@ test("rejects incomplete, reserved, sparse, foreign and unsupported images", () 
   assert.throws(() => parseM484ManagedKeymap(clean, { ...identity, build: "other" }));
 });
 
-function transport(failAt = -1, silent = false) {
+function transport(failAt = -1, silent = false, missingMacro = false) {
   let listener: ((id: number, bytes: Uint8Array) => void) | undefined;
   const sent: Uint8Array[] = [];
   const io: M484ReportTransport = {
     async sendReport(id, frame) {
       if (sent.length === failAt) throw new Error("Disconnected");
       sent.push(frame.slice());
-      if (!silent && !(frame[0] === 0x19 && frame[1] === 0 && frame[3] === 1)) {
+      if (!silent && !(missingMacro && frame[0] === 0x19 && frame[1] === 0 && frame[3] === 1)) {
         const ack = new Uint8Array(63); ack[0] = frame[0]!;
         listener?.(id, ack);
       }
@@ -75,15 +75,65 @@ function transport(failAt = -1, silent = false) {
   return { io, sent, detached: () => !listener };
 }
 
-test("complete upload tolerates one missing macro reply and sends only ordinary status probes afterward", async () => {
+test("complete upload confirms all macro pages and sends only ordinary status probes afterward", async () => {
   const fake = transport();
   const frames = plan();
   const receipt = await uploadM484ManagedReports(fake.io, frames, frame => fake.io.sendReport(1, frame), async () => {});
   assert.equal(receipt.sent, 110);
-  assert.deepEqual(receipt.acks, { keymap: 20, macro: 49, advanced: 40 });
-  assert.equal(receipt.macroWaitTimeouts, 1);
+  assert.deepEqual(receipt.acks, { keymap: 20, macro: 50, advanced: 40 });
+  assert.equal(receipt.macroWaitTimeouts, 0);
   assert.deepEqual(fake.sent.slice(0, 110), frames);
   assert.deepEqual(fake.sent.slice(110).map(frame => frame[0]), [1, 1, 1]);
+  assert.ok(fake.detached());
+});
+
+test("Fn macro wire image matches the vendor compiler for J with a 50 ms A tap", () => {
+  const draft = editM484ManagedFn(image(), 74, { kind: "macro", events: [
+    { usage: 4, pressed: true, delayMs: 50 },
+    { usage: 4, pressed: false, delayMs: 0 },
+  ] }, []);
+  const frames = encodeM484ManagedKeymap(draft, identity);
+  // Derived by offline execution of the vendor compiler for this exact input.
+  assert.equal(Buffer.from(frames[15]!).toString("hex"),
+    "180200053800000000000000000000000000000000100d00000000000000000000000000000000000000000000000000000000000000000000000000000000");
+  assert.equal(Buffer.from(frames[20]!).toString("hex"),
+    "190000003a00000008000100000410003204000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000");
+});
+
+test("macro flash erase reply at 91 ms gates the next page", async () => {
+  let listener: ((id: number, bytes: Uint8Array) => void) | undefined;
+  let now = 0, due: number | undefined, firstAt = -1, secondAt = -1;
+  const reply = (command: number) => {
+    const ack = new Uint8Array(63); ack[0] = command;
+    listener?.(1, ack);
+  };
+  const io: M484ReportTransport = {
+    async sendReport(_id, frame) {
+      if (frame[0] === 0x19 && frame[1] === 0 && frame[3] === 0) {
+        firstAt = now; due = now + 91;
+        return;
+      }
+      if (frame[0] === 0x19 && frame[1] === 0 && frame[3] === 1) {
+        secondAt = now;
+        assert.equal(due, undefined, "next page must wait for flash erase reply");
+      }
+      reply(frame[0]!);
+    },
+    onInputReport(fn) { listener = fn; return () => { listener = undefined; }; },
+  };
+  const receipt = await uploadM484ManagedReports(io, plan(), frame => io.sendReport(1, frame), async ms => {
+    now += ms;
+    if (due !== undefined && now >= due) { due = undefined; reply(0x19); }
+  });
+  assert.ok(secondAt - firstAt >= 91);
+  assert.equal(receipt.acks.macro, 50);
+  assert.equal(listener, undefined);
+});
+
+test("missing macro page acknowledgement stops before the next page", async () => {
+  const fake = transport(-1, false, true);
+  await assert.rejects(uploadM484ManagedReports(fake.io, plan(), frame => fake.io.sendReport(1, frame), async () => {}), /slot 0, page 1/);
+  assert.equal(fake.sent.length, 22);
   assert.ok(fake.detached());
 });
 
