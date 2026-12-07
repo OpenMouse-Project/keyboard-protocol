@@ -77,6 +77,7 @@ export class AulaKeyboardHidClient {
   private txSeq = 1;
   private receiverConnected = true;
   private verifiedModelId: bigint | null = null;
+  private linkEpoch = 0;
   private rxChunks: Uint8Array[] = [];
   private rxExpectedTotal = 0;
   private rxExpectedIndex = 0;
@@ -158,6 +159,7 @@ export class AulaKeyboardHidClient {
         modelHex: product.modelId.toString(16).toUpperCase().padStart(12, "0"),
       };
     }
+    const epoch = this.linkEpoch;
     const modelReply = await this.exchange({
       cmd: AULA_COMMAND.readInfo,
       param: AULA_INFO_PARAM.modelId,
@@ -168,6 +170,7 @@ export class AulaKeyboardHidClient {
       this.verifiedModelId = null;
       throw new Error(`Unsupported AULA model ID 0x${model.hex} on shared 8K receiver.`);
     }
+    if (epoch !== this.linkEpoch) throw new Error("The AULA receiver link changed while the model was read.");
     this.verifiedModelId = model.id;
     return { product, modelHex: model.hex };
   }
@@ -626,6 +629,7 @@ export class AulaKeyboardHidClient {
         },
       };
     });
+    replyPromise.catch(() => undefined);
 
     try {
       await this.sendFragmented(txPacket);
@@ -691,6 +695,7 @@ export class AulaKeyboardHidClient {
     if (frame.kind === "receiver-link") {
       this.receiverConnected = frame.connected;
       this.verifiedModelId = null;
+      this.linkEpoch += 1;
       this.emitEvent({ kind: "link", connected: frame.connected });
       return;
     }
@@ -748,6 +753,7 @@ export class AulaKeyboardHidClient {
         if (event.kind === "link") {
           this.receiverConnected = event.connected;
           this.verifiedModelId = null;
+          this.linkEpoch += 1;
         }
         this.emitEvent(event);
       }

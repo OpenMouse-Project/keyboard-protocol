@@ -457,3 +457,36 @@ test("AulaKeyboardHidClient dispatches unsolicited receiver-link and FE 05 batte
   assert.deepEqual(events[1], { kind: "battery", percent: 43, charging: false, full: false, statusByte: 0 });
   await client.close();
 });
+
+test("AulaKeyboardHidClient does not cache a model ID read across a receiver link change", async () => {
+  const { hid, emitRaw, seenCommands } = createFakeAulaDevice();
+  const send = hid.sendReport.bind(hid);
+  let linked = false;
+  hid.sendReport = async (reportId: number, data: BufferSource) => {
+    await send(reportId, data);
+    if (!linked) {
+      linked = true;
+      emitRaw(Uint8Array.from([0x0a, 0x01, 0x00, 0x04, 0x02, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x1b]));
+    }
+  };
+  const client = new AulaKeyboardHidClient(hid);
+  await assert.rejects(() => client.setPollingRate(8000), /link changed/);
+  assert.equal(seenCommands.some(({ cmd }) => cmd === AULA_COMMAND.writeParam), false);
+  assert.equal(await client.setPollingRate(8000), 8000);
+  await client.close();
+});
+
+test("AulaKeyboardHidClient reports a failed send once, with no unhandled rejection", async () => {
+  const { hid } = createFakeAulaDevice();
+  hid.sendReport = async () => { throw new Error("USB write failed"); };
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    await assert.rejects(() => new AulaKeyboardHidClient(hid).readStatus(), /USB write failed/);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
