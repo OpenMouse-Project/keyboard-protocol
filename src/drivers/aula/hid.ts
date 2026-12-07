@@ -76,6 +76,7 @@ export class AulaKeyboardHidClient {
   private listening = false;
   private txSeq = 1;
   private receiverConnected = true;
+  private verifiedModelId: bigint | null = null;
   private rxChunks: Uint8Array[] = [];
   private rxExpectedTotal = 0;
   private rxExpectedIndex = 0;
@@ -142,25 +143,39 @@ export class AulaKeyboardHidClient {
       this.pendingAck = null;
       this.pendingReply?.reject(new Error("AULA device closed."));
       this.pendingReply = null;
+      this.verifiedModelId = null;
       this.resetRx();
       if (this.device.opened) await this.device.close();
     });
   }
 
+  private async ensureVerifiedModel(): Promise<{ product: AulaProduct; modelHex: string }> {
+    const product = this.requireProduct();
+    await this.open();
+    if (this.verifiedModelId === product.modelId) {
+      return {
+        product,
+        modelHex: product.modelId.toString(16).toUpperCase().padStart(12, "0"),
+      };
+    }
+    const modelReply = await this.exchange({
+      cmd: AULA_COMMAND.readInfo,
+      param: AULA_INFO_PARAM.modelId,
+      data: [0, 0, 0, 0, 0, 0],
+    });
+    const model = decodeAulaModelId(modelReply.data);
+    if (model.id !== product.modelId) {
+      this.verifiedModelId = null;
+      throw new Error(`Unsupported AULA model ID 0x${model.hex} on shared 8K receiver.`);
+    }
+    this.verifiedModelId = model.id;
+    return { product, modelHex: model.hex };
+  }
+
   async readStatus(): Promise<KeyboardStatus> {
     return this.run(async () => {
-      const product = this.requireProduct();
-      await this.open();
-
-      const modelReply = await this.exchange({
-        cmd: AULA_COMMAND.readInfo,
-        param: AULA_INFO_PARAM.modelId,
-        data: [0, 0, 0, 0, 0, 0],
-      });
-      const model = decodeAulaModelId(modelReply.data);
-      if (model.id !== product.modelId) {
-        throw new Error(`Unsupported AULA model ID 0x${model.hex} on shared 8K receiver.`);
-      }
+      this.verifiedModelId = null;
+      const { product, modelHex } = await this.ensureVerifiedModel();
 
       const fwReply = await this.exchange({
         cmd: AULA_COMMAND.readInfo,
@@ -201,7 +216,7 @@ export class AulaKeyboardHidClient {
       const sideLightReply = await this.tryExchange({ cmd: AULA_COMMAND.readParam, param: AULA_PARAM.sideLighting });
 
       const state: AulaKeyboardState = {
-        modelId: model.hex,
+        modelId: modelHex,
         firmwareRaw: fw.raw,
         firmwareLabel: fw.label,
         battery,
@@ -248,7 +263,7 @@ export class AulaKeyboardHidClient {
   async setPollingRate(hz: number): Promise<number> {
     const code = aulaPollingRateToCode(hz);
     return this.run(async () => {
-      await this.open();
+      await this.ensureVerifiedModel();
       await this.exchange({ cmd: AULA_COMMAND.writeParam, param: AULA_PARAM.pollingRate, data: [code] });
       const check = await this.exchange({ cmd: AULA_COMMAND.readParam, param: AULA_PARAM.pollingRate });
       const actual = aulaCodeToPollingRate(check.data[0]!);
@@ -263,7 +278,7 @@ export class AulaKeyboardHidClient {
       throw new RangeError(`AULA profile index ${index} out of range (0..${DEFAULT_PROFILE_COUNT - 1}).`);
     }
     return this.run(async () => {
-      await this.open();
+      await this.ensureVerifiedModel();
       await this.exchange({ cmd: AULA_COMMAND.writeProfile, param: 0x00, data: [index] });
       const check = await this.exchange({ cmd: AULA_COMMAND.readProfile, param: 0x00 });
       const actual = check.data[0]!;
@@ -276,7 +291,7 @@ export class AulaKeyboardHidClient {
   async setSystemMode(mode: AulaSystemMode): Promise<AulaSystemMode> {
     const wire = mode === "macOS" ? 1 : 0;
     return this.run(async () => {
-      await this.open();
+      await this.ensureVerifiedModel();
       await this.exchange({ cmd: AULA_COMMAND.writeParam, param: AULA_PARAM.systemMode, data: [wire] });
       const check = await this.exchange({ cmd: AULA_COMMAND.readParam, param: AULA_PARAM.systemMode });
       if (check.data[0] !== wire) throw new Error("AULA system mode write did not persist.");
@@ -292,7 +307,7 @@ export class AulaKeyboardHidClient {
     const data = encodeAulaLighting(zone, state);
     const param = zone === "main" ? AULA_PARAM.mainLighting : AULA_PARAM.sideLighting;
     return this.run(async () => {
-      await this.open();
+      await this.ensureVerifiedModel();
       await this.exchange({ cmd: AULA_COMMAND.writeParam, param, data });
       const check = await this.exchange({ cmd: AULA_COMMAND.readParam, param });
       const actual = decodeAulaLighting(check.payload.length >= 7 ? check.payload : check.data.subarray(0, 7));
@@ -331,7 +346,7 @@ export class AulaKeyboardHidClient {
     const ls = aulaLayerSystem(layer, system);
     const batches = encodeAulaKeymapRecords(entries);
     return this.run(async () => {
-      await this.open();
+      await this.ensureVerifiedModel();
       for (let i = 0; i < batches.length; i += 1) {
         await this.exchange({
           cmd: AULA_COMMAND.writeKeymap,
@@ -381,7 +396,7 @@ export class AulaKeyboardHidClient {
     const ls = aulaLayerSystem(layer, system);
     const batches = encodeAulaTravelRecords(entries);
     return this.run(async () => {
-      await this.open();
+      await this.ensureVerifiedModel();
       for (let i = 0; i < batches.length; i += 1) {
         await this.exchange({
           cmd: AULA_COMMAND.writeTravel,
@@ -435,7 +450,7 @@ export class AulaKeyboardHidClient {
     const ls = aulaLayerSystem(layer, system);
     const batches = encodeAulaRapidTriggerRecords(entries);
     return this.run(async () => {
-      await this.open();
+      await this.ensureVerifiedModel();
       for (let i = 0; i < batches.length; i += 1) {
         await this.exchange({
           cmd: AULA_COMMAND.writeRapidTrigger,
@@ -483,7 +498,7 @@ export class AulaKeyboardHidClient {
   async setDeadzone(entries: readonly AulaKeyDeadzoneEntry[]): Promise<AulaKeyDeadzoneEntry[]> {
     const batches = encodeAulaDeadzoneRecords(entries);
     return this.run(async () => {
-      await this.open();
+      await this.ensureVerifiedModel();
       for (let i = 0; i < batches.length; i += 1) {
         await this.exchange({
           cmd: AULA_COMMAND.writeDeadzone,
@@ -531,7 +546,7 @@ export class AulaKeyboardHidClient {
   async setPerKeyRgb(entries: readonly AulaKeyRgbEntry[]): Promise<AulaKeyRgbEntry[]> {
     const batches = encodeAulaKeyRgbRecords(entries);
     return this.run(async () => {
-      await this.open();
+      await this.ensureVerifiedModel();
       for (let i = 0; i < batches.length; i += 1) {
         await this.exchange({
           cmd: AULA_COMMAND.writeKeyRgb,
@@ -574,7 +589,7 @@ export class AulaKeyboardHidClient {
     const ls = aulaLayerSystem(layer, system);
     const { aux, data } = encodeAulaAdvancedKey(config);
     return this.run(async () => {
-      await this.open();
+      await this.ensureVerifiedModel();
       await this.exchange({ cmd: AULA_COMMAND.writeAdvancedKey, param: ls, aux, data });
     });
   }
@@ -675,6 +690,7 @@ export class AulaKeyboardHidClient {
 
     if (frame.kind === "receiver-link") {
       this.receiverConnected = frame.connected;
+      this.verifiedModelId = null;
       this.emitEvent({ kind: "link", connected: frame.connected });
       return;
     }
@@ -729,7 +745,10 @@ export class AulaKeyboardHidClient {
     if (packet.cmd === 0xfe) {
       const event = decodeAulaV3Event(packet);
       if (event) {
-        if (event.kind === "link") this.receiverConnected = event.connected;
+        if (event.kind === "link") {
+          this.receiverConnected = event.connected;
+          this.verifiedModelId = null;
+        }
         this.emitEvent(event);
       }
       return;

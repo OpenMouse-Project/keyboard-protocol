@@ -47,6 +47,8 @@ function createFakeAulaDevice(options: {
   let rxChunks: Uint8Array[] = [];
   let devSeq = 1;
   let droppedOnce = false;
+  let currentModelBytes: readonly number[] = options.modelBytes ?? [0x12, 0x00, 0x00, 0x00, 0x00, 0x10];
+  const seenCommands: Array<{ cmd: number; param: number }> = [];
 
   // Mutable device state mirroring HERO 68 XS firmware 0x0117
   let pollingCode = 0x00; // 1000 Hz
@@ -80,6 +82,7 @@ function createFakeAulaDevice(options: {
   const handleRequestBody = (body: Uint8Array) => {
     const cmd = body[0]!;
     const param = body[1]!;
+    seenCommands.push({ cmd, param });
     const aux = body[2]!;
     const pages = body[3]!;
     const page = body[4]!;
@@ -89,7 +92,7 @@ function createFakeAulaDevice(options: {
     if (cmd === AULA_COMMAND.readInfo) {
       switch (param) {
         case AULA_INFO_PARAM.modelId:
-          return sendBody(buildReplyBody({ cmd, param, data: options.modelBytes ?? [0x12, 0x00, 0x00, 0x00, 0x00, 0x10] }));
+          return sendBody(buildReplyBody({ cmd, param, data: currentModelBytes }));
         case AULA_INFO_PARAM.firmwareVersion:
           return sendBody(buildReplyBody({ cmd, param, data: [0x17, 0x01] }));
         case AULA_INFO_PARAM.macroCapacity:
@@ -314,7 +317,13 @@ function createFakeAulaDevice(options: {
     },
   } as unknown as HIDDevice;
 
-  return { hid, emitRaw, sendBody };
+  return {
+    hid,
+    emitRaw,
+    sendBody,
+    seenCommands,
+    setModelBytes(bytes: readonly number[]) { currentModelBytes = bytes; },
+  };
 }
 
 test("AulaKeyboardHidClient reads full HERO 68 XS status and recovers from a dropped fragment ACK", async () => {
@@ -341,9 +350,35 @@ test("AulaKeyboardHidClient reads full HERO 68 XS status and recovers from a dro
 });
 
 test("AulaKeyboardHidClient rejects an unrecognised model ID on the shared 8K receiver", async () => {
-  const { hid } = createFakeAulaDevice({ modelBytes: [0x99, 0x00, 0x00, 0x00, 0x00, 0x01] });
+  const { hid, seenCommands } = createFakeAulaDevice({ modelBytes: [0x99, 0x00, 0x00, 0x00, 0x00, 0x01] });
   const client = new AulaKeyboardHidClient(hid);
   await assert.rejects(() => client.readStatus(), /Unsupported AULA model ID/);
+  // Direct writes without a successful readStatus() must also verify model ID and send no writes.
+  await assert.rejects(() => client.setPollingRate(8000), /Unsupported AULA model ID/);
+  await assert.rejects(() => client.setActiveProfile(1), /Unsupported AULA model ID/);
+  assert.equal(
+    seenCommands.some(({ cmd }) => cmd === AULA_COMMAND.writeParam || cmd === AULA_COMMAND.writeProfile),
+    false,
+    "no write command may be sent to an unverified model on the shared 8K receiver",
+  );
+  await client.close();
+});
+
+test("AulaKeyboardHidClient re-verifies model ID after a receiver link change", async () => {
+  const { hid, emitRaw, seenCommands, setModelBytes } = createFakeAulaDevice();
+  const client = new AulaKeyboardHidClient(hid);
+  await client.readStatus();
+  assert.equal(await client.setPollingRate(8000), 8000);
+
+  // Simulate another keyboard pairing to the same 8K receiver after a link drop/reconnect.
+  setModelBytes([0x99, 0x00, 0x00, 0x00, 0x00, 0x02]);
+  emitRaw(Uint8Array.from([0x0a, 0x01, 0x00, 0x04, 0x02, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x1a]));
+  emitRaw(Uint8Array.from([0x0a, 0x01, 0x00, 0x04, 0x02, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x1b]));
+
+  const writesBefore = seenCommands.filter(({ cmd }) => cmd === AULA_COMMAND.writeParam).length;
+  await assert.rejects(() => client.setPollingRate(1000), /Unsupported AULA model ID/);
+  const writesAfter = seenCommands.filter(({ cmd }) => cmd === AULA_COMMAND.writeParam).length;
+  assert.equal(writesAfter, writesBefore, "no write command may be sent after link change to another model");
   await client.close();
 });
 
