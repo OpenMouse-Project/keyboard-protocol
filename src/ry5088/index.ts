@@ -9,6 +9,8 @@ export const RY5088_FEATURE_REPORT_SIZE = 64;
 export const RY5088_MAGNETIC_SLOT_COUNT = 128;
 export const RY5088_MAGNETIC_READ_PAGE_COUNT = 4;
 export const RY5088_MAGNETIC_WRITE_PAGE_COUNT = 5;
+export const RY5088_MAGNETIC_MIN_COUNT = 20;
+export const RY5088_MAGNETIC_MAX_COUNT = 660;
 export const RY5088_MAGNETIC_VALUES_PER_READ_PAGE = 32;
 export const RY5088_MAGNETIC_VALUES_PER_WRITE_PAGE = 28;
 export const RY5088_MAGNETIC_ACTUATION_SUBOP = 0;
@@ -136,9 +138,13 @@ export function ry5088BuildMagneticWritePage(
   assertMagneticSubop(subop);
   if (!Number.isInteger(page) || page < 0 || page >= RY5088_MAGNETIC_WRITE_PAGE_COUNT) throw new RangeError("RY5088 u16 magnetic write page must be 0–4.");
   if (values.length !== RY5088_MAGNETIC_SLOT_COUNT) throw new RangeError("RY5088 magnetic columns must contain exactly 128 values.");
-  values.forEach((value) => {
-    if (!Number.isInteger(value) || value < 0 || value > 0xffff) throw new RangeError("RY5088 magnetic values must be unsigned 16-bit integers.");
-  });
+  for (let index = 0; index < RY5088_MAGNETIC_SLOT_COUNT; index += 1) {
+    const value = values[index];
+    // Zero is the firmware's observed value for unused keymap slots; configured keys use 20–660.
+    if (!Number.isInteger(value) || (value !== 0 && (value! < RY5088_MAGNETIC_MIN_COUNT || value! > RY5088_MAGNETIC_MAX_COUNT))) {
+      throw new RangeError("R82 HE magnetic values must be zero for unused slots or 0.100–3.300 mm in 0.005 mm steps.");
+    }
+  }
   const frame = new Uint8Array(RY5088_FEATURE_REPORT_SIZE);
   frame[0] = 0x65;
   frame[1] = subop;

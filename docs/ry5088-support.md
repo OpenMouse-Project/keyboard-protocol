@@ -33,6 +33,8 @@ read-before/write/read-after check that verifies both the selected value and
 that all other slots in that magnetic column stayed unchanged. The same
 read/write shape supports release point sub-op 1 as well as actuation sub-op 0.
 OpenMouse reads the keymap and release column only on request.
+The observed value `0` is retained for unused keymap slots in board-wide writes;
+configured slots are limited to 20–660 counts (0.100–3.300 mm).
 
 The contributor's individual-key tests confirm A at UI position 10 and Space at
 position 42. The R82 HE accepted an OpenMouse single-slot actuation change for A

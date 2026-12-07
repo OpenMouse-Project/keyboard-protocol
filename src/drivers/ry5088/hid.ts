@@ -7,6 +7,8 @@ import {
   RY5088_MAGNETIC_RELEASE_SUBOP,
   RY5088_MAGNETIC_READ_PAGE_COUNT,
   RY5088_MAGNETIC_SLOT_COUNT,
+  RY5088_MAGNETIC_MIN_COUNT,
+  RY5088_MAGNETIC_MAX_COUNT,
   RY5088_MAGNETIC_WRITE_PAGE_COUNT,
   RY5088_KEYMAP_PAGE_COUNT,
   RY5088_KEYMAP_SLOT_COUNT,
@@ -29,8 +31,15 @@ import {
 export class Ry5088KeyboardHidClient {
   readonly device: HIDDevice;
   private identityVerified = false;
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(device: HIDDevice) { this.device = device; }
+
+  private serialized<T>(operation: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(operation);
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
 
   static isSupported(device: HIDDevice): boolean {
     return device.vendorId === RY5088_VENDOR_ID
@@ -53,7 +62,11 @@ export class Ry5088KeyboardHidClient {
     if (this.device.opened) await this.device.close();
   }
 
-  async readStatus(): Promise<KeyboardStatus> {
+  readStatus(): Promise<KeyboardStatus> {
+    return this.serialized(() => this.readStatusInternal());
+  }
+
+  private async readStatusInternal(): Promise<KeyboardStatus> {
     await this.open();
     await this.device.sendFeatureReport(RY5088_FEATURE_REPORT_ID, ry5088BuildGetInfo());
     const view = await this.device.receiveFeatureReport(RY5088_FEATURE_REPORT_ID);
@@ -81,12 +94,12 @@ export class Ry5088KeyboardHidClient {
 
   /** Reads the R82 HE's 128 per-key actuation values as raw firmware counts. */
   async readActuationTravel(): Promise<number[]> {
-    return this.readMagneticTravel(RY5088_MAGNETIC_ACTUATION_SUBOP);
+    return this.serialized(() => this.readMagneticTravel(RY5088_MAGNETIC_ACTUATION_SUBOP));
   }
 
   /** Reads the R82 HE's 128 per-key release-point values as raw firmware counts. */
   async readReleaseTravel(): Promise<number[]> {
-    return this.readMagneticTravel(RY5088_MAGNETIC_RELEASE_SUBOP);
+    return this.serialized(() => this.readMagneticTravel(RY5088_MAGNETIC_RELEASE_SUBOP));
   }
 
   private async readMagneticTravel(subop: number): Promise<number[]> {
@@ -103,34 +116,36 @@ export class Ry5088KeyboardHidClient {
 
   /** Reads the active profile's base keymap. No keyboard settings are written. */
   async readKeymap(osLayer = 0): Promise<Ry5088KeymapEntry[]> {
-    if (!this.identityVerified) await this.readStatus();
-    await this.open();
-    await this.device.sendFeatureReport(RY5088_FEATURE_REPORT_ID, ry5088BuildGetProfile());
-    const profileView = await this.device.receiveFeatureReport(RY5088_FEATURE_REPORT_ID);
-    const profile = ry5088DecodeProfile(new Uint8Array(profileView.buffer, profileView.byteOffset, profileView.byteLength));
-    const entries: Ry5088KeymapEntry[] = [];
-    for (let page = 0; page < RY5088_KEYMAP_PAGE_COUNT; page += 1) {
-      await this.device.sendFeatureReport(RY5088_FEATURE_REPORT_ID, ry5088BuildKeymapReadPage(profile, page, osLayer));
-      const view = await this.device.receiveFeatureReport(RY5088_FEATURE_REPORT_ID);
-      entries.push(...ry5088DecodeKeymapReadPage(new Uint8Array(view.buffer, view.byteOffset, view.byteLength)));
-    }
-    return entries.slice(0, RY5088_KEYMAP_SLOT_COUNT);
+    return this.serialized(async () => {
+      if (!this.identityVerified) await this.readStatusInternal();
+      await this.open();
+      await this.device.sendFeatureReport(RY5088_FEATURE_REPORT_ID, ry5088BuildGetProfile());
+      const profileView = await this.device.receiveFeatureReport(RY5088_FEATURE_REPORT_ID);
+      const profile = ry5088DecodeProfile(new Uint8Array(profileView.buffer, profileView.byteOffset, profileView.byteLength));
+      const entries: Ry5088KeymapEntry[] = [];
+      for (let page = 0; page < RY5088_KEYMAP_PAGE_COUNT; page += 1) {
+        await this.device.sendFeatureReport(RY5088_FEATURE_REPORT_ID, ry5088BuildKeymapReadPage(profile, page, osLayer));
+        const view = await this.device.receiveFeatureReport(RY5088_FEATURE_REPORT_ID);
+        entries.push(...ry5088DecodeKeymapReadPage(new Uint8Array(view.buffer, view.byteOffset, view.byteLength)));
+      }
+      return entries.slice(0, RY5088_KEYMAP_SLOT_COUNT);
+    });
   }
 
   /** Writes one actuation slot and verifies that every other slot stayed unchanged. */
   async writeActuationSlot(slot: number, count: number): Promise<number[]> {
-    return this.writeMagneticSlot(RY5088_MAGNETIC_ACTUATION_SUBOP, slot, count);
+    return this.serialized(() => this.writeMagneticSlot(RY5088_MAGNETIC_ACTUATION_SUBOP, slot, count));
   }
 
   /** Writes one release-point slot and verifies all other release slots stayed unchanged. */
   async writeReleaseSlot(slot: number, count: number): Promise<number[]> {
-    return this.writeMagneticSlot(RY5088_MAGNETIC_RELEASE_SUBOP, slot, count);
+    return this.serialized(() => this.writeMagneticSlot(RY5088_MAGNETIC_RELEASE_SUBOP, slot, count));
   }
 
   private async writeMagneticSlot(subop: number, slot: number, count: number): Promise<number[]> {
     if (!Number.isInteger(slot) || slot < 0 || slot >= RY5088_MAGNETIC_SLOT_COUNT) throw new RangeError("R82 HE actuation slot must be 0–127.");
-    if (!Number.isInteger(count) || count < 20 || count > 660) throw new RangeError("R82 HE actuation must be between 0.100 and 3.300 mm in 0.005 mm steps.");
-    if (!this.identityVerified) await this.readStatus();
+    if (!Number.isInteger(count) || count < RY5088_MAGNETIC_MIN_COUNT || count > RY5088_MAGNETIC_MAX_COUNT) throw new RangeError("R82 HE actuation must be between 0.100 and 3.300 mm in 0.005 mm steps.");
+    if (!this.identityVerified) await this.readStatusInternal();
     await this.open();
     const before = await this.readMagneticTravel(subop);
     await this.device.sendFeatureReport(RY5088_FEATURE_REPORT_ID, ry5088BuildMagneticWriteSlot(subop, slot, count));
@@ -144,16 +159,26 @@ export class Ry5088KeyboardHidClient {
 
   /** Writes all 128 actuation values and commits them only on the final page. */
   async writeActuationTravel(values: readonly number[]): Promise<number[]> {
-    await this.readStatus();
-    await this.open();
-    for (let page = 0; page < RY5088_MAGNETIC_WRITE_PAGE_COUNT; page += 1) {
-      const frame = ry5088BuildMagneticWritePage(RY5088_MAGNETIC_ACTUATION_SUBOP, page, values, page === RY5088_MAGNETIC_WRITE_PAGE_COUNT - 1);
-      await this.device.sendFeatureReport(RY5088_FEATURE_REPORT_ID, frame);
+    const snapshot = Array.from(values);
+    if (snapshot.length !== RY5088_MAGNETIC_SLOT_COUNT) throw new RangeError("RY5088 magnetic columns must contain exactly 128 values.");
+    for (let index = 0; index < RY5088_MAGNETIC_SLOT_COUNT; index += 1) {
+      const value = snapshot[index];
+      if (!Number.isInteger(value) || (value !== 0 && (value! < RY5088_MAGNETIC_MIN_COUNT || value! > RY5088_MAGNETIC_MAX_COUNT))) {
+        throw new RangeError("R82 HE actuation must be zero for unused slots or 0.100–3.300 mm in 0.005 mm steps.");
+      }
     }
-    const confirmed = await this.readActuationTravel();
-    if (confirmed.some((value, index) => value !== values[index])) {
-      throw new Error("The R82 HE did not confirm the actuation values after writing.");
-    }
-    return confirmed;
+    return this.serialized(async () => {
+      await this.readStatusInternal();
+      await this.open();
+      for (let page = 0; page < RY5088_MAGNETIC_WRITE_PAGE_COUNT; page += 1) {
+        const frame = ry5088BuildMagneticWritePage(RY5088_MAGNETIC_ACTUATION_SUBOP, page, snapshot, page === RY5088_MAGNETIC_WRITE_PAGE_COUNT - 1);
+        await this.device.sendFeatureReport(RY5088_FEATURE_REPORT_ID, frame);
+      }
+      const confirmed = await this.readMagneticTravel(RY5088_MAGNETIC_ACTUATION_SUBOP);
+      if (confirmed.some((value, index) => value !== snapshot[index])) {
+        throw new Error("The R82 HE did not confirm the actuation values after writing.");
+      }
+      return confirmed;
+    });
   }
 }
