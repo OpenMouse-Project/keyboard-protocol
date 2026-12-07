@@ -336,24 +336,61 @@ test("reject malformed mouse wheel bindings in managed images", () => {
 test("managed action inspection identifies defaults and semantic combinations", () => {
   const clean = image();
   assert.equal(inspectM484ManagedBinding(clean, base, 14).mark, "default");
-  assert.deepEqual(inspectM484ManagedBinding(clean, base, 14, "fn"), { mark: "default", action: undefined });
+  assert.deepEqual(inspectM484ManagedBinding(clean, base, 14, "fn"), { mark: "default", action: { kind: "disabled" } });
   const action = { kind: "combination", modifier: 0xe0, usage: 4 } as const;
   const draft = editM484ManagedAssignment(clean, 14, action);
   assert.deepEqual(inspectM484ManagedBinding(draft, base, 14), { mark: "remap", action });
 });
 
-test("imported managed images cannot bypass the reference output restrictions", () => {
+test("five mouse buttons and wheel directions encode identically on base and Fn", () => {
   const clean = image();
-  for (const button of [4, 8, 16] as const) {
-    const binding = encodeM484OrdinaryBinding({ kind: "mouse", button });
-    assert.throws(() => editM484ManagedAssignment(clean, 14, { kind: "mouse", button }), /Unsupported/);
-    assert.throws(() => parseM484ManagedKeymap({ ...clean,
-      base: [...withM484KeymapBinding(base, 14, binding)] }, identity), /Unsupported/);
+  for (const button of [1, 2, 4, 8, 16] as const) {
+    const action = { kind: "mouse", button } as const;
+    const baseDraft = editM484ManagedAssignment(clean, 68, action);
+    const draft = editM484ManagedFn(baseDraft, 69, action, []);
+    assert.deepEqual(draft.base.slice(68 * 4, 69 * 4), [0x12, 0, button, 0]);
+    assert.deepEqual(draft.fn.slice(69 * 4, 70 * 4), [0x12, 0, button, 0]);
+    assert.deepEqual(inspectM484ManagedBinding(draft, base, 69, "fn"), { mark: "remap", action });
+    assert.deepEqual(parseM484ManagedKeymap(JSON.parse(JSON.stringify(draft)), identity), draft);
+    assert.throws(() => editM484ManagedFn(clean, 69, action, [69]), /protected/);
   }
-  for (const action of [{ kind: "mouse", button: 1 }, { kind: "wheel", direction: 1 }] as const) {
-    assert.throws(() => editM484ManagedFn(clean, 14, action, []), /Unsupported/);
+  for (const direction of [-1, 1] as const) {
+    const action = { kind: "wheel", direction } as const;
+    const draft = editM484ManagedFn(clean, 68, action, []);
+    assert.deepEqual(draft.fn.slice(68 * 4, 69 * 4), [0x12, 1, direction === 1 ? 1 : 0xff, 0]);
+    assert.deepEqual([...encodeM484ManagedKeymap(draft, identity)[14]!.slice(53, 57)], [0x12, 1, direction === 1 ? 1 : 0xff, 0]);
+  }
+  for (const binding of [[0x12, 0, 3, 0], [0x12, 0, 32, 0], [0x12, 1, 2, 0]]) {
+    assert.throws(() => parseM484ManagedKeymap({ ...clean, fn: [...withM484KeymapBinding(Uint8Array.from(clean.fn), 68, Uint8Array.from(binding))] }, identity), /Unsupported/);
   }
   assert.throws(() => editM484ManagedAssignment(clean, 14, { kind: "media", code: 0xff }), /Unsupported/);
+});
+
+test("explicit disabled base keys and cleared Fn bindings retain safe full-image semantics", () => {
+  const clean = image();
+  const action = { kind: "disabled" } as const;
+  const macro = { kind: "macro", events: [{ usage: 4, pressed: true, delayMs: 20 }, { usage: 4, pressed: false, delayMs: 0 }] } as const;
+  let draft = editM484ManagedAssignment(clean, 46, macro);
+  draft = editM484ManagedFn(draft, 68, macro, []);
+  draft = editM484ManagedAssignment(draft, 46, action);
+  assert.deepEqual(draft.disabledBase, [46]);
+  assert.deepEqual(draft.base.slice(46 * 4, 47 * 4), [0, 0, 0, 0]);
+  assert.deepEqual(inspectM484ManagedBinding(draft, base, 46), { mark: "remap", action });
+  assert.equal(draft.macros[0]!.some(Boolean), false);
+  assert.equal(draft.macros[1]!.some(Boolean), true);
+  draft = editM484ManagedFn(draft, 68, action, []);
+  assert.equal(draft.macros[1]!.some(Boolean), false);
+  assert.deepEqual(draft.fn, clean.fn);
+  assert.deepEqual(inspectM484ManagedBinding(draft, base, 68, "fn"), { mark: "default", action });
+  assert.deepEqual(parseM484ManagedKeymap(JSON.parse(JSON.stringify(draft)), identity), draft);
+  assert.deepEqual([...encodeM484ManagedKeymap(draft, identity)[3]!.slice(21, 25)], [0, 0, 0, 0]);
+  assert.throws(() => parseM484ManagedKeymap({ ...draft, disabledBase: [] }, identity), /explicit/);
+  assert.throws(() => parseM484ManagedKeymap({ ...draft, disabledBase: [46, 46] }, identity), /disabled/);
+  assert.throws(() => parseM484ManagedKeymap({ ...clean, disabledBase: [46] }, identity), /disabled/);
+  assert.throws(() => editM484ManagedAssignment(clean, 16, action), /physical/);
+  assert.throws(() => editM484ManagedFn(clean, 68, action, [68]), /protected/);
+  assert.throws(() => editM484ManagedAssignment(clean, 121, action), /reserved/);
+  assert.deepEqual(editM484ManagedAssignment(draft, 46, "factory"), clean);
 });
 
 test("recovery removes unsupported RS while preserving verified base and Fn assignments", () => {

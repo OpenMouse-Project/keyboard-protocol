@@ -24,6 +24,8 @@ export interface M484ManagedKeymap {
   source: "host-managed";
   identity: M484Identity;
   base: readonly number[];
+  /** Explicit zero base records; absent in legacy drafts with no disabled keys. */
+  disabledBase?: readonly number[];
   fn: readonly number[];
   macros: readonly (readonly number[])[];
   advanced: readonly (readonly number[])[];
@@ -50,6 +52,7 @@ function bank(value: unknown, count: number, size: number): number[][] {
 function ordinaryAction(binding: Uint8Array): M484OrdinaryAction | undefined {
   const [tag, code, extra, flags] = binding;
   let action: M484OrdinaryAction;
+  if (!binding.some(Boolean)) return { kind: "disabled" };
   if (tag === 0 && code !== 0) action = { kind: "keyboard", usage: code! };
   else if (tag === 7 && code! >= 0x10 && code! <= 0x16) action = { kind: "media", code: code! };
   else if (tag === 0x12 && code === 0 && (extra === 1 || extra === 2 || extra === 4 || extra === 8 || extra === 16)) {
@@ -64,9 +67,9 @@ function ordinaryAction(binding: Uint8Array): M484OrdinaryAction | undefined {
 }
 
 /** Reference-build managed outputs. Generic wire codecs may represent other values. */
-export function isM484ManagedOrdinaryAction(action: M484OrdinaryAction, layer: M484KeymapLayer = "base"): boolean {
-  if (action.kind === "mouse") return layer === "base" && (action.button === 1 || action.button === 2);
-  if (action.kind === "wheel") return layer === "base" && (action.direction === 1 || action.direction === -1);
+export function isM484ManagedOrdinaryAction(action: M484OrdinaryAction, _layer: M484KeymapLayer = "base"): boolean {
+  if (action.kind === "mouse") return [1, 2, 4, 8, 16].includes(action.button);
+  if (action.kind === "wheel") return action.direction === 1 || action.direction === -1;
   if (action.kind === "media") return Number.isInteger(action.code) && action.code >= 0x10 && action.code <= 0x16;
   try { encodeM484OrdinaryBinding(action); return true; } catch { return false; }
 }
@@ -105,6 +108,15 @@ export function parseM484ManagedKeymap(input: unknown, identity: M484Identity): 
   }
   const base = bytes(input.base, M484_KEYMAP_PLANE_SIZE);
   const fn = bytes(input.fn, M484_KEYMAP_PLANE_SIZE);
+  const disabledBase = new Set<number>();
+  if (input.disabledBase !== undefined) {
+    if (!Array.isArray(input.disabledBase)) throw new Error("Invalid M484 disabled base list.");
+    for (const index of input.disabledBase) {
+      if (!Number.isInteger(index) || !physical.has(index) || disabledBase.has(index)
+        || base.slice(index * 4, index * 4 + 4).some(Boolean)) throw new Error("Invalid explicit M484 disabled base binding.");
+      disabledBase.add(index);
+    }
+  }
   const macros = bank(input.macros, 10, 256);
   const advanced = bank(input.advanced, M484_ADVANCED_SLOT_COUNT, M484_ADVANCED_RECORD_SIZE);
   const macroRefs = new Set<number>();
@@ -117,6 +129,9 @@ export function parseM484ManagedKeymap(input: unknown, identity: M484Identity): 
       if (!(layer === "base" ? editable.has(index) : physical.has(index))) {
         if (layer === "fn" || !equal(binding, m484KeymapBinding(factory.base, index))) throw new Error("A reserved M484 position was changed.");
         continue;
+      }
+      if (layer === "base" && !binding.some(Boolean) && !disabledBase.has(index)) {
+        throw new Error("Missing explicit M484 base binding.");
       }
       const [tag, code, slot, flags] = binding;
       if (tag === 0x10) {
@@ -149,7 +164,8 @@ export function parseM484ManagedKeymap(input: unknown, identity: M484Identity): 
     || advanced.some((slot, i) => !advancedRefs.has(i) && slot.some(Boolean))) {
     throw new Error("Unreferenced M484 bank record.");
   }
-  return { format: FORMAT, source: "host-managed", identity: { ...identity }, base, fn, macros, advanced };
+  return { format: FORMAT, source: "host-managed", identity: { ...identity }, base,
+    ...(disabledBase.size ? { disabledBase: [...disabledBase].sort((a, b) => a - b) } : {}), fn, macros, advanced };
 }
 
 export function createM484ManagedKeymap(identity: M484Identity, base: Uint8Array): M484ManagedKeymap {
@@ -171,13 +187,13 @@ export function inspectM484ManagedBinding(image: M484ManagedKeymap, factory: Uin
   const binding = m484KeymapBinding(Uint8Array.from(image[layer]), index);
   const isDefault = layer === "fn" ? !binding.some(Boolean) : equal(binding, m484KeymapBinding(factory, index));
   const action = ordinaryAction(binding);
-  if (isDefault) return { mark: "default", action };
+  if (isDefault) return { mark: "default", action: action?.kind === "disabled" && !physical.has(index) ? undefined : action };
   if (binding[0] === 0x10) return { mark: "macro" };
   if (binding[0] === 0x17) return { mark: advancedRecord(Uint8Array.from(image.advanced[binding[1]!]!)).kind };
   return { mark: "remap", action };
 }
 
-/** Zero means no custom Fn override, not a readback of the built-in shortcut. */
+/** Zero is the empty/no-output Fn record. Protected firmware shortcuts are not writable. */
 export function validateM484ManagedFn(image: M484ManagedKeymap, protectedIndices: readonly number[]): void {
   const fn = Uint8Array.from(image.fn);
   for (const index of protectedIndices) {
@@ -221,7 +237,7 @@ export function encodeM484ManagedKeymap(input: M484ManagedKeymap, identity: M484
   const frames: Uint8Array<ArrayBuffer>[] = [];
   for (const layer of ["base", "fn"] as const) {
     const plane = Uint8Array.from(image[layer]);
-    for (let page = 0; page < M484_KEYMAP_PAGE_COUNT; page++) frames.push(encodeM484KeymapPage(layer, page, plane));
+    for (let page = 0; page < M484_KEYMAP_PAGE_COUNT; page++) frames.push(encodeM484KeymapPage(layer, page, plane, image.disabledBase));
   }
   image.macros.forEach((slot, index) => frames.push(...encodeM484MacroSlot(index, Uint8Array.from(slot))));
   image.advanced.forEach((slot, index) => frames.push(encodeM484Request([M484_COMMAND.advancedKeys, index, 0, 0, slot.length, ...slot])));
@@ -252,6 +268,14 @@ function editManagedLayer(input: M484ManagedKeymap, layer: M484KeymapLayer, inde
     if (advanced[old[1]!]![0] === 4) throw new Error("Remove the complete M484 Rapid Switch pair before editing either key.");
     advanced[old[1]!] = Array<number>(M484_ADVANCED_RECORD_SIZE).fill(0);
   }
+  const disabledBase = new Set(image.disabledBase);
+  if (layer === "base") {
+    disabledBase.delete(index);
+    if (assignment !== "factory" && assignment.kind === "disabled") {
+      if (!physical.has(index)) throw new Error("M484 disabling requires a physical key.");
+      disabledBase.add(index);
+    }
+  }
   let binding: Uint8Array;
   if (assignment === "factory") binding = layer === "fn" ? new Uint8Array(4) : m484KeymapBinding(factory.base, index);
   else if (assignment.kind === "macro") {
@@ -268,7 +292,8 @@ function editManagedLayer(input: M484ManagedKeymap, layer: M484KeymapLayer, inde
     advanced[slot] = [...encodeM484AdvancedRecord(assignment)];
     binding = Uint8Array.of(0x17, slot, slot, 0);
   } else binding = encodeM484OrdinaryBinding(assignment);
-  return parseM484ManagedKeymap({ ...image, [layer]: [...withM484KeymapBinding(plane, index, binding)], macros, advanced }, image.identity);
+  return parseM484ManagedKeymap({ ...image, [layer]: [...withM484KeymapBinding(plane, index, binding)],
+    disabledBase: [...disabledBase], macros, advanced }, image.identity);
 }
 
 export function readM484ManagedSpecial(input: M484ManagedKeymap, index: number, layer: M484KeymapLayer = "base"):

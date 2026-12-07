@@ -48,6 +48,7 @@ export function m484FactoryKeymap(identity: M484Identity) {
 }
 
 export type M484OrdinaryAction =
+  | { kind: "disabled" }
   | { kind: "keyboard"; usage: number }
   | { kind: "media"; code: number }
   | { kind: "combination"; modifier: number; usage: number }
@@ -56,6 +57,7 @@ export type M484OrdinaryAction =
 
 export function encodeM484OrdinaryBinding(action: M484OrdinaryAction): Uint8Array<ArrayBuffer> {
   switch (action.kind) {
+    case "disabled": return new Uint8Array(4);
     case "keyboard": {
       const { usage } = action;
       if (Number.isInteger(usage) && ((usage >= 4 && usage <= 0xa4) || (usage >= 0xe0 && usage <= 0xe7))) {
@@ -101,8 +103,9 @@ export function withM484KeymapBinding(plane: Uint8Array, index: number, bytes: U
   return next;
 }
 
-/** Build a single page from complete caller-supplied bytes. The base guard rejects vendor Default pages. */
-export function encodeM484KeymapPage(layer: M484KeymapLayer, page: number, plane: Uint8Array): Uint8Array<ArrayBuffer> {
+/** Build a single page. Zero base bindings require explicit disabled physical-key indices. */
+export function encodeM484KeymapPage(layer: M484KeymapLayer, page: number, plane: Uint8Array,
+  disabledBase: readonly number[] = []): Uint8Array<ArrayBuffer> {
   if ((layer !== "base" && layer !== "fn") || plane.length !== M484_KEYMAP_PLANE_SIZE
     || !Number.isInteger(page) || page < 0 || page >= M484_KEYMAP_PAGE_COUNT) {
     throw new RangeError("Invalid M484 keymap page address or incomplete plane.");
@@ -110,9 +113,14 @@ export function encodeM484KeymapPage(layer: M484KeymapLayer, page: number, plane
   const start = page * M484_KEYMAP_PAGE_SIZE;
   const body = plane.subarray(start, start + M484_KEYMAP_PAGE_SIZE);
   if (layer === "base") {
+    const disabled = new Set(disabledBase);
+    for (const index of disabled) {
+      if (!REDRAGON_K721WRB_LAYOUT.keys.some(key => key.index === index && key.factoryUsage !== null)
+        || m484KeymapBinding(plane, index).some(Boolean)) throw new Error("Invalid explicit M484 disabled base binding.");
+    }
     for (const index of populatedBase) {
       const offset = index * M484_KEYMAP_RECORD_SIZE - start;
-      if (offset >= 0 && offset < body.length && body.subarray(offset, offset + M484_KEYMAP_RECORD_SIZE).every(byte => byte === 0)) {
+      if (!disabled.has(index) && offset >= 0 && offset < body.length && body.subarray(offset, offset + M484_KEYMAP_RECORD_SIZE).every(byte => byte === 0)) {
         throw new Error(`Missing explicit M484 base binding at slot ${index}.`);
       }
     }

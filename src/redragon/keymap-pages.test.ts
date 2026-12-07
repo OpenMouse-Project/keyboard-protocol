@@ -52,3 +52,13 @@ test("page encoding preserves opaque neighbouring bytes and uses the correct ban
   assert.equal(hex(fnPage.subarray(0, 5)), "1802000918");
   assert.equal(hex(fnPage.subarray(25, 29)), "7faabbcc");
 });
+
+test("explicit disabled base binding is allowed without accepting sparse vendor defaults", () => {
+  const disabled = withM484KeymapBinding(factory.base, 46, encodeM484OrdinaryBinding({ kind: "disabled" }));
+  assert.throws(() => encodeM484KeymapPage("base", 3, disabled), /slot 46/);
+  const frame = encodeM484KeymapPage("base", 3, disabled, [46]);
+  assert.equal(hex(frame.subarray(21, 25)), "00000000");
+  assert.throws(() => encodeM484KeymapPage("base", 3, factory.base, [46]), /disabled/);
+  const bad = withM484KeymapBinding(disabled, 121, new Uint8Array(4));
+  assert.throws(() => encodeM484KeymapPage("base", 8, bad, [46, 121]), /disabled/);
+});

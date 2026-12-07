@@ -156,7 +156,11 @@ left the contributor's keyboard in a nonfunctional input state. OpenMouse
 uses explicit replacement authorization and a recovery journal rather than
 assuming that a cached image is a hardware backup.
 The factory base template is derived from the physical layout and vendor compiler;
-zero Fn records mean no custom override, not a readback of factory shortcuts.
+zero Fn records clear editable Fn assignments. The firmware preserves protected
+Fn shortcuts during plane writes. A zero base record intentionally disables a
+physical key only when listed in the host image's explicit `disabledBase`
+metadata; this retains the guard against accidentally uploading a sparse vendor
+Default image. The metadata is not transmitted.
 The image includes two 528-byte planes, ten 256-byte macro slots and forty
 50-byte advanced records. A complete replacement sends 20 keymap pages
 (opcode 18, bank 0 or 2), 50 macro pages (19) and 40 advanced records (22).
@@ -195,8 +199,18 @@ Interrupted uploads fault the session; the previous host-managed image is kept
 for explicit recovery, not automatic replay.
 
 Supported ordinary assignments include keyboard usages, single-modifier
-combinations, media codes 10–16 hex, base-layer left/right mouse clicks and
-wheel directions. Other mouse buttons and Fn mouse/wheel overrides are rejected.
+combinations, media codes 10–16 hex, five mouse buttons and wheel directions
+on both editable layers. Physical keys may be disabled using the zero binding;
+clearing an editable Fn assignment writes the same zero binding. Base W disable
+was tested using the experimental single-page trial. The analyzed V1.13.01
+firmware selects the Fn or base record before the shared output dispatch
+(`0x10df8`); tag `0x12` uses the common mouse press/release handlers at
+`0x10782`/`0x107be`, OR-ing and clearing the button mask without a layer or
+individual-button gate, or writing the wheel byte. Its HID mouse descriptor
+at `0x2001c` declares five buttons. The vendor key catalog also lists all five
+button masks and both wheel directions. Fn mouse/wheel, additional mouse
+buttons and intentional Fn disabling are enabled on this evidence; physical
+regression testing of these newly exposed choices is still required.
 Media rotary slots 16–18 are editable; lighting-mode rotary slots are reserved.
 Macro slots hold balanced keyboard press/release events with delay-after,
 play once. MT, TGL and tap-only DKS use one owner per slot across both layers.
@@ -268,13 +282,14 @@ are distributed.
 ## Validation scope
 
 Physical hardware validation targets the K721WRB with the exact reference
-V1_13_00 firmware build. Physical validation covers the supported feature
-matrix, including WebHID
+V1_13_00 firmware build. Physical validation covers the previously tested supported features, including WebHID
 diagnostics, managed-upload recovery, mouse-button persistence and base/Fn
 macros, MT, DKS and TGL. The final synchronized-upload regression test
 confirmed consecutive full-image replacement through OpenMouse as detailed
 above. MT, DKS and TGL were validated in earlier hardware trials, not
-separately rerun in that final replacement test.
+separately rerun in that final replacement test. The newly exposed ordinary
+mouse outputs and explicit disable controls described above have firmware-backed
+encodings and require a physical smoke test before being marked hardware-verified.
 
 RS, RKRT, PRCS, switch selection and configurable dead zones are classified
 as unsupported for the reference firmware, not outstanding validation tasks.
