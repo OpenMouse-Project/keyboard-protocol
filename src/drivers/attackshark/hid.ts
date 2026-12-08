@@ -22,7 +22,7 @@ import {
   ry5088DecodeMagneticReadPage,
   ATTACK_SHARK_R82_HE_DEVICE_ID,
   ATTACK_SHARK_R82_HE_PRODUCT_ID,
-  ATTACK_SHARK_R82_HE_VENDOR_ID,
+  ATTACK_SHARK_VENDOR_ID,
   type Ry5088KeymapEntry,
   ry5088BuildGetInfo,
   ry5088DecodeDeviceInfo,
@@ -42,7 +42,7 @@ export class AttackSharkR82HEKeyboardHidClient {
   }
 
   static isSupported(device: HIDDevice): boolean {
-    return device.vendorId === ATTACK_SHARK_R82_HE_VENDOR_ID
+    return device.vendorId === ATTACK_SHARK_VENDOR_ID
       && device.productId === ATTACK_SHARK_R82_HE_PRODUCT_ID
       && this.hasConfigCollection(device.collections);
   }

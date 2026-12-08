@@ -56,7 +56,7 @@ import {
   ATTACK_SHARK_R82_HE_CONFIG_USAGE,
   ATTACK_SHARK_R82_HE_CONFIG_USAGE_PAGE,
   ATTACK_SHARK_R82_HE_PRODUCT_ID,
-  ATTACK_SHARK_R82_HE_VENDOR_ID,
+  ATTACK_SHARK_VENDOR_ID,
 } from "../attackshark/index.ts";
 import {
   AULA_CONFIG_USAGE,
@@ -196,7 +196,7 @@ export const MCHOSE_HID_FILTERS: HIDDeviceFilter[] = MCHOSE_PRODUCTS.map(({ vend
 
 /** Only the documented Attack Shark R82 HE PID and configuration collection. */
 export const ATTACK_SHARK_HID_FILTERS: HIDDeviceFilter[] = [{
-  vendorId: ATTACK_SHARK_R82_HE_VENDOR_ID,
+  vendorId: ATTACK_SHARK_VENDOR_ID,
   productId: ATTACK_SHARK_R82_HE_PRODUCT_ID,
   usagePage: ATTACK_SHARK_R82_HE_CONFIG_USAGE_PAGE,
   usage: ATTACK_SHARK_R82_HE_CONFIG_USAGE,
