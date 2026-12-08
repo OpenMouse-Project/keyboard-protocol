@@ -356,3 +356,19 @@ test("updateProfileSlot rejects bad input before touching the keyboard", async (
   await assert.rejects(new SteelSeriesKeyboardHidClient(wireless as unknown as HIDDevice).updateProfileSlot(0, { rapidTapEnabled: true }), /slot out of range/);
   await client.close();
 });
+
+test("updateProfileSlot keeps pending live edits for later live setters and saveProfile", async () => {
+  const device = new FakeSteelSeriesKeyboard();
+  const client = new SteelSeriesKeyboardHidClient(device as unknown as HIDDevice);
+  await client.setActuation([0x1a], 10);
+  await client.updateProfileSlot(2, { usages: [0x1a], tenthsMm: 20 });
+  await assert.rejects(client.updateProfileSlot(2, { rapidTapEnabled: true, usages: [0x3a] }), /no analog switch/);
+  const live = await client.setActuation([0x04], 12);
+  assert.equal(live.slot, 0);
+  assert.equal(live.live, true);
+  assert.equal(live.keys.find((entry) => entry.usage === 0x1a)?.tenthsMm, 10, "W keeps its live 1.0 mm");
+  const saved = await client.saveProfile();
+  assert.equal(saved.slot, 0);
+  assert.equal(saved.keys.find((entry) => entry.usage === 0x1a)?.tenthsMm, 10);
+  await client.close();
+});
