@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { AttackSharkR82HEKeyboardHidClient } from "./hid.ts";
 import { createSupportedClient, deviceBrand } from "../registry.ts";
-import { ATTACK_SHARK_R82_HE_HID_FILTERS, SUPPORTED_HID_FILTERS } from "../vendors.ts";
+import { ATTACK_SHARK_HID_FILTERS, SUPPORTED_HID_FILTERS } from "../vendors.ts";
 
 class FakeR82 {
   vendorId = 0x3151;
@@ -47,7 +47,7 @@ class FakeR82 {
 test("the exact R82 HE configuration interface is registered and named after identity confirmation", async () => {
   const fake = new FakeR82();
   assert.equal(AttackSharkR82HEKeyboardHidClient.isSupported(fake.hid), true);
-  assert.deepEqual(ATTACK_SHARK_R82_HE_HID_FILTERS, [{ vendorId: 0x3151, productId: 0x502d, usagePage: 0xffff, usage: 2 }]);
+  assert.deepEqual(ATTACK_SHARK_HID_FILTERS, [{ vendorId: 0x3151, productId: 0x502d, usagePage: 0xffff, usage: 2 }]);
   assert.ok(SUPPORTED_HID_FILTERS.some((filter) => filter.vendorId === 0x3151 && filter.productId === 0x502d));
   const client = createSupportedClient(fake.hid);
   assert.ok(client instanceof AttackSharkR82HEKeyboardHidClient);
