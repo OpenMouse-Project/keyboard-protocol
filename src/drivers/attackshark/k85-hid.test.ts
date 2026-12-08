@@ -257,3 +257,18 @@ test("calibration pages decode 32 u16 values each and toggles follow the vendor 
   await client.setCalibration(false);
   assert.deepEqual(fake.calibrationFrames.map((frame) => [frame[0], frame[1]]), [[0x1e, 0]]);
 });
+
+test("unknown magnetism columns and out-of-range lighting are rejected before any write", async () => {
+  const fake = new FakeK85();
+  const client = new AttackSharkK85KeyboardHidClient(fake.hid);
+  await client.readStatus();
+  const before = fake.sent.length;
+  await assert.rejects(client.writeMagnetismSlot(8, 0, 1), /not a known setting/);
+  await assert.rejects(client.writeMagnetismSlot(0x100, 0, 1), /not a known setting/);
+  await assert.rejects(client.writeMagnetismColumn(11, Array.from({ length: 128 }, () => 0)), /not a known setting/);
+  const lighting = { effect: 1, speed: 0, brightness: 0, option: 0, dazzle: false, rgb: { r: 0, g: 0, b: 0 } };
+  await assert.rejects(client.writeLighting({ ...lighting, option: 16 }), /option must be 0-15/);
+  await assert.rejects(client.writeLighting({ ...lighting, rgb: { r: 300, g: 0, b: 0 } }), /red must be 0-255/);
+  await assert.rejects(client.writeLighting({ ...lighting, rgb: { r: 0, g: 0, b: 1.5 } }), /blue must be 0-255/);
+  assert.equal(fake.sent.filter((frame, index) => index >= before && (frame[0] === 0x65 || frame[0] === 0x07)).length, 0);
+});

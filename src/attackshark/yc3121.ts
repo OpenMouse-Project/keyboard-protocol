@@ -89,6 +89,16 @@ export const YC500_MAGNETISM_SUBOP = {
 
 export type Yc500MagnetismSubop = (typeof YC500_MAGNETISM_SUBOP)[keyof typeof YC500_MAGNETISM_SUBOP];
 
+function assertMagnetismSubop(subop: number): void {
+  if (!(Object.values(YC500_MAGNETISM_SUBOP) as number[]).includes(subop)) {
+    throw new RangeError("Attack Shark K85 magnetism column is not a known setting.");
+  }
+}
+
+function assertByte(value: number, label: string): void {
+  if (!Number.isInteger(value) || value < 0 || value > 0xff) throw new RangeError(`Attack Shark K85 ${label} must be 0-255.`);
+}
+
 /** One four-byte keymap slot, the same shape the RY5088 keymap pages use. */
 export interface Yc500KeymapEntry {
   kind: number;
@@ -200,6 +210,7 @@ export function yc500DecodeKeymapPage(frame: Uint8Array): Yc500KeymapEntry[] {
 }
 
 export function yc500BuildMagnetismReadPage(subop: number, page: number): Uint8Array<ArrayBuffer> {
+  assertMagnetismSubop(subop);
   if (!Number.isInteger(page) || page < 0 || page >= YC500_MAGNETISM_PAGE_COUNT) throw new RangeError("Attack Shark K85 magnetism page must be 0-1.");
   return yc500BuildFrame(YC500_COMMAND.getMagnetism, [subop, 1, page]);
 }
@@ -212,6 +223,7 @@ export function yc500DecodeMagnetismPage(frame: Uint8Array): number[] {
 
 /** One-slot 0x65 write: header, then the one-byte value at index 8. */
 export function yc500BuildMagnetismWriteSlot(subop: number, slot: number, value: number, commit = true): Uint8Array<ArrayBuffer> {
+  assertMagnetismSubop(subop);
   if (!Number.isInteger(slot) || slot < 0 || slot >= YC500_MAGNETISM_SLOT_COUNT) throw new RangeError("Attack Shark K85 magnetism slot must be 0-127.");
   if (!Number.isInteger(value) || value < 0 || value > 0xff) throw new RangeError("Attack Shark K85 magnetism values must be unsigned bytes.");
   const frame = new Uint8Array(YC500_FEATURE_REPORT_SIZE);
@@ -327,21 +339,28 @@ export function yc500BuildLightingWrite(lighting: Omit<Yc500Lighting, "dazzle"> 
   if (!Number.isInteger(lighting.speed) || lighting.speed < 0 || lighting.speed > YC500_SPEED_MAX) {
     throw new RangeError(`Attack Shark K85 lighting speed must be 0-${YC500_SPEED_MAX}.`);
   }
+  if (!Number.isInteger(lighting.option) || lighting.option < 0 || lighting.option > 0x0f) {
+    throw new RangeError("Attack Shark K85 lighting option must be 0-15.");
+  }
+  assertByte(lighting.rgb.r, "red");
+  assertByte(lighting.rgb.g, "green");
+  assertByte(lighting.rgb.b, "blue");
   const frame = new Uint8Array(YC500_FEATURE_REPORT_SIZE);
   frame[0] = YC500_COMMAND.setLighting;
   frame[1] = lighting.effect;
   frame[2] = YC500_SPEED_MAX - lighting.speed;
   frame[3] = lighting.brightness;
-  frame[4] = ((lighting.option & 0x0f) << 4) | (lighting.dazzle ? 8 : 7);
-  frame[5] = lighting.rgb.r & 0xff;
-  frame[6] = lighting.rgb.g & 0xff;
-  frame[7] = lighting.rgb.b & 0xff;
+  frame[4] = (lighting.option << 4) | (lighting.dazzle ? 8 : 7);
+  frame[5] = lighting.rgb.r;
+  frame[6] = lighting.rgb.g;
+  frame[7] = lighting.rgb.b;
   yc500ChecksumAt(frame, 8);
   return frame;
 }
 
 /** One 56-value page for a whole magnetism column write (0x65 with page flag). */
 export function yc500BuildMagnetismWritePage(subop: number, page: number, values: readonly number[], commit: boolean): Uint8Array<ArrayBuffer> {
+  assertMagnetismSubop(subop);
   if (!Number.isInteger(page) || page < 0 || page >= YC500_MAGNETISM_WRITE_PAGE_COUNT) throw new RangeError("Attack Shark K85 magnetism write page must be 0-2.");
   if (values.length !== YC500_MAGNETISM_VALUES_PER_WRITE_PAGE) throw new RangeError("Attack Shark K85 magnetism write pages carry exactly 56 values.");
   const frame = new Uint8Array(YC500_FEATURE_REPORT_SIZE);
