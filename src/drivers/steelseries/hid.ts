@@ -11,6 +11,7 @@ import {
   STEELSERIES_PROFILE_CHUNK_LENGTH,
   STEELSERIES_PROFILE_LENGTH,
   STEELSERIES_PROFILE_OFFSET,
+  STEELSERIES_RELEASE_MODES,
   STEELSERIES_VENDOR_ID,
   decodeSteelseriesFirmware,
   decodeSteelseriesProfile,
@@ -36,6 +37,7 @@ import {
   type SteelSeriesApexProfile,
   type SteelSeriesReleaseMode,
   type SteelSeriesRapidTapPair,
+  type SteelSeriesSlotChange,
   type SteelSeriesRgb,
 } from "@openmouse/keyboard-protocol/steelseries";
 
@@ -311,6 +313,49 @@ export class SteelSeriesKeyboardHidClient {
       if (target !== profile.slot) throw new Error("saveProfile refuses a cross-slot overwrite: the cached profile was read from a different slot.");
       const source = this.cachedBlob ?? await this.readProfileBlob(profile.slot);
       return this.persistProfile(target, profile, source);
+    });
+  }
+
+  /**
+   * Change keys or Rapid Tap in one on-board slot without sending a live frame:
+   * read that slot, patch it, write it back and verify. The keyboard's running
+   * settings are untouched; if `slot` is the one in use, it may only pick the
+   * change up when it next loads that profile.
+   */
+  async updateProfileSlot(slot: number, change: SteelSeriesSlotChange): Promise<SteelSeriesApexProfile> {
+    return this.serialized(async () => {
+      const slots = STEELSERIES_KEYBOARD_PRODUCTS.get(this.device.productId)?.profileSlots ?? 0;
+      if (!Number.isInteger(slot) || slot < 0 || slot >= slots) throw new RangeError("Profile slot out of range.");
+      const targets = new Set(change.usages ?? []);
+      for (const usage of targets) {
+        if (!STEELSERIES_APEX_PRO_2023_SLOTS.includes(usage)) throw new RangeError(`HID usage 0x${usage.toString(16)} has no analog switch.`);
+      }
+      const keyChange = change.tenthsMm !== undefined || change.releaseMode !== undefined || change.rapidTriggerSensitivity !== undefined;
+      if (keyChange && targets.size === 0) throw new RangeError("Name the keys to change.");
+      const raw = change.tenthsMm === undefined ? null : steelseriesActuationRaw(change.tenthsMm);
+      if (change.tenthsMm !== undefined && !raw) throw new RangeError("Actuation must be a whole number of tenths from 0.1 to 4.0 mm.");
+      if (change.releaseMode !== undefined && !(STEELSERIES_RELEASE_MODES as readonly number[]).includes(change.releaseMode)) {
+        throw new RangeError("Unknown release mode.");
+      }
+      const sensitivity = change.rapidTriggerSensitivity;
+      if (sensitivity !== undefined && (!Number.isInteger(sensitivity) || sensitivity < 0 || sensitivity > 255)) {
+        throw new RangeError("Sensitivity must be a whole number from 0 to 255.");
+      }
+      const profile = await this.readProfile(slot);
+      if (change.rapidTapEnabled !== undefined && (profile.deviceSchema !== 8 || profile.rapidTapEnabled === null)) {
+        throw new Error("This profile has no Rapid Tap setting.");
+      }
+      const updated: SteelSeriesApexProfile = {
+        ...profile,
+        keys: profile.keys.map((key) => !targets.has(key.usage) ? key : {
+          ...key,
+          ...(raw ? { actuation: raw[0], reset: raw[1], tenthsMm: change.tenthsMm! } : {}),
+          ...(change.releaseMode === undefined ? {} : { releaseMode: change.releaseMode }),
+          ...(sensitivity === undefined ? {} : { rapidTriggerSensitivity: sensitivity }),
+        }),
+        ...(change.rapidTapEnabled === undefined ? {} : { rapidTapEnabled: change.rapidTapEnabled }),
+      };
+      return this.persistProfile(slot, updated, this.cachedBlob!);
     });
   }
 
