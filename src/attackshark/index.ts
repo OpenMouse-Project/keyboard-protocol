@@ -32,13 +32,16 @@ export const ATTACK_SHARK_R82_HE_PROFILE_COUNT = 4;
 /** @deprecated Use ATTACK_SHARK_R82_HE_PROFILE_COUNT. */
 export const RY5088_R82_HE_PROFILE_COUNT = ATTACK_SHARK_R82_HE_PROFILE_COUNT;
 
-/** One four-byte entry from a gen2 base keymap slot. */
-export interface Ry5088KeymapEntry {
+/** One four-byte entry from an Attack Shark R82 HE gen2 base keymap slot. */
+export interface AttackSharkR82HEKeymapEntry {
   kind: number;
   modifier: number;
   usage: number;
   extra: number;
 }
+
+/** @deprecated Use AttackSharkR82HEKeymapEntry. */
+export type Ry5088KeymapEntry = AttackSharkR82HEKeymapEntry;
 
 export interface Ry5088DeviceInfo {
   deviceId: number;
@@ -88,7 +91,7 @@ export function ry5088BuildKeymapReadPage(profile: number, page: number, osLayer
 }
 
 /** Decode one raw 64-byte gen2 keymap page into 16 four-byte slot entries. */
-export function ry5088DecodeKeymapReadPage(frame: Uint8Array): Ry5088KeymapEntry[] {
+export function ry5088DecodeKeymapReadPage(frame: Uint8Array): AttackSharkR82HEKeymapEntry[] {
   if (frame.length < RY5088_FEATURE_REPORT_SIZE) throw new Error("The Attack Shark R82 HE returned a short keymap page.");
   return Array.from({ length: RY5088_KEYMAP_ENTRIES_PER_PAGE }, (_, index) => {
     const offset = index * 4;
@@ -190,3 +193,4 @@ export function ry5088DecodeDeviceInfo(frame: Uint8Array): Ry5088DeviceInfo {
     deviceId: (frame[1] ?? 0) | ((frame[2] ?? 0) << 8),
   };
 }
+
