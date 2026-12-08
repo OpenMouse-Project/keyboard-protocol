@@ -381,11 +381,15 @@ export function yc500BuildMacroWriteChunk(slot: number, chunk: number, data: rea
   return frame;
 }
 
-/** Count the 56-byte chunks a macro buffer needs, like the vendor writer. */
+/**
+ * Count the 56-byte chunks a macro buffer needs through the last occupied
+ * chunk. Zero-filled gaps before that chunk are still sent, otherwise data in
+ * a later chunk would be dropped and the final-chunk marker would be wrong.
+ */
 export function yc500MacroChunkCount(buffer: Uint8Array): number {
   let count = 0;
   for (let chunk = 0; chunk < 5; chunk += 1) {
-    if (buffer.slice(chunk * YC500_MACRO_CHUNK_SIZE, (chunk + 1) * YC500_MACRO_CHUNK_SIZE).some((value) => value !== 0)) count += 1;
+    if (buffer.slice(chunk * YC500_MACRO_CHUNK_SIZE, (chunk + 1) * YC500_MACRO_CHUNK_SIZE).some((value) => value !== 0)) count = chunk + 1;
   }
   return count;
 }

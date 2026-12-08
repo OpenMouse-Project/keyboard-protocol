@@ -193,6 +193,8 @@ test("lighting writes use the byte-8 checksum and are confirmed by read-back", a
   assert.equal(confirmed.effect, 3);
   assert.equal(confirmed.brightness, 4);
   assert.equal(confirmed.speed, 2);
+  assert.equal(confirmed.option, 1);
+  assert.equal(confirmed.dazzle, false);
   const write = fake.sent.filter((frame) => frame[0] === 0x07).at(-1)!;
   assert.equal(write[1], 3);
   assert.equal(write[2], 3);
@@ -226,6 +228,19 @@ test("macro slots read and write through 0x8B/0x16 and verify the buffer", async
   assert.deepEqual(writes.map((frame) => frame[4]), [0, 0, 1]);
   const read = await client.readMacroRaw(3);
   assert.deepEqual([...read.slice(0, 120)], [...buffer]);
+});
+
+test("macro writes count through the last occupied chunk and verify identity first", async () => {
+  const fake = new FakeK85();
+  const client = new AttackSharkK85KeyboardHidClient(fake.hid);
+  const buffer = new Uint8Array(256);
+  buffer[56] = 1;
+  const confirmed = await client.writeMacroRaw(0, buffer);
+  assert.equal(confirmed[56], 1);
+  const writes = fake.sent.filter((frame) => frame[0] === 0x16);
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes.map((frame) => frame[4]), [0, 1]);
+  assert.ok(fake.sent.findIndex((frame) => frame[0] === 0x16) > fake.sent.findIndex((frame) => frame[0] === 0x8f));
 });
 
 test("calibration pages decode 32 u16 values each and toggles follow the vendor sequence", async () => {

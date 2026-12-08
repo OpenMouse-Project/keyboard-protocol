@@ -287,6 +287,7 @@ export class AttackSharkK85KeyboardHidClient {
         const after = yc500DecodeLighting(await this.transfer(yc500BuildGetLighting()));
         if (!after) continue;
         if (after.effect === lighting.effect && after.brightness === lighting.brightness && after.speed === lighting.speed
+          && after.option === lighting.option && after.dazzle === lighting.dazzle
           && after.rgb.r === lighting.rgb.r && after.rgb.g === lighting.rgb.g && after.rgb.b === lighting.rgb.b) {
           return after;
         }
@@ -339,6 +340,8 @@ export class AttackSharkK85KeyboardHidClient {
   writeMacroRaw(slot: number, buffer: Uint8Array): Promise<Uint8Array> {
     return this.serialized(async () => {
       if (buffer.length > 256) throw new RangeError("Attack Shark K85 macros are at most 256 bytes.");
+      await this.ensureIdentity();
+      await this.open();
       const chunks = Math.max(1, yc500MacroChunkCount(buffer));
       for (let chunk = 0; chunk < chunks; chunk += 1) {
         const data = Array.from(buffer.slice(chunk * YC500_MACRO_CHUNK_SIZE, (chunk + 1) * YC500_MACRO_CHUNK_SIZE));
