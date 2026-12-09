@@ -51,7 +51,8 @@ still need a hardware test through OpenMouse.
   `saveProfile()` failed its read-back and left slot 0 broken. Writing the
   same 25 chunks 2 s after file open, then `B1 00`, restored the slot
   byte-for-byte with a valid CRC. The driver now waits 1 s after file open;
-  `saveProfile()` itself has not been re-run with that change. Second-layer
+  with it, `saveProfile()` rewrote the unchanged slot 0 in 2.2 s, its read-back
+  matched, and a fresh read was byte-identical to the original. Second-layer
   actuation, release mode, sensitivity, Rapid Tap and the on-board OLED bitmap
   were not exercised.
 - [SteelSeries GameSense's image specification](https://github.com/SteelSeries/gamesense-sdk)
@@ -115,9 +116,8 @@ Direct OLED images (`1f 81`) are temporary and never saved.
 
 ## Not implemented
 
-- A full `saveProfile()` run with the 1 s erase wait. The chunk framing, CRC
-  and validate command are hardware-checked (see Evidence); the timing fix is
-  not yet re-run through `saveProfile()`.
+- `saveProfile()` with changed values. It was hardware-checked only by
+  rewriting an unchanged profile (see Evidence).
 - Hardware verification of new `38 67`, second-layer `38 61 02`, OLED
   `38 83 00` and GameSense `1f 81`/`1f 82` writes. The frame shapes are GG
   description-derived, while the capture only observes `38 67`.
