@@ -44,9 +44,16 @@ still need a hardware test through OpenMouse.
   direct-lighting frame (`40`) and its release (`41`); a GameSense OLED image
   (`1f 81`, row-major MSB-first, not mirrored) and its release (`1f 82`);
   primary actuation (`38 61 44 00`) 1.3 mm to 4.0 mm and back. The stored
-  profile stayed unchanged during the live actuation change. Profile save,
-  second-layer actuation, release mode, sensitivity, Rapid Tap and the on-board
-  OLED bitmap were not exercised.
+  profile stayed unchanged during the live actuation change.
+- Profile write on the same board: file open `02 01 80` erases the slot. With
+  a 13 ms gap before the first `03 01` chunk, chunks 0-6 (the first ~105 ms)
+  were dropped and stayed `0xFF` while chunks 7-24 were stored byte-exact, so
+  `saveProfile()` failed its read-back and left slot 0 broken. Writing the
+  same 25 chunks 2 s after file open, then `B1 00`, restored the slot
+  byte-for-byte with a valid CRC. The driver now waits 1 s after file open;
+  `saveProfile()` itself has not been re-run with that change. Second-layer
+  actuation, release mode, sensitivity, Rapid Tap and the on-board OLED bitmap
+  were not exercised.
 - [SteelSeries GameSense's image specification](https://github.com/SteelSeries/gamesense-sdk)
   defines 128×40 monochrome images as row-major, MSB-first pixels. The
   community [steelclock-go direct-display implementation](https://github.com/pozitronik/steelclock-go)
@@ -108,9 +115,9 @@ Direct OLED images (`1f 81`) are temporary and never saved.
 
 ## Not implemented
 
-- Hardware verification of the profile write. The CRC and chunk framing are
-  vendor-derived; the read-back comparison is implemented but no physical
-  board has run it through this package.
+- A full `saveProfile()` run with the 1 s erase wait. The chunk framing, CRC
+  and validate command are hardware-checked (see Evidence); the timing fix is
+  not yet re-run through `saveProfile()`.
 - Hardware verification of new `38 67`, second-layer `38 61 02`, OLED
   `38 83 00` and GameSense `1f 81`/`1f 82` writes. The frame shapes are GG
   description-derived, while the capture only observes `38 67`.

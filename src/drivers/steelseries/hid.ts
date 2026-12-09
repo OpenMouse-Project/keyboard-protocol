@@ -45,6 +45,8 @@ const FIRMWARE_TIMEOUT_MS = 800;
 const COMMAND_GAP_MS = 13;
 // Reading a feature reply at once returned a zeroed first 64-byte block in ~6% of reads on 0x1628; 5 ms gave 0 of 720.
 const FEATURE_REPLY_DELAY_MS = 10;
+// File open erases the slot; on 0x1628 writes sent in the first ~105 ms were dropped (chunks 0-6 stayed 0xFF).
+const PROFILE_ERASE_DELAY_MS = 1000;
 const PROFILE_CHUNKS = STEELSERIES_PROFILE_LENGTH / STEELSERIES_PROFILE_CHUNK_LENGTH;
 const FEATURE_REPORT_ID = 0;
 const OUTPUT_REPORT_ID = 0;
@@ -207,7 +209,7 @@ export class SteelSeriesKeyboardHidClient {
     await this.open();
     const fsId = STEELSERIES_FIRST_PROFILE_FS + slot;
     await this.device.sendReport(OUTPUT_REPORT_ID, encodeSteelseriesFileOpen(fsId));
-    await SteelSeriesKeyboardHidClient.delay(COMMAND_GAP_MS);
+    await SteelSeriesKeyboardHidClient.delay(PROFILE_ERASE_DELAY_MS);
     for (let offset = 0; offset < blob.length; offset += STEELSERIES_PROFILE_CHUNK_LENGTH) {
       const data = blob.slice(offset, offset + STEELSERIES_PROFILE_CHUNK_LENGTH);
       await this.device.sendFeatureReport(FEATURE_REPORT_ID, encodeSteelseriesProfileWrite(fsId, offset, data));
