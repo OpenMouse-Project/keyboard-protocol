@@ -42,6 +42,8 @@ class FakeSteelSeriesKeyboard {
   private profile = sealedProfile();
   private listeners = new Set<(event: HIDInputReportEvent) => void>();
   private lastOffset = 0;
+  // Like the real board, a reply read before the next timer tick has its first 64 bytes zeroed.
+  private replyPending = false;
   constructor(private readonly keepReportId = false) {}
 
   async open(): Promise<void> { this.opened = true; }
@@ -54,6 +56,8 @@ class FakeSteelSeriesKeyboard {
       ? new Uint8Array(source)
       : new Uint8Array(source.buffer, source.byteOffset, source.byteLength);
     this.frames.push({ kind: "feature", data: [...data] });
+    this.replyPending = true;
+    setTimeout(() => { this.replyPending = false; }, 0);
     if (data[0] === 0x83 && data[1] === 0x01) {
       this.lastOffset = (data[5] ?? 0) | ((data[6] ?? 0) << 8) | ((data[7] ?? 0) << 16) | ((data[8] ?? 0) << 24);
     }
@@ -69,6 +73,7 @@ class FakeSteelSeriesKeyboard {
     const header = this.keepReportId ? [0x00, 0x83, 0x00] : [0x83, 0x00];
     reply.set(header, 0);
     reply.set(this.profile.slice(this.lastOffset, this.lastOffset + 500), header.length);
+    if (this.replyPending) reply.fill(0, 0, 64);
     return new DataView(reply.buffer);
   }
 

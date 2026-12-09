@@ -43,6 +43,8 @@ import {
 
 const FIRMWARE_TIMEOUT_MS = 800;
 const COMMAND_GAP_MS = 13;
+// Reading a feature reply at once returned a zeroed first 64-byte block in ~6% of reads on 0x1628; 5 ms gave 0 of 720.
+const FEATURE_REPLY_DELAY_MS = 10;
 const PROFILE_CHUNKS = STEELSERIES_PROFILE_LENGTH / STEELSERIES_PROFILE_CHUNK_LENGTH;
 const FEATURE_REPORT_ID = 0;
 const OUTPUT_REPORT_ID = 0;
@@ -133,6 +135,7 @@ export class SteelSeriesKeyboardHidClient {
   private async featureExchange(payload: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
     await this.open();
     await this.device.sendFeatureReport(FEATURE_REPORT_ID, payload);
+    await SteelSeriesKeyboardHidClient.delay(FEATURE_REPLY_DELAY_MS);
     const reply = await this.device.receiveFeatureReport(FEATURE_REPORT_ID);
     const data = new Uint8Array(reply.buffer, reply.byteOffset, reply.byteLength);
     if (data.length < STEELSERIES_FEATURE_DATA_LENGTH) throw new Error("The SteelSeries keyboard returned a short feature reply.");

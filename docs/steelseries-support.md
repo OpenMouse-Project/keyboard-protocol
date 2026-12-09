@@ -37,8 +37,16 @@ still need a hardware test through OpenMouse.
 - Profile read on a real `0x1628` (firmware 1.19.7, Chrome WebHID on Windows):
   all 25 chunks of slot 0 read, the STM32 CRC at 12320 matched and schema read
   as 8. Replies carry a two-byte header; the earlier three-byte assumption
-  broke the CRC check. No write, lighting or OLED command has been exercised
-  through this package; those tests use a fake HID device.
+  broke the CRC check. Reading a feature reply immediately after the request
+  zeroed its first 64 bytes in 23 of 360 reads; waiting 5-10 ms gave 0 of 720,
+  so the driver waits 10 ms.
+- Live writes on the same board, checked by eye or by key feel: an 86-key
+  direct-lighting frame (`40`) and its release (`41`); a GameSense OLED image
+  (`1f 81`, row-major MSB-first, not mirrored) and its release (`1f 82`);
+  primary actuation (`38 61 44 00`) 1.3 mm to 4.0 mm and back. The stored
+  profile stayed unchanged during the live actuation change. Profile save,
+  second-layer actuation, release mode, sensitivity, Rapid Tap and the on-board
+  OLED bitmap were not exercised.
 - [SteelSeries GameSense's image specification](https://github.com/SteelSeries/gamesense-sdk)
   defines 128×40 monochrome images as row-major, MSB-first pixels. The
   community [steelclock-go direct-display implementation](https://github.com/pozitronik/steelclock-go)
