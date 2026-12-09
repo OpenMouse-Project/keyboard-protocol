@@ -170,7 +170,9 @@ export class SteelSeriesKeyboardHidClient {
       const offset = index * STEELSERIES_PROFILE_CHUNK_LENGTH;
       const request = encodeSteelseriesProfileRead(fsId, STEELSERIES_PROFILE_CHUNK_LENGTH, offset);
       const reply = await this.featureExchange(request);
-      chunks.push(reply.slice(3, 3 + STEELSERIES_PROFILE_CHUNK_LENGTH));
+      // Reply is `83 xx` then data (Chrome WebHID, 0x1628 FW 1.19.7); skip a leading report-id 0 if a transport keeps it.
+      const start = reply[0] === 0x00 && reply[1] === 0x83 ? 3 : 2;
+      chunks.push(reply.slice(start, start + STEELSERIES_PROFILE_CHUNK_LENGTH));
       if (index + 1 < PROFILE_CHUNKS) await SteelSeriesKeyboardHidClient.delay(COMMAND_GAP_MS);
     }
     const blob = new Uint8Array(STEELSERIES_PROFILE_LENGTH);

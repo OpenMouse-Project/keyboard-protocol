@@ -33,9 +33,12 @@ still need a hardware test through OpenMouse.
   arrays and five-byte on-board Rapid Tap slots (10 entries). Profile schema
   8 includes those slots, while schema 6/7 do not
   (`apex_pro_tkl_2022.lisp` lines 142-155, 230-243).
-- That external report is evidence, not a test performed by this package. No
-  SteelSeries keyboard has been exercised through this package; the tests use a
-  fake HID device and a synthetic sealed profile.
+- That external report is evidence, not a test performed by this package.
+- Profile read on a real `0x1628` (firmware 1.19.7, Chrome WebHID on Windows):
+  all 25 chunks of slot 0 read, the STM32 CRC at 12320 matched and schema read
+  as 8. Replies carry a two-byte header; the earlier three-byte assumption
+  broke the CRC check. No write, lighting or OLED command has been exercised
+  through this package; those tests use a fake HID device.
 - [SteelSeries GameSense's image specification](https://github.com/SteelSeries/gamesense-sdk)
   defines 128×40 monochrome images as row-major, MSB-first pixels. The
   community [steelclock-go direct-display implementation](https://github.com/pozitronik/steelclock-go)
@@ -53,7 +56,9 @@ therefore pass 644 data bytes to `sendFeatureReport(0, …)` and 64 data bytes t
 Firmware is polled with output `90 00`; the reply is `90 00 <ASCII version>`.
 A profile is read in 25 chunks of 500 bytes: feature
 `83 01 <fs-id> <size LE16> <offset LE32>`, answered by a feature read whose data
-starts behind a three-byte header. File id `0x80 + slot` addresses slots 0..4.
+starts behind a two-byte `83 xx` header (`xx` was `00` on chunks 0-23 and
+`ff` on the last; its meaning is not established). A transport that keeps the
+leading report-id `00` adds one more byte; the driver skips it. File id `0x80 + slot` addresses slots 0..4.
 
 ## Implemented
 
