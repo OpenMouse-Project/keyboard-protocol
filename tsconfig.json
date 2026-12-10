@@ -53,6 +53,9 @@
       "@openmouse/keyboard-protocol/arbiter": [
         "./src/arbiter/index.ts"
       ],
+      "@openmouse/keyboard-protocol/aula-f99pro": [
+        "./src/aula-f99pro/index.ts"
+      ],
       "@openmouse/keyboard-protocol/mchose": [
         "./src/mchose/index.ts"
       ],
