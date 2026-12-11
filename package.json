@@ -18,6 +18,7 @@
     "docs/redragon-support.md",
     "docs/attackshark-support.md",
     "docs/aula-support.md",
+    "docs/aula-f99pro-support.md",
     "README.md",
     "CONTRIBUTING.md"
   ],
@@ -93,6 +94,10 @@
     "./aula": {
       "types": "./dist/aula/index.d.ts",
       "import": "./dist/aula/index.js"
+    },
+    "./aula-f99pro": {
+      "types": "./dist/aula-f99pro/index.d.ts",
+      "import": "./dist/aula-f99pro/index.js"
     },
     "./holtek": {
       "types": "./dist/holtek/index.d.ts",

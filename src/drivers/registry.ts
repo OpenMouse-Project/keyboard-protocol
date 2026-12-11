@@ -13,6 +13,7 @@ import { MchoseKeyboardHidClient } from "./mchose/hid.ts";
 import { AttackSharkR82HEKeyboardHidClient } from "./attackshark/hid.ts";
 import { AttackSharkK85KeyboardHidClient } from "./attackshark/k85-hid.ts";
 import { AulaKeyboardHidClient } from "./aula/hid.ts";
+import { AulaF99ProHidClient } from "./aula-f99pro/hid.ts";
 import { HoltekKeyboardHidClient } from "./holtek/hid.ts";
 
 import { RedragonM484HidClient } from "./redragon/hid.ts";
@@ -32,6 +33,7 @@ export type SupportedClient =
   | AttackSharkR82HEKeyboardHidClient
   | AttackSharkK85KeyboardHidClient
   | AulaKeyboardHidClient
+  | AulaF99ProHidClient
   | GloriousKeyboardHidClient
   | HoltekKeyboardHidClient
   | ViaHidClient;
@@ -64,6 +66,7 @@ export const DEVICE_DRIVERS: readonly DeviceDriver[] = [
     score: () => 6,
   },
   { brand: "AULA", supports: (device) => AulaKeyboardHidClient.isSupported(device), create: (device) => new AulaKeyboardHidClient(device), score: () => 6 },
+  { brand: "AULA", supports: (device) => AulaF99ProHidClient.isSupported(device), create: (device) => new AulaF99ProHidClient(device), score: () => 6 },
   { brand: "Cosmic Byte", supports: (device) => HoltekKeyboardHidClient.isSupported(device), create: (device) => new HoltekKeyboardHidClient(device), score: () => 6 },
   // Ahead of VIA: the GMMK Eternal's stock firmware uses QMK's raw HID page.
   { brand: "Glorious", supports: (device) => GloriousKeyboardHidClient.isSupported(device), create: (device) => new GloriousKeyboardHidClient(device), score: () => 6 },

@@ -1,4 +1,8 @@
-# AULA Bytech V3 / Wireless8K keyboards
+# AULA keyboards
+
+The HERO 68 XS (8K receiver) uses the Bytech V3 / Wireless8K protocol described
+below. The F99 Pro's 2.4 GHz receiver uses a separate protocol; see
+[`aula-f99pro-support.md`](./aula-f99pro-support.md).
 
 Vendor ID **`0x372E`** (Beiying Tech 8K Wireless Receiver). Implemented from
 AULA HUB's Bytech V3 / Wireless8K protocol and verified on an **AULA HERO 68 XS**

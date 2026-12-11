@@ -56,6 +56,7 @@ filters, the driver registry, and shared status types live under
 | Attack Shark R82 HE (identity, keymap, actuation and release point) | `@openmouse/keyboard-protocol/attackshark` |
 | Attack Shark K85 (identity, keymap, actuation, release point, rapid trigger, lighting, macros and calibration) | `@openmouse/keyboard-protocol/attackshark` |
 | AULA (HERO 68 XS 8K receiver) | `@openmouse/keyboard-protocol/aula` |
+| AULA F99 Pro (2.4 GHz receiver, status and lighting) | `@openmouse/keyboard-protocol/aula-f99pro` |
 
 The Redragon M484 driver selects the Redragon K721WRB by its complete identity on the
 shared `0416:7372` vendor collection. On the verified firmware it supports per-key
