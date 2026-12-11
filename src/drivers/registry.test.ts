@@ -10,6 +10,7 @@ import { KeychronHidClient } from "./keychron/hid.ts";
 import { ArbiterKeyboardHidClient } from "./arbiter/hid.ts";
 import { AtkKeyboardHidClient } from "./atk/hid.ts";
 import { AulaKeyboardHidClient } from "./aula/hid.ts";
+import { AulaF99ProHidClient } from "./aula-f99pro/hid.ts";
 import { HoltekKeyboardHidClient } from "./holtek/hid.ts";
 import { ViaHidClient } from "./via/hid.ts";
 import { DEVICE_DRIVERS, clientSupportScore, createSupportedClient, deviceBrand } from "./registry.ts";
@@ -17,6 +18,7 @@ import {
   ARBITER_HID_FILTERS,
   ATK_HID_FILTERS,
   AULA_HID_FILTERS,
+  AULA_F99_PRO_HID_FILTERS,
   MCHOSE_HID_FILTERS,
   REDRAGON_HID_FILTERS,
   GLORIOUS_HID_FILTERS,
@@ -97,7 +99,7 @@ const LOGITECH_RECEIVER_DEVICE = (): HIDDevice =>
 test("DEVICE_DRIVERS lists one branded entry per supported protocol", () => {
   assert.deepEqual(
     DEVICE_DRIVERS.map((driver) => driver.brand),
-    ["Kochi", "Wooting", "Wuque Studio", "Razer", "Logitech", "SteelSeries", "Keychron", "Arbiter Studio", "ATK", "MCHOSE", "Redragon", "Attack Shark", "AULA", "Cosmic Byte", "Glorious", "VIA"],
+    ["Kochi", "Wooting", "Wuque Studio", "Razer", "Logitech", "SteelSeries", "Keychron", "Arbiter Studio", "ATK", "MCHOSE", "Redragon", "Attack Shark", "AULA", "AULA", "Cosmic Byte", "Glorious", "VIA"],
   );
 });
 
@@ -126,6 +128,17 @@ test("an AULA HERO 68 XS 8K receiver goes to the AULA driver instead of VIA", ()
   assert.equal(deviceBrand(createSupportedClient(aula)!), "AULA");
   const other = fakeDevice({ vendorId: 0x372e, productId: 0x9999, collections: [collection(0xff60, 0x61)] });
   assert.ok(createSupportedClient(other) instanceof ViaHidClient);
+});
+
+test("an AULA F99 Pro 2.4 GHz receiver goes to its driver", () => {
+  const receiver = fakeDevice({ vendorId: 0x3554, productId: 0xfa09, collections: [collection(0xff02, 0x0002)] });
+  assert.ok(createSupportedClient(receiver) instanceof AulaF99ProHidClient);
+  assert.deepEqual(AULA_F99_PRO_HID_FILTERS, [{
+    vendorId: 0x3554,
+    productId: 0xfa09,
+    usagePage: 0xff02,
+    usage: 0x0002,
+  }]);
 });
 
 test("createSupportedClient returns the matching driver client", () => {
@@ -257,6 +270,7 @@ test("SUPPORTED_HID_FILTERS concatenates the vendor filter sets with no duplicat
     ...MCHOSE_HID_FILTERS,
     ...ATTACK_SHARK_HID_FILTERS,
     ...AULA_HID_FILTERS,
+    ...AULA_F99_PRO_HID_FILTERS,
     ...GLORIOUS_HID_FILTERS,
     ...HOLTEK_HID_FILTERS,
     ...REDRAGON_HID_FILTERS,

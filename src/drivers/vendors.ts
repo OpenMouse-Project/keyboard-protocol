@@ -68,6 +68,12 @@ import {
   AULA_VENDOR_ID,
 } from "@openmouse/keyboard-protocol/aula";
 import {
+  AULA_F99_PRO_RECEIVER_PID,
+  AULA_F99_PRO_USAGE,
+  AULA_F99_PRO_USAGE_PAGE,
+  AULA_F99_PRO_VENDOR_ID,
+} from "@openmouse/keyboard-protocol/aula-f99pro";
+import {
   HOLTEK_CONFIG_USAGE,
   HOLTEK_CONFIG_USAGE_PAGE,
   HOLTEK_PRODUCTS,
@@ -231,6 +237,14 @@ export const AULA_HID_FILTERS: HIDDeviceFilter[] = AULA_PRODUCTS.map(({ vendorId
   usage: AULA_CONFIG_USAGE,
 }));
 
+/** AULA F99 Pro 2.4 GHz receiver configuration collection (0xFF02:0x0002). */
+export const AULA_F99_PRO_HID_FILTERS: HIDDeviceFilter[] = [{
+  vendorId: AULA_F99_PRO_VENDOR_ID,
+  productId: AULA_F99_PRO_RECEIVER_PID,
+  usagePage: AULA_F99_PRO_USAGE_PAGE,
+  usage: AULA_F99_PRO_USAGE,
+}];
+
 /**
  * Glorious boards on stock firmware, by their own ids and settings collection
  * (the Eternal's is QMK's 0xFF60:0x61 page, so it must be matched by id).
@@ -274,6 +288,7 @@ export const SUPPORTED_HID_FILTERS: HIDDeviceFilter[] = [
   ...MCHOSE_HID_FILTERS,
   ...ATTACK_SHARK_HID_FILTERS,
   ...AULA_HID_FILTERS,
+  ...AULA_F99_PRO_HID_FILTERS,
   ...GLORIOUS_HID_FILTERS,
   ...HOLTEK_HID_FILTERS,
   ...REDRAGON_HID_FILTERS,

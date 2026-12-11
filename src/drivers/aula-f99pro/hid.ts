@@ -3,10 +3,6 @@ import {
   AULA_F99_PRO_COMMAND,
   AULA_F99_PRO_LIGHTING_BRIGHTNESS_MAX,
   AULA_F99_PRO_LIGHTING_EFFECTS,
-  AULA_F99_PRO_LIGHTING_EFFECT_OFFSET,
-  AULA_F99_PRO_LIGHTING_CUSTOM_OFFSET,
-  AULA_F99_PRO_LIGHTING_CUSTOM_BRIGHTNESS_OFFSET,
-  AULA_F99_PRO_LIGHTING_TABLE_OFFSET,
   AULA_F99_PRO_LIGHTING_PAGE_SIZE,
   AULA_F99_PRO_RECEIVER_PID,
   AULA_F99_PRO_REPORT_ID,
@@ -242,17 +238,9 @@ export class AulaF99ProHidClient {
 }
 
 function lightingPageMatches(expected: Uint8Array, actual: Uint8Array): boolean {
-  const effect = expected[AULA_F99_PRO_LIGHTING_EFFECT_OFFSET]!;
-  if (
-    actual[AULA_F99_PRO_LIGHTING_EFFECT_OFFSET] !== effect
-    || actual[AULA_F99_PRO_LIGHTING_CUSTOM_OFFSET] !== expected[AULA_F99_PRO_LIGHTING_CUSTOM_OFFSET]
-  ) return false;
-  if (effect === 19) {
-    return actual[AULA_F99_PRO_LIGHTING_CUSTOM_BRIGHTNESS_OFFSET]
-      === expected[AULA_F99_PRO_LIGHTING_CUSTOM_BRIGHTNESS_OFFSET];
-  }
-  const slot = AULA_F99_PRO_LIGHTING_TABLE_OFFSET + Math.max(0, effect - 1) * 2;
-  return actual[slot] === expected[slot] && actual[slot + 1] === expected[slot + 1];
+  return expected.length === AULA_F99_PRO_LIGHTING_PAGE_SIZE
+    && actual.length === expected.length
+    && expected.every((value, index) => actual[index] === value);
 }
 
 function asError(error: unknown): Error {

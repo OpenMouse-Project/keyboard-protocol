@@ -56,8 +56,10 @@ export interface AulaF99ProLightingPatch {
 }
 
 export function decodeAulaF99ProLightingPage(page: Uint8Array): Pick<AulaF99ProState, "effect" | "custom" | "brightness" | "speed"> {
-  if (page.length < AULA_F99_PRO_LIGHTING_PAGE_SIZE) throw new RangeError("AULA F99 Pro lighting page is incomplete.");
-  if (page[page.length - 2] !== 0x5a || page[page.length - 1] !== 0xa5) {
+  if (page.length !== AULA_F99_PRO_LIGHTING_PAGE_SIZE) {
+    throw new RangeError(`AULA F99 Pro lighting page must be exactly ${AULA_F99_PRO_LIGHTING_PAGE_SIZE} bytes.`);
+  }
+  if (page[AULA_F99_PRO_LIGHTING_PAGE_SIZE - 2] !== 0x5a || page[AULA_F99_PRO_LIGHTING_PAGE_SIZE - 1] !== 0xa5) {
     throw new Error("AULA F99 Pro lighting page has an invalid marker.");
   }
   const effect = page[AULA_F99_PRO_LIGHTING_EFFECT_OFFSET]!;
