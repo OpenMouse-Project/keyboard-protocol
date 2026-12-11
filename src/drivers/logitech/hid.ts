@@ -1493,7 +1493,7 @@ export class LogitechKeyboardHidClient {
       if (chunk.length < 13) break;
     }
     for (let frame = 0; frame < (repeat ? 2 : 1); frame++) {
-      for (let offset = 0; offset < painted.length; offset += 13) {
+      for (let offset = 0; frame > 0 && offset < painted.length; offset += 13) {
         await this.writeZoneChunk(index, rgb, painted.slice(offset, offset + 13));
       }
       await this.requestMode(index, 7, [persistence, 0, 0, 0, 0, 0], true);

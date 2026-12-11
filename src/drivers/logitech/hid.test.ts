@@ -557,6 +557,7 @@ test("solid colour stops at zone ids the firmware rejects", async () => {
     .map((write) => write.params.slice(3).filter((zone) => zone !== 0));
   assert.deepEqual(chunks[0], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
   assert.deepEqual(chunks[chunks.length - 1], [14, 15, 16, 17]);
+  assert.equal(chunks.filter((chunk) => chunk[0] === 1).length, 1);
   assert.ok(device.writes.some((write) => write.featureIndex === 6 && write.functionId === 7));
   await client.close();
 });
