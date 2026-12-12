@@ -85,6 +85,8 @@ test("AULA HFD chunk framing supports 32-byte receiver and 64-byte USB transfers
   assert.equal(usbPackets[0]!.packet[8 + 55], 0x99);
 
   assert.throws(() => encodeAulaHfdChunk({ cmd: 0x10, chunkLen: 25, addr: 0, isLast: true, reportSize: 32 }), RangeError);
+  assert.throws(() => encodeAulaHfdChunk({ cmd: 0x21, chunkLen: 2, addr: 0, isLast: true, payload: new Uint8Array([0x01]), reportSize: 32 }), RangeError);
+  assert.throws(() => encodeAulaHfdTransfer({ cmd: 0x10, totalSize: 1, reportSize: 7 }), RangeError);
 });
 
 test("AULA HFD reply decoder distinguishes ACKs, 0xFA notifications, and malformed frames", () => {
@@ -110,6 +112,27 @@ test("AULA HFD reply decoder distinguishes ACKs, 0xFA notifications, and malform
   assert.equal(decodeAulaHfdReply(notifyFrame)?.kind, "notify");
   assert.equal(decodeAulaHfdReply(new Uint8Array([0x55, 0x10])), null);
   assert.equal(decodeAulaHfdReply(new Uint8Array([0x12, 0x10, 0, 0, 0, 0, 0, 0])), null);
+
+  // Out-of-order 1-byte replies must respect reply.length and not overwrite neighbors with trailing padding
+  const reply1 = new Uint8Array(32).fill(0xee);
+  reply1[0] = AULA_HFD_RX_MAGIC;
+  reply1[1] = 0x13;
+  reply1[2] = 1;
+  reply1[3] = 1;
+  reply1[4] = 0;
+  reply1[8] = 0x22;
+  const reply0 = new Uint8Array(32).fill(0xff);
+  reply0[0] = AULA_HFD_RX_MAGIC;
+  reply0[1] = 0x13;
+  reply0[2] = 1;
+  reply0[3] = 0;
+  reply0[4] = 0;
+  reply0[8] = 0x11;
+  const noOverwrite = assembleAulaHfdBlock(
+    [decodeAulaHfdReply(reply1)!, decodeAulaHfdReply(reply0)!].filter((r) => r.kind === "ack"),
+    4,
+  );
+  assert.deepEqual(Array.from(noOverwrite), [0x11, 0x22, 0, 0]);
 });
 
 test("device info, game mode, and lighting codecs preserve unknown firmware bytes and validate ranges", () => {
@@ -128,14 +151,18 @@ test("device info, game mode, and lighting codecs preserve unknown firmware byte
   assert.equal(info.batteryPercent, 85);
   assert.equal(info.charging, true);
 
-  // Hardware game mode fixture with hidden non-zero b[15] = 0x01
+  // Hardware game mode fixture with hidden non-zero b[15] = 0x01 and upper lock bits 0x80
   const gameBase = new Uint8Array(56);
+  gameBase[1] = 0x81;
   gameBase[3] = 10;
   gameBase[5] = AULA_HFD_POLLING_RATES.indexOf(8000);
   gameBase[15] = 0x01;
   gameBase[22] = 0x7a;
 
+  const pollingOnly = encodeAulaHfdGameMode({ pollingRateHz: 4000 }, gameBase);
+  assert.equal(pollingOnly[1], 0x81);
   const gameNext = encodeAulaHfdGameMode({ disableWinKey: true, pollingRateHz: 4000, topDeadzoneMm: 0.15, nkroEnabled: true }, gameBase);
+  assert.equal(gameNext[1], 0x81);
   assert.equal(gameNext[15], 0x01);
   assert.equal(gameNext[22], 0x7a);
   const decodedGame = decodeAulaHfdGameMode(gameNext);
@@ -172,7 +199,13 @@ test("device info, game mode, and lighting codecs preserve unknown firmware byte
 test("magnetic RT codec preserves axisType and validates travel bounds", () => {
   const rtBase = new Uint8Array(1024);
   rtBase[34 * 8] = 5; // W physical axisType = 5
+  rtBase[34 * 8 + 1] = 0x81; // continuousRt + unknown bit 7
   rtBase[34 * 8 + 2] = 100; // 1.00 mm
+  rtBase[34 * 8 + 4] = 10; // press RT 0.10 mm
+  rtBase[34 * 8 + 6] = 10; // release RT 0.10 mm
+
+  const actuationOnly = encodeAulaHfdMagneticRt([{ slot: 34, actuationMm: 0.35 }], rtBase);
+  assert.equal(actuationOnly[34 * 8 + 1], 0x81);
 
   const patched = encodeAulaHfdMagneticRt([
     { slot: 34, actuationMm: 0.25, rapidTriggerEnabled: true, pressRtMm: 0.05, releaseRtMm: 0.08, continuousRt: true },
@@ -180,6 +213,7 @@ test("magnetic RT codec preserves axisType and validates travel bounds", () => {
   ], rtBase);
 
   const decoded = decodeAulaHfdMagneticRt(patched);
+  assert.equal(patched[34 * 8 + 1], 0x81);
   assert.equal(decoded[34]!.axisType, 5);
   assert.equal(decoded[34]!.actuationMm, 0.25);
   assert.equal(decoded[34]!.rapidTriggerEnabled, true);
@@ -228,6 +262,37 @@ test("keymap and SOCD codecs preserve special firmware slots and cleanly toggle 
   assert.equal(decodeAulaHfdKeySlot(withRemap, 17).kind, "consumer");
   assert.equal(decodeAulaHfdKeySlot(withRemap, 81).kind, "disabled");
   assert.equal(decodeAulaHfdKeyMatrix(withRemap)[49]!.kind, "socd");
+
+  // Updating same pair or adding disjoint pair succeeds; overlapping pair rejects cleanly
+  const samePairUpdated = applyAulaHfdSocdPair(withAd, {
+    slot1: 49,
+    slot2: 51,
+    hidKey1: 0x04,
+    hidKey2: 0x07,
+    mode: AULA_HFD_SOCD_MODES.cancel,
+  });
+  assert.equal(extractAulaHfdSocdPairs(samePairUpdated)[0]!.mode, 4);
+
+  const disjointAdded = applyAulaHfdSocdPair(samePairUpdated, {
+    slot1: 34,
+    slot2: 50,
+    hidKey1: 0x1a,
+    hidKey2: 0x16,
+    mode: AULA_HFD_SOCD_MODES.lastInputPriority,
+  });
+  assert.equal(extractAulaHfdSocdPairs(disjointAdded).length, 2);
+
+  assert.throws(() => applyAulaHfdSocdPair(withAd, {
+    slot1: 49,
+    slot2: 50,
+    hidKey1: 0x04,
+    hidKey2: 0x16,
+    mode: AULA_HFD_SOCD_MODES.lastInputPriority,
+  }), RangeError);
+
+  assert.throws(() => encodeAulaHfdKeyMatrix([{ slot: 49, kind: "keyboard", hidUsage: 0x104, modMask: 0 }], mat), RangeError);
+  assert.throws(() => encodeAulaHfdKeyMatrix([{ slot: 49, kind: "consumer", usage: 0x10000 }], mat), RangeError);
+  assert.throws(() => encodeAulaHfdKeyMatrix([{ slot: 49, kind: "socd", mode: 3.5, hidKey1: 0x04, hidKey2: 0x07 }], mat), RangeError);
 
   const cleared = clearAulaHfdSocd(withRemap);
   assert.equal(extractAulaHfdSocdPairs(cleared).length, 0);

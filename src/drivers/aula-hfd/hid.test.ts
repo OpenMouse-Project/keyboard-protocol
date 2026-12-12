@@ -10,8 +10,10 @@ import {
   AULA_HFD_RECEIVER_REPORT_SIZE,
   AULA_HFD_RECEIVER_USAGE,
   AULA_HFD_RECEIVER_USAGE_PAGE,
+  AULA_HFD_REPORT_ID,
   AULA_HFD_RX_MAGIC,
   AULA_HFD_SOCD_MODES,
+  AULA_HFD_TX_MAGIC,
   AULA_HFD_USB_REPORT_SIZE,
   AULA_HFD_USB_USAGE,
   AULA_HFD_USB_USAGE_PAGE,
@@ -27,7 +29,11 @@ interface FakeHfdOptions {
   transport: "usb" | "receiver";
   injectNotifyBeforeReply?: boolean;
   ignoreGameModeWrite?: boolean;
+  ignoreLightingWrite?: boolean;
+  ignoreMagneticRtWrite?: boolean;
   dropReads?: boolean;
+  shortReadReplies?: boolean;
+  openPromise?: Promise<void>;
 }
 
 function createFakeHfdDevice(options: FakeHfdOptions) {
@@ -87,10 +93,10 @@ function createFakeHfdDevice(options: FakeHfdOptions) {
     switch (cmd) {
       case AULA_HFD_COMMAND.setGameMode: return options.ignoreGameModeWrite ? null : gameMode;
       case AULA_HFD_COMMAND.setKey: return keyMatrix;
-      case AULA_HFD_COMMAND.setLedEffect: return lighting;
+      case AULA_HFD_COMMAND.setLedEffect: return options.ignoreLightingWrite ? null : lighting;
       case AULA_HFD_COMMAND.setCustomLed: return customLed;
       case AULA_HFD_COMMAND.setFnKey: return fnMatrix;
-      case AULA_HFD_COMMAND.setMagneticRt: return magneticRt;
+      case AULA_HFD_COMMAND.setMagneticRt: return options.ignoreMagneticRtWrite ? null : magneticRt;
       default: return null;
     }
   };
@@ -111,7 +117,11 @@ function createFakeHfdDevice(options: FakeHfdOptions) {
         ? collection(AULA_HFD_RECEIVER_USAGE_PAGE, AULA_HFD_RECEIVER_USAGE)
         : collection(AULA_HFD_USB_USAGE_PAGE, AULA_HFD_USB_USAGE),
     ],
-    async open() { opened = true; device.opened = true; },
+    async open() {
+      if (options.openPromise) await options.openPromise;
+      opened = true;
+      device.opened = true;
+    },
     async close() { opened = false; device.opened = false; },
     addEventListener(type: string, listener: (event: HIDInputReportEvent) => void) {
       if (type === "inputreport") listeners.add(listener);
@@ -119,10 +129,13 @@ function createFakeHfdDevice(options: FakeHfdOptions) {
     removeEventListener(type: string, listener: (event: HIDInputReportEvent) => void) {
       if (type === "inputreport") listeners.delete(listener);
     },
-    async sendReport(_reportId: number, data: BufferSource) {
+    async sendReport(reportId: number, data: BufferSource) {
+      assert.equal(reportId, AULA_HFD_REPORT_ID);
       const tx = data instanceof Uint8Array
         ? data
         : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+      assert.equal(tx.length, reportSize);
+      assert.equal(tx[0], AULA_HFD_TX_MAGIC);
       const cmd = tx[1]!;
       const len = tx[2]!;
       const addr = tx[3]! | (tx[4]! << 8);
@@ -142,6 +155,13 @@ function createFakeHfdDevice(options: FakeHfdOptions) {
         emitReport(new Uint8Array([0xfa, 0x01, 0x5c, 0x00]));
       }
 
+      const readStore = storeForRead(cmd);
+      if (readStore && options.shortReadReplies) {
+        const shortRx = new Uint8Array([AULA_HFD_RX_MAGIC, cmd, 0, addr & 0xff, (addr >> 8) & 0xff, 0, isLast, 0]);
+        queueMicrotask(() => emitReport(shortRx));
+        return;
+      }
+
       const rx = new Uint8Array(reportSize);
       rx[0] = AULA_HFD_RX_MAGIC;
       rx[1] = cmd;
@@ -149,7 +169,6 @@ function createFakeHfdDevice(options: FakeHfdOptions) {
       rx[3] = addr & 0xff;
       rx[4] = (addr >> 8) & 0xff;
       rx[6] = isLast;
-      const readStore = storeForRead(cmd);
       if (readStore) {
         const chunkLen = Math.min(len, maxData, readStore.length - addr);
         if (chunkLen > 0) rx.set(readStore.subarray(addr, addr + chunkLen), 8);
@@ -158,7 +177,7 @@ function createFakeHfdDevice(options: FakeHfdOptions) {
     },
   } as unknown as HIDDevice;
 
-  return { device, commandLog, gameMode, magneticRt, keyMatrix, lighting };
+  return { device, commandLog, gameMode, magneticRt, keyMatrix, lighting, customLed, listeners };
 }
 
 test("AulaHfdKeyboardHidClient claims only verified MINI60HE MAX collections", () => {
@@ -241,10 +260,70 @@ test("ignores-write and silent-device failures surface clear errors", async () =
   const ignored = createFakeHfdDevice({ transport: "receiver", ignoreGameModeWrite: true });
   const client1 = new AulaHfdKeyboardHidClient(ignored.device);
   await assert.rejects(() => client1.setPollingRate(1000), /did not persist/);
+  await assert.rejects(() => client1.setGameMode({ sleepMinutes: 20 }), /did not persist/);
   await client1.close();
+
+  const ignoredLight = createFakeHfdDevice({ transport: "usb", ignoreLightingWrite: true });
+  const clientLight = new AulaHfdKeyboardHidClient(ignoredLight.device);
+  await assert.rejects(() => clientLight.setLighting({ red: 80 }), /did not persist/);
+  await assert.rejects(
+    () => clientLight.setCustomLed([{ slot: 49, red: 255, green: 0, blue: 0 }], { brightness: 6 }),
+    RangeError,
+  );
+  assert.equal(ignoredLight.commandLog.includes(AULA_HFD_COMMAND.setCustomLed), false);
+  await assert.rejects(
+    () => clientLight.setCustomLed([{ slot: 49, red: 255, green: 0, blue: 0 }], { brightness: 5 }),
+    /did not persist/,
+  );
+  await clientLight.close();
+
+  const ignoredRt = createFakeHfdDevice({ transport: "usb", ignoreMagneticRtWrite: true });
+  const clientRt = new AulaHfdKeyboardHidClient(ignoredRt.device);
+  await assert.rejects(
+    () => clientRt.setMagneticRt([{ slot: 34, rapidTriggerEnabled: true, pressRtMm: 0.1, releaseRtMm: 0.1 }]),
+    /did not persist/,
+  );
+  await clientRt.close();
+
+  const validRt = createFakeHfdDevice({ transport: "usb" });
+  const clientDupRt = new AulaHfdKeyboardHidClient(validRt.device);
+  const dupResult = await clientDupRt.setMagneticRt([
+    { slot: 34, actuationMm: 0.2 },
+    { slot: 34, actuationMm: 0.3 },
+  ]);
+  assert.equal(dupResult[34]!.actuationMm, 0.3);
+  await clientDupRt.close();
 
   const silent = createFakeHfdDevice({ transport: "receiver", dropReads: true });
   const client2 = new AulaHfdKeyboardHidClient(silent.device);
   await assert.rejects(() => client2.readStatus(), /timed out/);
+  await client2.close();
+
+  const shortReads = createFakeHfdDevice({ transport: "receiver", shortReadReplies: true });
+  const clientShort = new AulaHfdKeyboardHidClient(shortReads.device);
+  await assert.rejects(() => clientShort.readStatus(), /timed out/);
+  await clientShort.close();
+});
+
+test("open/close serialize cleanly and unknown lighting mode yields null generic lightingEffect", async () => {
+  let resolveOpen!: () => void;
+  const openPromise = new Promise<void>((resolve) => {
+    resolveOpen = resolve;
+  });
+  const pendingFake = createFakeHfdDevice({ transport: "usb", openPromise });
+  const client = new AulaHfdKeyboardHidClient(pendingFake.device);
+  const openTask = client.open();
+  const closeTask = client.close();
+  resolveOpen();
+  await Promise.all([openTask, closeTask]);
+  assert.equal(pendingFake.device.opened, false);
+  assert.equal(pendingFake.listeners.size, 0);
+
+  const customModeFake = createFakeHfdDevice({ transport: "usb" });
+  customModeFake.lighting[0] = 21;
+  const client2 = new AulaHfdKeyboardHidClient(customModeFake.device);
+  const status = await client2.readStatus();
+  assert.equal(status.lightingEffect, null);
+  assert.equal(status.aulaHfd?.lighting.mode, 21);
   await client2.close();
 });

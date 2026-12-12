@@ -61,6 +61,7 @@ function hasExpectedCollection(collections: readonly HIDCollectionInfo[], usageP
 interface PendingChunkReply {
   cmd: number;
   addr: number;
+  expectedDataLength: number;
   timer: ReturnType<typeof setTimeout>;
   resolve(reply: AulaHfdAckReply): void;
   reject(error: Error): void;
@@ -100,6 +101,10 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
   }
 
   async open(): Promise<void> {
+    return this.run(() => this.ensureOpen());
+  }
+
+  private async ensureOpen(): Promise<void> {
     this.requireProduct();
     if (!this.device.opened) await this.device.open();
     if (!this.listening) {
@@ -124,7 +129,7 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
   async readStatus(): Promise<KeyboardStatus> {
     return this.run(async () => {
       const product = this.requireProduct();
-      await this.open();
+      await this.ensureOpen();
 
       const infoRaw = await this.transferBlock(product, AULA_HFD_COMMAND.getDeviceInfo, AULA_HFD_BLOCK_SIZE.deviceInfo, null);
       const deviceInfo: AulaHfdDeviceInfo = decodeAulaHfdDeviceInfo(infoRaw);
@@ -144,7 +149,7 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
         verified: product.verified,
       };
 
-      const isCustom = lighting.mode === AULA_HFD_CUSTOM_LIGHTING_MODE;
+      const lightingEffectId = String(lighting.mode);
       return {
         brand: "AULA",
         name: product.name,
@@ -169,7 +174,9 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
           max: AULA_HFD_LIGHTING_MAX_BRIGHTNESS,
         },
         lightingEffects: AULA_HFD_LIGHTING_EFFECTS,
-        lightingEffect: !isCustom && lighting.mode >= 1 ? String(lighting.mode) : null,
+        lightingEffect: AULA_HFD_LIGHTING_EFFECTS.some((effect) => effect.id === lightingEffectId)
+          ? lightingEffectId
+          : null,
         aulaHfd: state,
         ui: {
           family: "aula-hfd",
@@ -191,20 +198,16 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
   async setGameMode(patch: AulaHfdGameModePatch): Promise<AulaHfdGameModeSettings> {
     return this.run(async () => {
       const product = this.requireProduct();
-      await this.open();
+      await this.ensureOpen();
       const base = await this.transferBlock(product, AULA_HFD_COMMAND.getGameMode, AULA_HFD_BLOCK_SIZE.gameMode, null);
       const next = encodeAulaHfdGameMode(patch, base);
+      const expected = decodeAulaHfdGameMode(next);
       await this.settle(product);
       await this.transferBlock(product, AULA_HFD_COMMAND.setGameMode, AULA_HFD_BLOCK_SIZE.gameMode, next);
       await this.settle(product);
       const confirmed = await this.transferBlock(product, AULA_HFD_COMMAND.getGameMode, AULA_HFD_BLOCK_SIZE.gameMode, null);
       const decoded = decodeAulaHfdGameMode(confirmed);
-      if (patch.pollingRateHz !== undefined && decoded.pollingRateHz !== patch.pollingRateHz) {
-        throw new Error(`AULA HFD polling rate did not persist (expected ${patch.pollingRateHz}, read ${decoded.pollingRateHz}).`);
-      }
-      if (patch.disableWinKey !== undefined && decoded.disableWinKey !== patch.disableWinKey) {
-        throw new Error("AULA HFD game-mode lock write did not persist.");
-      }
+      verifyGameModeReadBack(patch, expected, decoded);
       return decoded;
     });
   }
@@ -227,17 +230,16 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
   async setLighting(patch: AulaHfdLightingPatch): Promise<AulaHfdLightingState> {
     return this.run(async () => {
       const product = this.requireProduct();
-      await this.open();
+      await this.ensureOpen();
       const base = await this.transferBlock(product, AULA_HFD_COMMAND.getLedEffect, AULA_HFD_BLOCK_SIZE.ledEffect, null);
       const next = encodeAulaHfdLighting(patch, base);
+      const expected = decodeAulaHfdLighting(next);
       await this.settle(product);
       await this.transferBlock(product, AULA_HFD_COMMAND.setLedEffect, AULA_HFD_BLOCK_SIZE.ledEffect, next);
       await this.settle(product);
       const confirmedRaw = await this.transferBlock(product, AULA_HFD_COMMAND.getLedEffect, AULA_HFD_BLOCK_SIZE.ledEffect, null);
       const confirmed = decodeAulaHfdLighting(confirmedRaw);
-      if (patch.mode !== undefined && confirmed.mode !== patch.mode) {
-        throw new Error(`AULA HFD lighting mode did not persist (expected ${patch.mode}, read ${confirmed.mode}).`);
-      }
+      verifyLightingReadBack(patch, expected, confirmed);
       return confirmed;
     });
   }
@@ -245,7 +247,7 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
   async readCustomLed(): Promise<AulaHfdCustomLedEntry[]> {
     return this.run(async () => {
       const product = this.requireProduct();
-      await this.open();
+      await this.ensureOpen();
       const raw = await this.transferBlock(product, AULA_HFD_COMMAND.getCustomLed, AULA_HFD_BLOCK_SIZE.customLed, null);
       return decodeAulaHfdCustomLed(raw);
     });
@@ -261,27 +263,45 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
   ): Promise<AulaHfdCustomLedEntry[]> {
     return this.run(async () => {
       const product = this.requireProduct();
-      await this.open();
+      await this.ensureOpen();
       const baseCustom = await this.transferBlock(product, AULA_HFD_COMMAND.getCustomLed, AULA_HFD_BLOCK_SIZE.customLed, null);
       const nextCustom = encodeAulaHfdCustomLed(entries, baseCustom);
+      await this.settle(product);
+
+      const fullLightPatch: AulaHfdLightingPatch = { ...lightingPatch, mode: AULA_HFD_CUSTOM_LIGHTING_MODE };
+      const baseLight = await this.transferBlock(product, AULA_HFD_COMMAND.getLedEffect, AULA_HFD_BLOCK_SIZE.ledEffect, null);
+      const nextLight = encodeAulaHfdLighting(fullLightPatch, baseLight);
+      const expectedLight = decodeAulaHfdLighting(nextLight);
+
       await this.settle(product);
       await this.transferBlock(product, AULA_HFD_COMMAND.setCustomLed, AULA_HFD_BLOCK_SIZE.customLed, nextCustom);
 
       await this.delay(product.transport === "receiver" ? RECEIVER_CUSTOM_LED_COMMIT_DELAY_MS : USB_BLOCK_SETTLE_DELAY_MS);
-      const baseLight = await this.transferBlock(product, AULA_HFD_COMMAND.getLedEffect, AULA_HFD_BLOCK_SIZE.ledEffect, null);
-      const nextLight = encodeAulaHfdLighting({ ...lightingPatch, mode: AULA_HFD_CUSTOM_LIGHTING_MODE }, baseLight);
       await this.transferBlock(product, AULA_HFD_COMMAND.setLedEffect, AULA_HFD_BLOCK_SIZE.ledEffect, nextLight);
 
       await this.settle(product);
+      const confirmedLightRaw = await this.transferBlock(product, AULA_HFD_COMMAND.getLedEffect, AULA_HFD_BLOCK_SIZE.ledEffect, null);
+      verifyLightingReadBack(fullLightPatch, expectedLight, decodeAulaHfdLighting(confirmedLightRaw));
+
+      await this.settle(product);
       const confirmedRaw = await this.transferBlock(product, AULA_HFD_COMMAND.getCustomLed, AULA_HFD_BLOCK_SIZE.customLed, null);
-      return decodeAulaHfdCustomLed(confirmedRaw);
+      const confirmedCustom = decodeAulaHfdCustomLed(confirmedRaw);
+      const expectedCustom = decodeAulaHfdCustomLed(nextCustom);
+      for (const slot of new Set(entries.map((entry) => entry.slot))) {
+        const actual = confirmedCustom[slot]!;
+        const target = expectedCustom[slot]!;
+        if (actual.red !== target.red || actual.green !== target.green || actual.blue !== target.blue) {
+          throw new Error(`AULA HFD custom LED for slot ${slot} did not persist on read-back.`);
+        }
+      }
+      return confirmedCustom;
     });
   }
 
   async readMagneticRt(): Promise<AulaHfdMagneticRtEntry[]> {
     return this.run(async () => {
       const product = this.requireProduct();
-      await this.open();
+      await this.ensureOpen();
       const raw = await this.transferBlock(product, AULA_HFD_COMMAND.getMagneticRt, AULA_HFD_BLOCK_SIZE.magneticRt, null);
       return decodeAulaHfdMagneticRt(raw);
     });
@@ -290,19 +310,29 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
   async setMagneticRt(updates: readonly Partial<AulaHfdMagneticRtEntry>[]): Promise<AulaHfdMagneticRtEntry[]> {
     return this.run(async () => {
       const product = this.requireProduct();
-      await this.open();
+      await this.ensureOpen();
       const base = await this.transferBlock(product, AULA_HFD_COMMAND.getMagneticRt, AULA_HFD_BLOCK_SIZE.magneticRt, null);
       const next = encodeAulaHfdMagneticRt(updates, base);
+      const expected = decodeAulaHfdMagneticRt(next);
       await this.settle(product);
       await this.transferBlock(product, AULA_HFD_COMMAND.setMagneticRt, AULA_HFD_BLOCK_SIZE.magneticRt, next);
       await this.settle(product);
       const confirmedRaw = await this.transferBlock(product, AULA_HFD_COMMAND.getMagneticRt, AULA_HFD_BLOCK_SIZE.magneticRt, null);
       const confirmed = decodeAulaHfdMagneticRt(confirmedRaw);
-      for (const patch of updates) {
-        const entry = confirmed[patch.slot!];
-        if (!entry) continue;
-        if (patch.actuationMm !== undefined && Math.abs(entry.actuationMm - patch.actuationMm) > 0.011) {
-          throw new Error(`AULA HFD actuation for slot ${patch.slot} did not persist.`);
+      const touchedSlots = new Set(updates.map((patch) => patch.slot!));
+      for (const slot of touchedSlots) {
+        const entry = confirmed[slot];
+        const target = expected[slot];
+        if (!entry || !target) continue;
+        if (
+          Math.abs(entry.actuationMm - target.actuationMm) > 0.011
+          || entry.rapidTriggerEnabled !== target.rapidTriggerEnabled
+          || Math.abs(entry.pressRtMm - target.pressRtMm) > 0.011
+          || Math.abs(entry.releaseRtMm - target.releaseRtMm) > 0.011
+          || entry.continuousRt !== target.continuousRt
+          || entry.rampageMode !== target.rampageMode
+        ) {
+          throw new Error(`AULA HFD magnetic RT settings for slot ${slot} did not persist.`);
         }
       }
       return confirmed;
@@ -312,7 +342,7 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
   async readKeyMatrix(layer: "main" | "fn" = "main"): Promise<AulaHfdKeyBinding[]> {
     return this.run(async () => {
       const product = this.requireProduct();
-      await this.open();
+      await this.ensureOpen();
       const cmd = layer === "fn" ? AULA_HFD_COMMAND.getFnKey : AULA_HFD_COMMAND.getKey;
       const raw = await this.transferBlock(product, cmd, AULA_HFD_BLOCK_SIZE.keyMatrix, null);
       return decodeAulaHfdKeyMatrix(raw);
@@ -322,7 +352,7 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
   async setKeyMatrix(bindings: readonly AulaHfdKeyBinding[], layer: "main" | "fn" = "main"): Promise<AulaHfdKeyBinding[]> {
     return this.run(async () => {
       const product = this.requireProduct();
-      await this.open();
+      await this.ensureOpen();
       const readCmd = layer === "fn" ? AULA_HFD_COMMAND.getFnKey : AULA_HFD_COMMAND.getKey;
       const writeCmd = layer === "fn" ? AULA_HFD_COMMAND.setFnKey : AULA_HFD_COMMAND.setKey;
       const base = await this.transferBlock(product, readCmd, AULA_HFD_BLOCK_SIZE.keyMatrix, null);
@@ -341,7 +371,7 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
   async setSocdPair(pair: AulaHfdSocdPair): Promise<AulaHfdKeyBinding[]> {
     return this.run(async () => {
       const product = this.requireProduct();
-      await this.open();
+      await this.ensureOpen();
       const base = await this.transferBlock(product, AULA_HFD_COMMAND.getKey, AULA_HFD_BLOCK_SIZE.keyMatrix, null);
       const next = applyAulaHfdSocdPair(base, pair);
       await this.settle(product);
@@ -358,7 +388,7 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
   async clearSocd(): Promise<AulaHfdKeyBinding[]> {
     return this.run(async () => {
       const product = this.requireProduct();
-      await this.open();
+      await this.ensureOpen();
       const base = await this.transferBlock(product, AULA_HFD_COMMAND.getKey, AULA_HFD_BLOCK_SIZE.keyMatrix, null);
       const next = clearAulaHfdSocd(base);
       await this.settle(product);
@@ -387,9 +417,11 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
       let reply: AulaHfdAckReply | null = null;
       let lastError: Error | null = null;
 
+      const expectedDataLength = txData === null ? chunk.length : 0;
+
       for (let attempt = 0; attempt <= CHUNK_MAX_RETRIES; attempt += 1) {
         try {
-          reply = await this.sendChunkAndAwaitReply(cmd, chunk.addr, chunk.packet);
+          reply = await this.sendChunkAndAwaitReply(cmd, chunk.addr, chunk.packet, expectedDataLength);
           break;
         } catch (error) {
           lastError = error instanceof Error ? error : new Error(String(error));
@@ -416,6 +448,7 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
     cmd: number,
     addr: number,
     packet: Uint8Array<ArrayBuffer>,
+    expectedDataLength: number,
   ): Promise<AulaHfdAckReply> {
     if (this.pendingChunk) {
       return Promise.reject(new Error("An AULA HFD chunk transfer is already in progress."));
@@ -424,6 +457,7 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
       const pending: PendingChunkReply = {
         cmd,
         addr,
+        expectedDataLength,
         timer: setTimeout(
           () => this.failPendingChunk(pending, new Error(`AULA HFD command 0x${cmd.toString(16)} addr ${addr} timed out.`)),
           CHUNK_TIMEOUT_MS,
@@ -445,6 +479,9 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
 
     const pending = this.pendingChunk;
     if (!pending || reply.cmd !== pending.cmd || reply.addr !== pending.addr) return;
+    if (pending.expectedDataLength > 0 && (reply.data.length < pending.expectedDataLength || reply.length < pending.expectedDataLength)) {
+      return;
+    }
     this.pendingChunk = null;
     clearTimeout(pending.timer);
     pending.resolve(reply);
@@ -469,6 +506,72 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
     const result = this.queue.then(task, task);
     this.queue = result.then(() => undefined, () => undefined);
     return result;
+  }
+}
+
+function verifyGameModeReadBack(
+  patch: AulaHfdGameModePatch,
+  expected: AulaHfdGameModeSettings,
+  actual: AulaHfdGameModeSettings,
+): void {
+  if (patch.pollingRateHz !== undefined && actual.pollingRateHz !== expected.pollingRateHz) {
+    throw new Error(`AULA HFD polling rate did not persist (expected ${expected.pollingRateHz}, read ${actual.pollingRateHz}).`);
+  }
+  if (
+    (patch.disableWinKey !== undefined && actual.disableWinKey !== expected.disableWinKey)
+    || (patch.disableAltTab !== undefined && actual.disableAltTab !== expected.disableAltTab)
+    || (patch.disableAltF4 !== undefined && actual.disableAltF4 !== expected.disableAltF4)
+  ) {
+    throw new Error("AULA HFD game-mode lock write did not persist.");
+  }
+  if (patch.sleepMinutes !== undefined && actual.sleepMinutes !== expected.sleepMinutes) {
+    throw new Error(`AULA HFD sleep timeout did not persist (expected ${expected.sleepMinutes}, read ${actual.sleepMinutes}).`);
+  }
+  if (patch.systemMode !== undefined && actual.systemMode !== expected.systemMode) {
+    throw new Error(`AULA HFD system mode did not persist (expected ${expected.systemMode}, read ${actual.systemMode}).`);
+  }
+  if (
+    (patch.topDeadzoneMm !== undefined && Math.abs(actual.topDeadzoneMm - expected.topDeadzoneMm) > 0.001)
+    || (patch.bottomDeadzoneMm !== undefined && Math.abs(actual.bottomDeadzoneMm - expected.bottomDeadzoneMm) > 0.001)
+  ) {
+    throw new Error("AULA HFD deadzone write did not persist.");
+  }
+  if (
+    (patch.stabilityMode !== undefined && actual.stabilityMode !== expected.stabilityMode)
+    || (patch.autoCalibration !== undefined && actual.autoCalibration !== expected.autoCalibration)
+    || (patch.nkroEnabled !== undefined && actual.nkroEnabled !== expected.nkroEnabled)
+  ) {
+    throw new Error("AULA HFD game-mode flags did not persist.");
+  }
+}
+
+function verifyLightingReadBack(
+  patch: AulaHfdLightingPatch,
+  expected: AulaHfdLightingState,
+  actual: AulaHfdLightingState,
+): void {
+  if (patch.mode !== undefined && actual.mode !== expected.mode) {
+    throw new Error(`AULA HFD lighting mode did not persist (expected ${expected.mode}, read ${actual.mode}).`);
+  }
+  if (
+    (patch.red !== undefined && actual.red !== expected.red)
+    || (patch.green !== undefined && actual.green !== expected.green)
+    || (patch.blue !== undefined && actual.blue !== expected.blue)
+    || (patch.secondaryRed !== undefined && actual.secondaryRed !== expected.secondaryRed)
+    || (patch.secondaryGreen !== undefined && actual.secondaryGreen !== expected.secondaryGreen)
+    || (patch.secondaryBlue !== undefined && actual.secondaryBlue !== expected.secondaryBlue)
+    || (patch.randomColor !== undefined && actual.randomColor !== expected.randomColor)
+  ) {
+    throw new Error("AULA HFD lighting color write did not persist.");
+  }
+  if (patch.brightness !== undefined && actual.brightness !== expected.brightness) {
+    throw new Error(`AULA HFD brightness did not persist (expected ${expected.brightness}, read ${actual.brightness}).`);
+  }
+  if (patch.speed !== undefined && actual.speed !== expected.speed) {
+    throw new Error(`AULA HFD lighting speed did not persist (expected ${expected.speed}, read ${actual.speed}).`);
+  }
+  if (patch.direction !== undefined && actual.direction !== expected.direction) {
+    throw new Error(`AULA HFD lighting direction did not persist (expected ${expected.direction}, read ${actual.direction}).`);
   }
 }
 

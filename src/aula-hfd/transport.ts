@@ -88,6 +88,12 @@ export interface AulaHfdNotifyReply {
 
 export type AulaHfdReply = AulaHfdAckReply | AulaHfdNotifyReply;
 
+function assertReportSize(reportSize: number): void {
+  if (reportSize !== AULA_HFD_RECEIVER_REPORT_SIZE && reportSize !== AULA_HFD_USB_REPORT_SIZE) {
+    throw new RangeError(`AULA HFD report size must be ${AULA_HFD_RECEIVER_REPORT_SIZE} or ${AULA_HFD_USB_REPORT_SIZE}.`);
+  }
+}
+
 export function reportSizeForTransport(transport: AulaHfdTransportKind): number {
   return transport === "receiver" ? AULA_HFD_RECEIVER_REPORT_SIZE : AULA_HFD_USB_REPORT_SIZE;
 }
@@ -101,15 +107,16 @@ export function encodeAulaHfdChunk(options: {
   reportSize?: number;
 }): Uint8Array<ArrayBuffer> {
   const reportSize = options.reportSize ?? AULA_HFD_USB_REPORT_SIZE;
-  if (reportSize !== AULA_HFD_RECEIVER_REPORT_SIZE && reportSize !== AULA_HFD_USB_REPORT_SIZE) {
-    throw new RangeError(`AULA HFD report size must be ${AULA_HFD_RECEIVER_REPORT_SIZE} or ${AULA_HFD_USB_REPORT_SIZE}.`);
-  }
+  assertReportSize(reportSize);
   const maxChunkData = reportSize - AULA_HFD_HEADER_SIZE;
   if (!Number.isInteger(options.chunkLen) || options.chunkLen < 0 || options.chunkLen > maxChunkData) {
     throw new RangeError(`AULA HFD chunk length ${options.chunkLen} out of range (0..${maxChunkData}).`);
   }
   if (!Number.isInteger(options.addr) || options.addr < 0 || options.addr > 0xffff) {
     throw new RangeError(`AULA HFD chunk address ${options.addr} out of range (0..65535).`);
+  }
+  if (options.payload && options.payload.length < options.chunkLen) {
+    throw new RangeError(`AULA HFD chunk payload too short (${options.payload.length} < ${options.chunkLen}).`);
   }
 
   const packet = new Uint8Array(reportSize);
@@ -123,8 +130,7 @@ export function encodeAulaHfdChunk(options: {
   packet[7] = 0x00;
 
   if (options.payload) {
-    const copyLen = Math.min(options.chunkLen, options.payload.length, maxChunkData);
-    packet.set(options.payload.subarray(0, copyLen), AULA_HFD_HEADER_SIZE);
+    packet.set(options.payload.subarray(0, options.chunkLen), AULA_HFD_HEADER_SIZE);
   }
   return packet;
 }
@@ -137,6 +143,7 @@ export function encodeAulaHfdTransfer(options: {
   addrStart?: number;
 }): AulaHfdChunkPacket[] {
   const reportSize = options.reportSize ?? AULA_HFD_USB_REPORT_SIZE;
+  assertReportSize(reportSize);
   const maxChunkData = reportSize - AULA_HFD_HEADER_SIZE;
   if (!Number.isInteger(options.totalSize) || options.totalSize <= 0) {
     throw new RangeError(`AULA HFD block size must be positive (got ${options.totalSize}).`);
@@ -203,7 +210,8 @@ export function assembleAulaHfdBlock(replies: readonly AulaHfdAckReply[], totalS
   for (const reply of replies) {
     if (reply.addr < 0 || reply.addr >= totalSize) continue;
     const remaining = totalSize - reply.addr;
-    const chunkLen = Math.min(reply.data.length, remaining);
+    const chunkLen = Math.min(reply.length, reply.data.length, remaining);
+    if (chunkLen <= 0) continue;
     output.set(reply.data.subarray(0, chunkLen), reply.addr);
   }
   return output;

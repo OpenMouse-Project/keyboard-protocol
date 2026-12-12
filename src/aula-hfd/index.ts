@@ -220,7 +220,8 @@ export function encodeAulaHfdGameMode(patch: AulaHfdGameModePatch, baseBlock56?:
   const disableWinKey = patch.disableWinKey ?? current.disableWinKey;
   const disableAltTab = patch.disableAltTab ?? current.disableAltTab;
   const disableAltF4 = patch.disableAltF4 ?? current.disableAltF4;
-  out[1] = (disableWinKey ? 0x01 : 0) | (disableAltTab ? 0x02 : 0) | (disableAltF4 ? 0x04 : 0);
+  const preservedLockBits = out[1]! & ~0x07;
+  out[1] = preservedLockBits | (disableWinKey ? 0x01 : 0) | (disableAltTab ? 0x02 : 0) | (disableAltF4 ? 0x04 : 0);
 
   if (patch.sleepMinutes !== undefined) {
     if (!Number.isInteger(patch.sleepMinutes) || patch.sleepMinutes < 0 || patch.sleepMinutes > 30) {
@@ -344,6 +345,13 @@ export function decodeAulaHfdLighting(block: Uint8Array): AulaHfdLightingState {
 function assertByte(value: number, label: string): number {
   if (!Number.isInteger(value) || value < 0 || value > 255) {
     throw new RangeError(`AULA HFD ${label} must be 0..255 (got ${value}).`);
+  }
+  return value;
+}
+
+function assertUint16(value: number, label: string): number {
+  if (!Number.isInteger(value) || value < 0 || value > 0xffff) {
+    throw new RangeError(`AULA HFD ${label} must be 0..65535 (got ${value}).`);
   }
   return value;
 }
@@ -523,7 +531,7 @@ export function encodeAulaHfdMagneticRt(
     const rtOn = patch.rapidTriggerEnabled ?? existing.rapidTriggerEnabled;
     let pressRaw = 0;
     let relRaw = 0;
-    let flags = 0;
+    let flags = out[off + 1]! & ~0x03;
     if (rtOn) {
       const pressRtMm = patch.pressRtMm ?? (existing.pressRtMm >= 0.02 ? existing.pressRtMm : 0.1);
       const releaseRtMm = patch.releaseRtMm ?? (existing.releaseRtMm >= 0.02 ? existing.releaseRtMm : 0.1);
@@ -655,37 +663,39 @@ export function encodeAulaHfdKeyMatrix(
         break;
       case "keyboard":
         out[off] = 0x02;
-        out[off + 1] = b.modMask & 0xff;
-        out[off + 2] = b.hidUsage & 0xff;
+        out[off + 1] = assertByte(b.modMask, "modMask");
+        out[off + 2] = assertByte(b.hidUsage, "hidUsage");
         out[off + 3] = 0x00;
         break;
-      case "consumer":
+      case "consumer": {
+        const usage = assertUint16(b.usage, "consumer usage");
         out[off] = 0x03;
-        out[off + 1] = b.usage & 0xff;
-        out[off + 2] = (b.usage >> 8) & 0xff;
+        out[off + 1] = usage & 0xff;
+        out[off + 2] = (usage >> 8) & 0xff;
         out[off + 3] = 0x00;
         break;
+      }
       case "mouse":
         out[off] = 0x01;
-        out[off + 1] = b.param1 & 0xff;
-        out[off + 2] = b.buttonMask & 0xff;
+        out[off + 1] = assertByte(b.param1, "mouse param1");
+        out[off + 2] = assertByte(b.buttonMask, "mouse buttonMask");
         out[off + 3] = 0x00;
         break;
       case "socd":
-        if (b.mode < 1 || b.mode > 4) {
+        if (!Number.isInteger(b.mode) || b.mode < 1 || b.mode > 4) {
           throw new RangeError(`AULA HFD SOCD mode ${b.mode} out of range (1..4).`);
         }
         out[off] = 0x0b;
-        out[off + 1] = b.mode & 0xff;
-        out[off + 2] = b.hidKey1 & 0xff;
-        out[off + 3] = b.hidKey2 & 0xff;
+        out[off + 1] = b.mode;
+        out[off + 2] = assertByte(b.hidKey1, "SOCD hidKey1");
+        out[off + 3] = assertByte(b.hidKey2, "SOCD hidKey2");
         break;
       case "func":
       case "raw":
-        out[off] = b.pageType & 0xff;
-        out[off + 1] = b.param1 & 0xff;
-        out[off + 2] = b.param2 & 0xff;
-        out[off + 3] = b.param3 & 0xff;
+        out[off] = assertByte(b.pageType, "pageType");
+        out[off + 1] = assertByte(b.param1, "param1");
+        out[off + 2] = assertByte(b.param2, "param2");
+        out[off + 3] = assertByte(b.param3, "param3");
         break;
     }
   }
@@ -721,6 +731,20 @@ export function extractAulaHfdSocdPairs(block512: Uint8Array): AulaHfdSocdPair[]
 export function applyAulaHfdSocdPair(baseBlock512: Uint8Array, pair: AulaHfdSocdPair): Uint8Array {
   if (pair.slot1 === pair.slot2 || pair.slot1 < 0 || pair.slot1 >= 128 || pair.slot2 < 0 || pair.slot2 >= 128) {
     throw new RangeError("AULA HFD SOCD pair requires two distinct valid key slots (0..127).");
+  }
+  for (const existing of extractAulaHfdSocdPairs(baseBlock512)) {
+    const overlapsSlot = existing.slot1 === pair.slot1
+      || existing.slot1 === pair.slot2
+      || existing.slot2 === pair.slot1
+      || existing.slot2 === pair.slot2;
+    if (!overlapsSlot || existing.slot2 === -1) continue;
+    const samePair = (existing.slot1 === pair.slot1 && existing.slot2 === pair.slot2)
+      || (existing.slot1 === pair.slot2 && existing.slot2 === pair.slot1);
+    if (!samePair) {
+      throw new RangeError(
+        `AULA HFD SOCD slot ${existing.slot1}/${existing.slot2} is already paired with another key; clear SOCD before reassigning.`,
+      );
+    }
   }
   return encodeAulaHfdKeyMatrix(
     [
