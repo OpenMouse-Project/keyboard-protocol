@@ -11,6 +11,7 @@ import { ArbiterKeyboardHidClient } from "./arbiter/hid.ts";
 import { AtkKeyboardHidClient } from "./atk/hid.ts";
 import { AulaKeyboardHidClient } from "./aula/hid.ts";
 import { AulaF99ProHidClient } from "./aula-f99pro/hid.ts";
+import { AulaHfdKeyboardHidClient } from "./aula-hfd/hid.ts";
 import { HoltekKeyboardHidClient } from "./holtek/hid.ts";
 import { ViaHidClient } from "./via/hid.ts";
 import { DEVICE_DRIVERS, clientSupportScore, createSupportedClient, deviceBrand } from "./registry.ts";
@@ -19,6 +20,7 @@ import {
   ATK_HID_FILTERS,
   AULA_HID_FILTERS,
   AULA_F99_PRO_HID_FILTERS,
+  AULA_HFD_HID_FILTERS,
   MCHOSE_HID_FILTERS,
   REDRAGON_HID_FILTERS,
   GLORIOUS_HID_FILTERS,
@@ -99,7 +101,7 @@ const LOGITECH_RECEIVER_DEVICE = (): HIDDevice =>
 test("DEVICE_DRIVERS lists one branded entry per supported protocol", () => {
   assert.deepEqual(
     DEVICE_DRIVERS.map((driver) => driver.brand),
-    ["Kochi", "Wooting", "Wuque Studio", "Razer", "Logitech", "SteelSeries", "Keychron", "Arbiter Studio", "ATK", "MCHOSE", "Redragon", "Attack Shark", "AULA", "AULA", "Cosmic Byte", "Glorious", "VIA"],
+    ["Kochi", "Wooting", "Wuque Studio", "Razer", "Logitech", "SteelSeries", "Keychron", "Arbiter Studio", "ATK", "MCHOSE", "Redragon", "Attack Shark", "AULA", "AULA", "AULA", "Cosmic Byte", "Glorious", "VIA"],
   );
 });
 
@@ -139,6 +141,18 @@ test("an AULA F99 Pro 2.4 GHz receiver goes to its driver", () => {
     usagePage: 0xff02,
     usage: 0x0002,
   }]);
+});
+
+test("an AULA MINI60HE MAX (HFD) routes to AulaHfdKeyboardHidClient over USB and 2.4 GHz receiver", () => {
+  const usb = fakeDevice({ vendorId: 0x0c45, productId: 0x80a1, collections: [collection(0xff68, 0x0061)] });
+  assert.ok(createSupportedClient(usb) instanceof AulaHfdKeyboardHidClient);
+  assert.equal(deviceBrand(createSupportedClient(usb)!), "AULA");
+
+  const receiver = fakeDevice({ vendorId: 0x0c45, productId: 0xfefc, collections: [collection(0xff80, 0x0001)] });
+  assert.ok(createSupportedClient(receiver) instanceof AulaHfdKeyboardHidClient);
+  assert.equal(deviceBrand(createSupportedClient(receiver)!), "AULA");
+
+  assert.equal(AULA_HFD_HID_FILTERS.length, 2);
 });
 
 test("createSupportedClient returns the matching driver client", () => {
@@ -271,6 +285,7 @@ test("SUPPORTED_HID_FILTERS concatenates the vendor filter sets with no duplicat
     ...ATTACK_SHARK_HID_FILTERS,
     ...AULA_HID_FILTERS,
     ...AULA_F99_PRO_HID_FILTERS,
+    ...AULA_HFD_HID_FILTERS,
     ...GLORIOUS_HID_FILTERS,
     ...HOLTEK_HID_FILTERS,
     ...REDRAGON_HID_FILTERS,

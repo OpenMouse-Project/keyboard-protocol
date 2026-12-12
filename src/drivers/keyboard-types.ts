@@ -43,6 +43,7 @@ import type { MchoseKeyboardState } from "@openmouse/keyboard-protocol/mchose";
 import type { GloriousModel } from "@openmouse/keyboard-protocol/glorious";
 import type { AulaKeyboardState } from "@openmouse/keyboard-protocol/aula";
 import type { AulaF99ProState } from "@openmouse/keyboard-protocol/aula-f99pro";
+import type { AulaHfdKeyboardState } from "@openmouse/keyboard-protocol/aula-hfd";
 
 import type { M484Configuration, M484Identification } from "../redragon/index.ts";
 
@@ -302,4 +303,6 @@ export interface KeyboardStatus {
   aula?: AulaKeyboardState | null;
   /** AULA F99 Pro status from its 2.4 GHz receiver. */
   aulaF99Pro?: AulaF99ProState | null;
+  /** AULA / SONiX HFD magnetic keyboard state (MINI60HE MAX). */
+  aulaHfd?: AulaHfdKeyboardState | null;
 }

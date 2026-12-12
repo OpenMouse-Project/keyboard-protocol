@@ -74,6 +74,10 @@ import {
   AULA_F99_PRO_VENDOR_ID,
 } from "@openmouse/keyboard-protocol/aula-f99pro";
 import {
+  AULA_HFD_PRODUCTS,
+  AULA_HFD_VENDOR_ID,
+} from "@openmouse/keyboard-protocol/aula-hfd";
+import {
   HOLTEK_CONFIG_USAGE,
   HOLTEK_CONFIG_USAGE_PAGE,
   HOLTEK_PRODUCTS,
@@ -93,6 +97,7 @@ export const VENDOR_ID = {
   arbiterAlt: ARBITER_VENDOR_ID_ALT,
   mchose: MCHOSE_KEYBOARD_VENDOR_ID,
   aula: AULA_VENDOR_ID,
+  aulaHfd: AULA_HFD_VENDOR_ID,
   holtek: HOLTEK_VENDOR_ID,
 } as const;
 
@@ -246,6 +251,18 @@ export const AULA_F99_PRO_HID_FILTERS: HIDDeviceFilter[] = [{
 }];
 
 /**
+ * AULA / SONiX HFD (`0xAA`/`0x55`) keyboards expose 64-byte config reports on
+ * `0xFF68:0x0061` over USB wired and 32-byte config reports on `0xFF80:0x0001`
+ * over their 2.4 GHz receiver.
+ */
+export const AULA_HFD_HID_FILTERS: HIDDeviceFilter[] = AULA_HFD_PRODUCTS.map(({ vendorId, productId, usagePage, usage }) => ({
+  vendorId,
+  productId,
+  usagePage,
+  usage,
+}));
+
+/**
  * Glorious boards on stock firmware, by their own ids and settings collection
  * (the Eternal's is QMK's 0xFF60:0x61 page, so it must be matched by id).
  */
@@ -289,6 +306,7 @@ export const SUPPORTED_HID_FILTERS: HIDDeviceFilter[] = [
   ...ATTACK_SHARK_HID_FILTERS,
   ...AULA_HID_FILTERS,
   ...AULA_F99_PRO_HID_FILTERS,
+  ...AULA_HFD_HID_FILTERS,
   ...GLORIOUS_HID_FILTERS,
   ...HOLTEK_HID_FILTERS,
   ...REDRAGON_HID_FILTERS,
