@@ -40,25 +40,22 @@ filters, the driver registry, and shared status types live under
 
 | Brand | Import |
 | --- | --- |
-| Wooting | `@openmouse/keyboard-protocol/wooting` |
-| Wuque Studio | `@openmouse/keyboard-protocol/wuque` |
-| Kochi Hummingbird 68 | `@openmouse/keyboard-protocol/kochi` |
-| Razer | `@openmouse/keyboard-protocol/razer` |
-| Logitech | `@openmouse/keyboard-protocol/logitech` |
-| SteelSeries | `@openmouse/keyboard-protocol/steelseries` |
-| Keychron (Hall-effect) | `@openmouse/keyboard-protocol/keychron` |
 | Arbiter Studio | `@openmouse/keyboard-protocol/arbiter` |
 | ATK (Hall-effect and RS series) | `@openmouse/keyboard-protocol/atk` |
-| Redragon K721WRB (M484) | `@openmouse/keyboard-protocol/redragon` |
-| Glorious (stock firmware) | `@openmouse/keyboard-protocol/glorious` |
-| VIA (QMK/VIA firmware, any vendor) | `@openmouse/keyboard-protocol/via` |
-| MCHOSE | `@openmouse/keyboard-protocol/mchose` |
 | Attack Shark (R82 HE, K85) | `@openmouse/keyboard-protocol/attackshark` |
 | AULA (HERO 68 XS, F99 Pro, MINI60HE MAX) | `@openmouse/keyboard-protocol/aula` |
+| Glorious (stock firmware) | `@openmouse/keyboard-protocol/glorious` |
 | Holtek (Cosmic Byte Artemis) | `@openmouse/keyboard-protocol/holtek` |
-
-`@openmouse/keyboard-protocol/aula-f99pro` and `/aula-hfd` remain as aliases of
-`/aula`.
+| Keychron (Hall-effect) | `@openmouse/keyboard-protocol/keychron` |
+| Kochi Hummingbird 68 | `@openmouse/keyboard-protocol/kochi` |
+| Logitech | `@openmouse/keyboard-protocol/logitech` |
+| MCHOSE | `@openmouse/keyboard-protocol/mchose` |
+| Razer | `@openmouse/keyboard-protocol/razer` |
+| Redragon K721WRB (M484) | `@openmouse/keyboard-protocol/redragon` |
+| SteelSeries | `@openmouse/keyboard-protocol/steelseries` |
+| VIA (QMK/VIA firmware, any vendor) | `@openmouse/keyboard-protocol/via` |
+| Wooting | `@openmouse/keyboard-protocol/wooting` |
+| Wuque Studio | `@openmouse/keyboard-protocol/wuque` |
 
 An exported protocol means OpenMouse implements that wire format. It does not
 claim every keyboard from that brand works. When a catalog provides a
@@ -66,68 +63,6 @@ claim every keyboard from that brand works. When a catalog provides a
 recognition.
 
 ## Brand notes
-
-### Wooting
-
-Discovery covers the Standard and ARM configuration collections and the model
-families cataloged by Wootility 5.4.2. Only the 60HE+ protocol has prior
-hardware captures in this repository; the [Wooting ledger](docs/wooting-support.md)
-tracks the remaining configuration and device validation work.
-
-### Wuque Studio
-
-Wuque boards (`0x1CA6`, `0x36B5`) speak a 64-byte command protocol on usage
-page `0xFFB0`, reverse-engineered from the vendor web configurator and
-validated against a BABAO60 HE (`0x1CA6:0x1B10`, firmware protocol 1.2.1.0):
-identity, key layout and keycodes, per-key travel and rapid trigger, lighting,
-macros, advanced keys and global settings. The driver reads all of it and sends
-only the safe write subset. It never issues factory reset, firmware, voice,
-haptics, displayer or high-polling-rate commands.
-
-Tested through the OpenMouse UI on that BABAO60 HE: actuation travel, polling
-rate, rapid trigger press and release, and press and release dead zones work,
-including slider dragging and applying trigger settings to several selected
-keys. Key mapping, macros and lighting still need work; their codecs and driver
-APIs do not mean those flows are finished or validated.
-
-### Kochi Hummingbird 68
-
-The Hummingbird 68 (`1CA2:0901`) supports reading and changing Windows/Mac mode
-on its `FFA0:1` USB configuration collection. Both directions and the mode
-read-back were exercised on hardware on macOS. This is not full keyboard
-configuration support; see [the evidence and limitations](docs/kochi-hb68.md).
-
-### Razer, Logitech and SteelSeries
-
-These three drivers are implemented from vendor-shipped or public protocol
-sources, not from hardware exercised through this package. Every catalog entry
-is `verified: false` until that changes. Further feature work on them is paused;
-the ledgers list unsupported flows and hardware-validation gaps.
-
-- **Razer** (`0x1532`): 90-byte control reports. Identity, polling rate and
-  brightness read with write/read-back; RGB matrix effects, model-gated custom
-  RGB rows and standard/analog key bindings. Game-mode LED state has read-back;
-  binding get-direction commands remain unverified on hardware. See
-  [the Razer ledger](docs/razer-support.md).
-- **Logitech** (`0x046D`): HID++ 2.0 identity, battery, polling rate,
-  brightness, receiver pairing-slot discovery, `0x1B08` analog switches,
-  `0x8081` solid per-key lighting, `0x8071` effects, `0x8070` legacy zone
-  effects with RAM read-back, and `0x1B04` remapping. Per-key FKC analog tags
-  remain open. See [the Logitech ledger](docs/logitech-support.md).
-- **SteelSeries** (`0x1038`): wired Apex Pro TKL (`0x1628`, `0x1642`) on-board
-  profile read/write, per-key actuation, rapid trigger/Key Guard, sensitivity,
-  Rapid Tap, direct per-key lighting and profile persistence. The `0x1628`
-  additionally has schema-gated second-layer actuation, Rapid Tap pairs and
-  profile/direct OLED frames. `saveProfile()` verifies the read-back. See
-  [the SteelSeries ledger](docs/steelseries-support.md).
-
-### Keychron
-
-Keychron's Hall-effect (HE/TMR) boards share the `KC_HE` command group (`0xA9`)
-on the VIA raw-HID collection. It is implemented from Keychron Launcher and has
-not been run on a physical board yet. Non-HE QMK boards such as the K3 Max use
-the VIA driver. See [the Keychron ledger](docs/keychron-support.md) and
-[the K3 Max notes](docs/keychron-k3-max-support.md).
 
 ### Arbiter Studio
 
@@ -153,62 +88,6 @@ travel, rapid trigger and advanced keys. QMK-based boards that only carry ATK
 branding (the Hex80 collaboration) are not catalogued and stay on the VIA
 driver. See [the ATK ledger](docs/atk-support.md).
 
-### Redragon K721WRB (M484)
-
-The driver selects the K721WRB by its complete identity on the shared
-`0416:7372` vendor collection. On the verified firmware it supports per-key
-actuation and Rapid Trigger, lighting, polling rate and anti-shake with
-read-back; managed base/Fn keymaps with key disabling, mouse buttons and wheel
-outputs, media-mode rotary remapping, macros and DKS/MT/TGL assignments on both
-layers; live travel, native all-key calibration and raw Hall telemetry.
-
-Keymap, macro and advanced assignment images are host-managed because no
-onboard read-back was identified. Consecutive full-image replacement, including
-macro removal and reuse, was verified on hardware through OpenMouse. No onboard
-profile switching was identified. RS, RKRT, PRCS, switch selection and
-configurable dead zones are unsupported on the reference firmware. See the
-[M484 protocol notes](docs/redragon-support.md).
-
-### Glorious
-
-GMMK Pro, GMMK 2 (65% and 96%), GMMK 3 / 3 Pro (wired, and the Pro Wireless by
-cable), GMMK 3 HE / Pro HE, GMMK Numpad, GMBK 75% and GMMK Eternal 96 on their
-stock Glorious CORE firmware. Ported from
-[Wheelguard](https://github.com/djshiye/wheelguard) (MIT), which decoded the
-frames by reading Glorious CORE; nothing is verified on hardware yet. The boards
-can't report their settings, so the driver only sends: polling rate, debounce,
-lights-off timer, profile and layer, key assignments, macros and (HE) actuation
-and rapid trigger. A board flashed with QMK is left to the VIA driver. See
-[the Glorious ledger](docs/glorious-support.md).
-
-### VIA
-
-The VIA driver matches the raw-HID collection (`0xFF60:0x61`) on any board and
-covers keymaps, keycode names, encoders, macros and custom-menu lighting. Layout
-and menu meaning come from a VIA definition parsed with `parseViaDefinition`.
-It has been exercised on one board (Anvil Native, VIA protocol 11); see
-[the VIA ledger](docs/via-support.md).
-
-### MCHOSE
-
-The Ace 68 Air III (`0x41E4:0x2132`) speaks a 64-byte command protocol on its
-USB interface 1 collection (usage page `0x0001`, usage 0), reverse-engineered
-from the vendor's M HUB web configurator. It covers identity, profiles and their
-names, polling, keyboard settings, per-key travel and rapid trigger, keymaps on
-all four layers, macros, DKS, mod-tap, toggle and pair keys, lighting, per-key
-colours, calibration and factory reset. Every write is confirmed by read-back.
-It was tested on an Air III with firmware 116; the ledger lists exactly which
-reads and writes were exercised on hardware. The Air II (`0x2120`) is catalogued
-from the same bundle and is untested.
-
-The Ace 68 V2 III (`0x3837:0x3024`, firmware 116) and the Mix 87 III
-(`0x3837:0x300D`, firmware 1.22) use the same `glw` command set under MCHOSE's
-other vendor id. Their identity, profile table, function config, key travel and
-keymap were read on hardware, and on the V2 III a lighting and a per-key colour
-write were confirmed by read-back and restored. Both are catalogued as
-unverified until the rest is exercised. The V2 III bootloader (`0x3837:0x3025`)
-is not claimed. See [the MCHOSE ledger](docs/mchose-support.md).
-
 ### Attack Shark
 
 The wired R82 HE (`3151:502D`) is identified by its GET_INFOR device id and
@@ -231,11 +110,142 @@ AULA boards use three separate protocols, all exported from
   status, game mode, lighting, per-key RGB, magnetic RT, keymap and SOCD,
   verified on firmware 1.53. See [the HFD notes](docs/aula-hfd-support.md).
 
+### Glorious
+
+GMMK Pro, GMMK 2 (65% and 96%), GMMK 3 / 3 Pro (wired, and the Pro Wireless by
+cable), GMMK 3 HE / Pro HE, GMMK Numpad, GMBK 75% and GMMK Eternal 96 on their
+stock Glorious CORE firmware. Ported from
+[Wheelguard](https://github.com/djshiye/wheelguard) (MIT), which decoded the
+frames by reading Glorious CORE; nothing is verified on hardware yet. The boards
+can't report their settings, so the driver only sends: polling rate, debounce,
+lights-off timer, profile and layer, key assignments, macros and (HE) actuation
+and rapid trigger. A board flashed with QMK is left to the VIA driver. See
+[the Glorious ledger](docs/glorious-support.md).
+
 ### Holtek
 
 The Cosmic Byte CB-GK-31 Artemis (`0x04D9:0xA1CE`) uses 8-byte feature reports
 on the `0xFF01:0x0001` vendor collection, implemented from the vendor's setup
 tool and checked against live hardware.
+
+### Keychron
+
+Keychron's Hall-effect (HE/TMR) boards share the `KC_HE` command group (`0xA9`)
+on the VIA raw-HID collection. It is implemented from Keychron Launcher and has
+not been run on a physical board yet. Non-HE QMK boards such as the K3 Max use
+the VIA driver. See [the Keychron ledger](docs/keychron-support.md) and
+[the K3 Max notes](docs/keychron-k3-max-support.md).
+
+### Kochi Hummingbird 68
+
+The Hummingbird 68 (`1CA2:0901`) supports reading and changing Windows/Mac mode
+on its `FFA0:1` USB configuration collection. Both directions and the mode
+read-back were exercised on hardware on macOS. This is not full keyboard
+configuration support; see [the evidence and limitations](docs/kochi-hb68.md).
+
+### Logitech
+
+Logitech (`0x046D`): HID++ 2.0 identity, battery, polling rate,
+brightness, receiver pairing-slot discovery, `0x1B08` analog switches,
+`0x8081` solid per-key lighting, `0x8071` effects, `0x8070` legacy zone
+effects with RAM read-back, and `0x1B04` remapping. Per-key FKC analog tags
+remain open. See [the Logitech ledger](docs/logitech-support.md).
+
+Implemented from vendor-shipped or public protocol sources, not from hardware
+exercised through this package. Every catalog entry is `verified: false`, and
+further feature work is paused.
+
+### MCHOSE
+
+The Ace 68 Air III (`0x41E4:0x2132`) speaks a 64-byte command protocol on its
+USB interface 1 collection (usage page `0x0001`, usage 0), reverse-engineered
+from the vendor's M HUB web configurator. It covers identity, profiles and their
+names, polling, keyboard settings, per-key travel and rapid trigger, keymaps on
+all four layers, macros, DKS, mod-tap, toggle and pair keys, lighting, per-key
+colours, calibration and factory reset. Every write is confirmed by read-back.
+It was tested on an Air III with firmware 116; the ledger lists exactly which
+reads and writes were exercised on hardware. The Air II (`0x2120`) is catalogued
+from the same bundle and is untested.
+
+The Ace 68 V2 III (`0x3837:0x3024`, firmware 116) and the Mix 87 III
+(`0x3837:0x300D`, firmware 1.22) use the same `glw` command set under MCHOSE's
+other vendor id. Their identity, profile table, function config, key travel and
+keymap were read on hardware, and on the V2 III a lighting and a per-key colour
+write were confirmed by read-back and restored. Both are catalogued as
+unverified until the rest is exercised. The V2 III bootloader (`0x3837:0x3025`)
+is not claimed. See [the MCHOSE ledger](docs/mchose-support.md).
+
+### Razer
+
+Razer (`0x1532`): 90-byte control reports. Identity, polling rate and
+brightness read with write/read-back; RGB matrix effects, model-gated custom
+RGB rows and standard/analog key bindings. Game-mode LED state has read-back;
+binding get-direction commands remain unverified on hardware. See
+[the Razer ledger](docs/razer-support.md).
+
+Implemented from vendor-shipped or public protocol sources, not from hardware
+exercised through this package. Every catalog entry is `verified: false`, and
+further feature work is paused.
+
+### Redragon K721WRB (M484)
+
+The driver selects the K721WRB by its complete identity on the shared
+`0416:7372` vendor collection. On the verified firmware it supports per-key
+actuation and Rapid Trigger, lighting, polling rate and anti-shake with
+read-back; managed base/Fn keymaps with key disabling, mouse buttons and wheel
+outputs, media-mode rotary remapping, macros and DKS/MT/TGL assignments on both
+layers; live travel, native all-key calibration and raw Hall telemetry.
+
+Keymap, macro and advanced assignment images are host-managed because no
+onboard read-back was identified. Consecutive full-image replacement, including
+macro removal and reuse, was verified on hardware through OpenMouse. No onboard
+profile switching was identified. RS, RKRT, PRCS, switch selection and
+configurable dead zones are unsupported on the reference firmware. See the
+[M484 protocol notes](docs/redragon-support.md).
+
+### SteelSeries
+
+SteelSeries (`0x1038`): wired Apex Pro TKL (`0x1628`, `0x1642`) on-board
+profile read/write, per-key actuation, rapid trigger/Key Guard, sensitivity,
+Rapid Tap, direct per-key lighting and profile persistence. The `0x1628`
+additionally has schema-gated second-layer actuation, Rapid Tap pairs and
+profile/direct OLED frames. `saveProfile()` verifies the read-back. See
+[the SteelSeries ledger](docs/steelseries-support.md).
+
+Implemented from vendor-shipped or public protocol sources, not from hardware
+exercised through this package. Every catalog entry is `verified: false`, and
+further feature work is paused.
+
+### VIA
+
+The VIA driver matches the raw-HID collection (`0xFF60:0x61`) on any board and
+covers keymaps, keycode names, encoders, macros and custom-menu lighting. Layout
+and menu meaning come from a VIA definition parsed with `parseViaDefinition`.
+It has been exercised on one board (Anvil Native, VIA protocol 11); see
+[the VIA ledger](docs/via-support.md).
+
+### Wooting
+
+Discovery covers the Standard and ARM configuration collections and the model
+families cataloged by Wootility 5.4.2. Only the 60HE+ protocol has prior
+hardware captures in this repository; the [Wooting ledger](docs/wooting-support.md)
+tracks the remaining configuration and device validation work.
+
+### Wuque Studio
+
+Wuque boards (`0x1CA6`, `0x36B5`) speak a 64-byte command protocol on usage
+page `0xFFB0`, reverse-engineered from the vendor web configurator and
+validated against a BABAO60 HE (`0x1CA6:0x1B10`, firmware protocol 1.2.1.0):
+identity, key layout and keycodes, per-key travel and rapid trigger, lighting,
+macros, advanced keys and global settings. The driver reads all of it and sends
+only the safe write subset. It never issues factory reset, firmware, voice,
+haptics, displayer or high-polling-rate commands.
+
+Tested through the OpenMouse UI on that BABAO60 HE: actuation travel, polling
+rate, rapid trigger press and release, and press and release dead zones work,
+including slider dragging and applying trigger settings to several selected
+keys. Key mapping, macros and lighting still need work; their codecs and driver
+APIs do not mean those flows are finished or validated.
 
 ## Releases
 
