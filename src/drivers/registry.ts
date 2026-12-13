@@ -13,8 +13,8 @@ import { MchoseKeyboardHidClient } from "./mchose/hid.ts";
 import { AttackSharkR82HEKeyboardHidClient } from "./attackshark/hid.ts";
 import { AttackSharkK85KeyboardHidClient } from "./attackshark/k85-hid.ts";
 import { AulaKeyboardHidClient } from "./aula/hid.ts";
-import { AulaF99ProHidClient } from "./aula/f99pro-hid.ts";
-import { AulaHfdKeyboardHidClient } from "./aula/hfd-hid.ts";
+import { AulaF99ProHidClient } from "./aula/hid.ts";
+import { AulaHfdKeyboardHidClient } from "./aula/hid.ts";
 import { HoltekKeyboardHidClient } from "./holtek/hid.ts";
 
 import { RedragonM484HidClient } from "./redragon/hid.ts";

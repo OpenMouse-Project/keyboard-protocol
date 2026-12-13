@@ -72,11 +72,11 @@ import {
   AULA_F99_PRO_USAGE,
   AULA_F99_PRO_USAGE_PAGE,
   AULA_F99_PRO_VENDOR_ID,
-} from "@openmouse/keyboard-protocol/aula-f99pro";
+} from "@openmouse/keyboard-protocol/aula";
 import {
   AULA_HFD_PRODUCTS,
   AULA_HFD_VENDOR_ID,
-} from "@openmouse/keyboard-protocol/aula-hfd";
+} from "@openmouse/keyboard-protocol/aula";
 import {
   HOLTEK_CONFIG_USAGE,
   HOLTEK_CONFIG_USAGE_PAGE,

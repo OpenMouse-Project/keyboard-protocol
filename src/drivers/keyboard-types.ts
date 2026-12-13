@@ -42,8 +42,8 @@ import type { AtkKeyboardState } from "./atk/hid.ts";
 import type { MchoseKeyboardState } from "@openmouse/keyboard-protocol/mchose";
 import type { GloriousModel } from "@openmouse/keyboard-protocol/glorious";
 import type { AulaKeyboardState } from "@openmouse/keyboard-protocol/aula";
-import type { AulaF99ProState } from "@openmouse/keyboard-protocol/aula-f99pro";
-import type { AulaHfdKeyboardState } from "@openmouse/keyboard-protocol/aula-hfd";
+import type { AulaF99ProState } from "@openmouse/keyboard-protocol/aula";
+import type { AulaHfdKeyboardState } from "@openmouse/keyboard-protocol/aula";
 
 import type { M484Configuration, M484Identification } from "../redragon/index.ts";
 

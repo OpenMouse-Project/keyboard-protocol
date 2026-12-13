@@ -74,5 +74,5 @@ WebHID execution through `AulaHfdKeyboardHidClient` has been verified live on th
 Remaining write paths (`setPollingRate`, `setGameMode`, standalone `setLighting`,
 `setMagneticRt`, `setKeyMatrix`, `setSocdPair`, `clearSocd`) and USB wired
 (`0x0C45:0x80A1`) 64-byte framing are backed by native hardware captures and
-fake-`HIDDevice` unit tests in `src/drivers/aula/hfd-hid.test.ts`, pending live
+fake-`HIDDevice` unit tests in `src/drivers/aula/hid.test.ts`, pending live
 browser WebHID runs.

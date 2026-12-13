@@ -286,3 +286,335 @@ export function decodeAulaV3Event(packet: AulaV3Packet): AulaV3Event | null {
       return null;
   }
 }
+
+/**
+ * AULA F99 Pro 2.4 GHz receiver protocol (HID report 0x13).
+ *
+ * The receiver sends 20-byte frames containing up to 14 data bytes. This
+ * transport is separate from the wired feature-report protocol and the AULA
+ * HERO 68 XS Wireless8K protocol in `../aula`.
+ */
+
+export const AULA_F99_PRO_VENDOR_ID = 0x3554;
+export const AULA_F99_PRO_RECEIVER_PID = 0xfa09;
+export const AULA_F99_PRO_USAGE_PAGE = 0xff02;
+export const AULA_F99_PRO_USAGE = 0x0002;
+export const AULA_F99_PRO_REPORT_ID = 0x13;
+export const AULA_F99_PRO_FRAME_SIZE = 20;
+export const AULA_F99_PRO_FRAME_DATA_SIZE = 14;
+
+export type AulaF99ProOperation = "read" | "write";
+
+export interface AulaF99ProFrame {
+  command: number;
+  operation: AulaF99ProOperation;
+  total: number;
+  index: number;
+  payload: Uint8Array;
+  rejected: boolean;
+}
+
+export function aulaF99ProChecksum(bytes: ArrayLike<number>, length = bytes.length): number {
+  let sum = 0;
+  for (let i = 0; i < length; i += 1) sum = (sum + (bytes[i]! & 0xff)) & 0xff;
+  return sum;
+}
+
+/** Encodes a full 20-byte frame, including its report ID and checksum. */
+export function encodeAulaF99ProFrame(options: {
+  command: number;
+  operation: AulaF99ProOperation;
+  total: number;
+  index: number;
+  payload?: ArrayLike<number>;
+}): Uint8Array<ArrayBuffer> {
+  const { command, operation, total, index, payload = [] } = options;
+  if (!Number.isInteger(command) || command < 0 || command > 0x7f) throw new RangeError("Invalid AULA F99 Pro command.");
+  if (!Number.isInteger(total) || total < 1 || total > 0xff) throw new RangeError("Invalid AULA F99 Pro fragment count.");
+  if (!Number.isInteger(index) || index < 0 || index >= total) throw new RangeError("Invalid AULA F99 Pro fragment index.");
+  if (payload.length > AULA_F99_PRO_FRAME_DATA_SIZE) throw new RangeError("AULA F99 Pro fragment data is too long.");
+
+  const frame = new Uint8Array(AULA_F99_PRO_FRAME_SIZE);
+  frame[0] = AULA_F99_PRO_REPORT_ID;
+  frame[1] = command;
+  frame[2] = total;
+  frame[3] = index;
+  frame[4] = ((operation === "write" ? 1 : 0) << 4) | payload.length;
+  for (let i = 0; i < payload.length; i += 1) frame[5 + i] = payload[i]! & 0xff;
+  frame[19] = aulaF99ProChecksum(frame, 19);
+  return frame;
+}
+
+/** Normalizes a WebHID payload (19 bytes) or full HID frame (20 bytes). */
+export function decodeAulaF99ProFrame(source: DataView | Uint8Array): AulaF99ProFrame | null {
+  const bytes = source instanceof Uint8Array
+    ? source
+    : new Uint8Array(source.buffer, source.byteOffset, source.byteLength);
+  let frame: Uint8Array;
+  if (bytes.length === AULA_F99_PRO_FRAME_SIZE && bytes[0] === AULA_F99_PRO_REPORT_ID) {
+    frame = bytes;
+  } else if (bytes.length === AULA_F99_PRO_FRAME_SIZE - 1) {
+    frame = new Uint8Array(AULA_F99_PRO_FRAME_SIZE);
+    frame[0] = AULA_F99_PRO_REPORT_ID;
+    frame.set(bytes, 1);
+  } else {
+    return null;
+  }
+  if (frame[19] !== aulaF99ProChecksum(frame, 19)) return null;
+
+  const operation: AulaF99ProOperation = (frame[4]! >> 4) & 0x0f ? "write" : "read";
+  const length = frame[4]! & 0x0f;
+  const total = frame[2]!;
+  const index = frame[3]!;
+  if (length > AULA_F99_PRO_FRAME_DATA_SIZE || total < 1 || index >= total) return null;
+  return {
+    command: frame[1]! & 0x7f,
+    operation,
+    total,
+    index,
+    payload: frame.slice(5, 5 + length),
+    rejected: (frame[1]! & 0x80) !== 0,
+  };
+}
+
+export function encodeAulaF99ProReadRequest(command: number): Uint8Array<ArrayBuffer> {
+  return encodeAulaF99ProFrame({ command, operation: "read", total: 1, index: 0 });
+}
+
+/** Splits a write into the receiver's 14-byte HID frames (zero-based indexes). */
+export function fragmentAulaF99ProWrite(command: number, data: ArrayLike<number>): readonly Uint8Array<ArrayBuffer>[] {
+  const total = Math.max(1, Math.ceil(data.length / AULA_F99_PRO_FRAME_DATA_SIZE));
+  if (total > 0xff) throw new RangeError("AULA F99 Pro write exceeds the frame limit.");
+  const frames: Uint8Array<ArrayBuffer>[] = [];
+  for (let index = 0; index < total; index += 1) {
+    const start = index * AULA_F99_PRO_FRAME_DATA_SIZE;
+    const end = Math.min(data.length, start + AULA_F99_PRO_FRAME_DATA_SIZE);
+    frames.push(encodeAulaF99ProFrame({
+      command,
+      operation: "write",
+      total,
+      index,
+      payload: Array.from({ length: end - start }, (_, offset) => data[start + offset]!),
+    }));
+  }
+  return frames;
+}
+
+/**
+ * AULA / SONiX HFD (`0xAA`/`0x55`) transport framing for WebHID.
+ *
+ * Used by Hall-effect keyboards such as the AULA MINI60HE MAX over both
+ * USB wired (`0x0C45:0x80A1`, collection `0xFF68:0x0061`, 64-byte reports)
+ * and 2.4 GHz wireless receiver (`0x0C45:0xFEFC`, collection `0xFF80:0x0001`,
+ * 32-byte reports).
+ *
+ * Packet layout (Report ID `0x00` is passed separately to WebHID):
+ * - TX chunk (`32` or `64` bytes):
+ *   `[0xAA, cmd, chunkLen, addrLo, addrHi, 0x00, isLast ? 1 : 0, 0x00, ...payload]`
+ * - RX reply (`32` or `64` bytes):
+ *   `[0x55, cmd, chunkLen, addrLo, addrHi, 0x00, isLast, 0x00, ...payload]`
+ */
+
+export const AULA_HFD_VENDOR_ID = 0x0c45;
+export const AULA_HFD_MINI60_HE_MAX_USB_PID = 0x80a1;
+export const AULA_HFD_MINI60_HE_MAX_RECEIVER_PID = 0xfefc;
+
+export const AULA_HFD_USB_USAGE_PAGE = 0xff68;
+export const AULA_HFD_USB_USAGE = 0x0061;
+export const AULA_HFD_RECEIVER_USAGE_PAGE = 0xff80;
+export const AULA_HFD_RECEIVER_USAGE = 0x0001;
+
+export const AULA_HFD_REPORT_ID = 0x00;
+export const AULA_HFD_TX_MAGIC = 0xaa;
+export const AULA_HFD_RX_MAGIC = 0x55;
+export const AULA_HFD_NOTIFY_MAGIC = 0xfa;
+
+export const AULA_HFD_HEADER_SIZE = 8;
+export const AULA_HFD_USB_REPORT_SIZE = 64;
+export const AULA_HFD_RECEIVER_REPORT_SIZE = 32;
+export const AULA_HFD_USB_CHUNK_DATA = AULA_HFD_USB_REPORT_SIZE - AULA_HFD_HEADER_SIZE;
+export const AULA_HFD_RECEIVER_CHUNK_DATA = AULA_HFD_RECEIVER_REPORT_SIZE - AULA_HFD_HEADER_SIZE;
+
+export const AULA_HFD_COMMAND = {
+  getDeviceInfo: 0x10,
+  getGameMode: 0x11,
+  getKey: 0x12,
+  getLedEffect: 0x13,
+  getCustomLed: 0x14,
+  getMacro: 0x15,
+  getFnKey: 0x16,
+  getMagneticRt: 0x17,
+  getDks: 0x18,
+  setGameMode: 0x21,
+  setKey: 0x22,
+  setLedEffect: 0x23,
+  setCustomLed: 0x24,
+  setMacro: 0x25,
+  setFnKey: 0x26,
+  setMagneticRt: 0x27,
+  setDks: 0x28,
+} as const;
+
+export const AULA_HFD_BLOCK_SIZE = {
+  deviceInfo: 56,
+  gameMode: 56,
+  keyMatrix: 512,
+  ledEffect: 16,
+  customLed: 512,
+  fnMatrix: 512,
+  magneticRt: 1024,
+} as const;
+
+export type AulaHfdTransportKind = "usb" | "receiver";
+
+export interface AulaHfdChunkPacket {
+  addr: number;
+  length: number;
+  isLast: boolean;
+  packet: Uint8Array<ArrayBuffer>;
+}
+
+export interface AulaHfdAckReply {
+  kind: "ack";
+  cmd: number;
+  length: number;
+  addr: number;
+  isLast: boolean;
+  data: Uint8Array;
+}
+
+export interface AulaHfdNotifyReply {
+  kind: "notify";
+  raw: Uint8Array;
+}
+
+export type AulaHfdReply = AulaHfdAckReply | AulaHfdNotifyReply;
+
+function assertReportSize(reportSize: number): void {
+  if (reportSize !== AULA_HFD_RECEIVER_REPORT_SIZE && reportSize !== AULA_HFD_USB_REPORT_SIZE) {
+    throw new RangeError(`AULA HFD report size must be ${AULA_HFD_RECEIVER_REPORT_SIZE} or ${AULA_HFD_USB_REPORT_SIZE}.`);
+  }
+}
+
+export function reportSizeForTransport(transport: AulaHfdTransportKind): number {
+  return transport === "receiver" ? AULA_HFD_RECEIVER_REPORT_SIZE : AULA_HFD_USB_REPORT_SIZE;
+}
+
+export function encodeAulaHfdChunk(options: {
+  cmd: number;
+  chunkLen: number;
+  addr: number;
+  isLast: boolean;
+  payload?: Uint8Array | null;
+  reportSize?: number;
+}): Uint8Array<ArrayBuffer> {
+  const reportSize = options.reportSize ?? AULA_HFD_USB_REPORT_SIZE;
+  assertReportSize(reportSize);
+  const maxChunkData = reportSize - AULA_HFD_HEADER_SIZE;
+  if (!Number.isInteger(options.chunkLen) || options.chunkLen < 0 || options.chunkLen > maxChunkData) {
+    throw new RangeError(`AULA HFD chunk length ${options.chunkLen} out of range (0..${maxChunkData}).`);
+  }
+  if (!Number.isInteger(options.addr) || options.addr < 0 || options.addr > 0xffff) {
+    throw new RangeError(`AULA HFD chunk address ${options.addr} out of range (0..65535).`);
+  }
+  if (options.payload && options.payload.length < options.chunkLen) {
+    throw new RangeError(`AULA HFD chunk payload too short (${options.payload.length} < ${options.chunkLen}).`);
+  }
+
+  const packet = new Uint8Array(reportSize);
+  packet[0] = AULA_HFD_TX_MAGIC;
+  packet[1] = options.cmd & 0xff;
+  packet[2] = options.chunkLen & 0xff;
+  packet[3] = options.addr & 0xff;
+  packet[4] = (options.addr >> 8) & 0xff;
+  packet[5] = 0x00;
+  packet[6] = options.isLast ? 0x01 : 0x00;
+  packet[7] = 0x00;
+
+  if (options.payload) {
+    packet.set(options.payload.subarray(0, options.chunkLen), AULA_HFD_HEADER_SIZE);
+  }
+  return packet;
+}
+
+export function encodeAulaHfdTransfer(options: {
+  cmd: number;
+  totalSize: number;
+  data?: Uint8Array | null;
+  reportSize?: number;
+  addrStart?: number;
+}): AulaHfdChunkPacket[] {
+  const reportSize = options.reportSize ?? AULA_HFD_USB_REPORT_SIZE;
+  assertReportSize(reportSize);
+  const maxChunkData = reportSize - AULA_HFD_HEADER_SIZE;
+  if (!Number.isInteger(options.totalSize) || options.totalSize <= 0) {
+    throw new RangeError(`AULA HFD block size must be positive (got ${options.totalSize}).`);
+  }
+  if (options.data && options.data.length < options.totalSize) {
+    throw new RangeError(`AULA HFD TX buffer too short (${options.data.length} < ${options.totalSize}).`);
+  }
+
+  const addrStart = options.addrStart ?? 0;
+  const chunkCount = Math.ceil(options.totalSize / maxChunkData);
+  const packets: AulaHfdChunkPacket[] = [];
+
+  for (let index = 0; index < chunkCount; index += 1) {
+    const addr = addrStart + index * maxChunkData;
+    const remaining = options.totalSize - index * maxChunkData;
+    const chunkLen = index === chunkCount - 1 ? remaining : maxChunkData;
+    const isLast = index === chunkCount - 1;
+    const sliceStart = index * maxChunkData;
+    const payload = options.data ? options.data.subarray(sliceStart, sliceStart + chunkLen) : null;
+
+    packets.push({
+      addr,
+      length: chunkLen,
+      isLast,
+      packet: encodeAulaHfdChunk({
+        cmd: options.cmd,
+        chunkLen,
+        addr,
+        isLast,
+        payload,
+        reportSize,
+      }),
+    });
+  }
+  return packets;
+}
+
+export function decodeAulaHfdReply(viewOrBytes: DataView | Uint8Array): AulaHfdReply | null {
+  const bytes = viewOrBytes instanceof Uint8Array
+    ? viewOrBytes
+    : new Uint8Array(viewOrBytes.buffer, viewOrBytes.byteOffset, viewOrBytes.byteLength);
+
+  if (bytes.length === 0) return null;
+
+  if (bytes[0] === AULA_HFD_NOTIFY_MAGIC || (bytes.length > 1 && bytes[0] === 0x00 && bytes[1] === AULA_HFD_NOTIFY_MAGIC)) {
+    return { kind: "notify", raw: bytes.slice() };
+  }
+
+  if (bytes.length < AULA_HFD_HEADER_SIZE || bytes[0] !== AULA_HFD_RX_MAGIC) {
+    return null;
+  }
+
+  const cmd = bytes[1]!;
+  const length = bytes[2]!;
+  const addr = bytes[3]! | (bytes[4]! << 8);
+  const isLast = bytes[6] === 0x01;
+  const data = bytes.slice(AULA_HFD_HEADER_SIZE);
+
+  return { kind: "ack", cmd, length, addr, isLast, data };
+}
+
+export function assembleAulaHfdBlock(replies: readonly AulaHfdAckReply[], totalSize: number): Uint8Array {
+  const output = new Uint8Array(totalSize);
+  for (const reply of replies) {
+    if (reply.addr < 0 || reply.addr >= totalSize) continue;
+    const remaining = totalSize - reply.addr;
+    const chunkLen = Math.min(reply.length, reply.data.length, remaining);
+    if (chunkLen <= 0) continue;
+    output.set(reply.data.subarray(0, chunkLen), reply.addr);
+  }
+  return output;
+}

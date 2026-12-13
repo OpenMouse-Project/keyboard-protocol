@@ -45,8 +45,12 @@
       "import": "./dist/drivers/*.js"
     },
     "./drivers/aula-f99pro/hid": {
-      "types": "./dist/drivers/aula/f99pro-hid.d.ts",
-      "import": "./dist/drivers/aula/f99pro-hid.js"
+      "types": "./dist/drivers/aula/hid.d.ts",
+      "import": "./dist/drivers/aula/hid.js"
+    },
+    "./drivers/aula-hfd/hid": {
+      "types": "./dist/drivers/aula/hid.d.ts",
+      "import": "./dist/drivers/aula/hid.js"
     },
     "./kochi": {
       "types": "./dist/kochi/index.d.ts",
@@ -101,12 +105,12 @@
       "import": "./dist/aula/index.js"
     },
     "./aula-f99pro": {
-      "types": "./dist/aula/f99pro.d.ts",
-      "import": "./dist/aula/f99pro.js"
+      "types": "./dist/aula/index.d.ts",
+      "import": "./dist/aula/index.js"
     },
     "./aula-hfd": {
-      "types": "./dist/aula/hfd.d.ts",
-      "import": "./dist/aula/hfd.js"
+      "types": "./dist/aula/index.d.ts",
+      "import": "./dist/aula/index.js"
     },
     "./holtek": {
       "types": "./dist/holtek/index.d.ts",
