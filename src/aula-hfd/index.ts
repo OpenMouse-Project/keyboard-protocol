@@ -494,25 +494,25 @@ export function decodeAulaHfdMagneticRt(block1024: Uint8Array): AulaHfdMagneticR
   return entries;
 }
 
+export interface AulaHfdMagneticRtPatch {
+  slot: number;
+  actuationMm?: number;
+  rapidTriggerEnabled?: boolean;
+  pressRtMm?: number;
+  releaseRtMm?: number;
+  continuousRt?: boolean;
+  rampageMode?: boolean;
+}
+
 export function encodeAulaHfdMagneticRt(
-  updates: readonly Partial<AulaHfdMagneticRtEntry>[],
-  baseBlock1024?: Uint8Array,
+  updates: readonly AulaHfdMagneticRtPatch[],
+  baseBlock1024: Uint8Array,
 ): Uint8Array {
-  const out = new Uint8Array(AULA_HFD_BLOCK_SIZE.magneticRt);
-  let dominantAxisType = 5;
-  if (baseBlock1024) {
-    if (baseBlock1024.length < AULA_HFD_BLOCK_SIZE.magneticRt) {
-      throw new RangeError(`AULA HFD base magnetic RT block must be ${AULA_HFD_BLOCK_SIZE.magneticRt} bytes.`);
-    }
-    out.set(baseBlock1024.subarray(0, AULA_HFD_BLOCK_SIZE.magneticRt));
-    for (let slot = 0; slot < 128; slot += 1) {
-      const ax = out[slot * 8]!;
-      if (ax !== 0) {
-        dominantAxisType = ax;
-        break;
-      }
-    }
+  if (!baseBlock1024 || baseBlock1024.length < AULA_HFD_BLOCK_SIZE.magneticRt) {
+    throw new RangeError(`AULA HFD base magnetic RT block must be ${AULA_HFD_BLOCK_SIZE.magneticRt} bytes.`);
   }
+  const out = new Uint8Array(AULA_HFD_BLOCK_SIZE.magneticRt);
+  out.set(baseBlock1024.subarray(0, AULA_HFD_BLOCK_SIZE.magneticRt));
 
   for (const patch of updates) {
     if (patch.slot === undefined || !Number.isInteger(patch.slot) || patch.slot < 0 || patch.slot >= 128) {
@@ -520,7 +520,9 @@ export function encodeAulaHfdMagneticRt(
     }
     const off = patch.slot * 8;
     const existingAxis = out[off]!;
-    const axis = existingAxis !== 0 ? existingAxis : (patch.axisType && patch.axisType !== 0 ? patch.axisType : dominantAxisType);
+    if (existingAxis === 0) {
+      throw new RangeError(`AULA HFD RT slot ${patch.slot} has no physical switch axis (axisType is 0).`);
+    }
 
     const existing = decodeAulaHfdMagneticRt(out)[patch.slot]!;
     const actuationMm = patch.actuationMm ?? (existing.actuationMm > 0 ? existing.actuationMm : 1.0);
@@ -529,9 +531,10 @@ export function encodeAulaHfdMagneticRt(
     }
 
     const rtOn = patch.rapidTriggerEnabled ?? existing.rapidTriggerEnabled;
+    const rampageOn = patch.rampageMode ?? existing.rampageMode;
     let pressRaw = 0;
     let relRaw = 0;
-    let flags = out[off + 1]! & ~0x03;
+    let flags = (out[off + 1]! & ~0x03) | (rampageOn ? 0x02 : 0);
     if (rtOn) {
       const pressRtMm = patch.pressRtMm ?? (existing.pressRtMm >= 0.02 ? existing.pressRtMm : 0.1);
       const releaseRtMm = patch.releaseRtMm ?? (existing.releaseRtMm >= 0.02 ? existing.releaseRtMm : 0.1);
@@ -544,11 +547,10 @@ export function encodeAulaHfdMagneticRt(
       pressRaw = Math.round(pressRtMm * 100);
       relRaw = Math.round(releaseRtMm * 100);
       if (patch.continuousRt ?? existing.continuousRt) flags |= 0x01;
-      if (patch.rampageMode ?? existing.rampageMode) flags |= 0x02;
     }
 
     const trigRaw = Math.round(actuationMm * 100);
-    out[off] = axis;
+    out[off] = existingAxis;
     out[off + 1] = flags;
     out[off + 2] = trigRaw & 0xff;
     out[off + 3] = (trigRaw >> 8) & 0xff;
@@ -604,17 +606,17 @@ export function decodeAulaHfdKeySlot(block512: Uint8Array, slot: number): AulaHf
   if (pageType === 0 && param1 === 0 && param2 === 0 && param3 === 0) {
     return { slot, kind: "default" };
   }
-  if (pageType === 0x02) {
-    if (param2 === 0) return { slot, kind: "disabled" };
+  if (pageType === 0x02 && param3 === 0) {
+    if (param1 === 0 && param2 === 0) return { slot, kind: "disabled" };
     return { slot, kind: "keyboard", hidUsage: param2, modMask: param1 };
   }
-  if (pageType === 0x03) {
+  if (pageType === 0x03 && param3 === 0) {
     return { slot, kind: "consumer", usage: param1 | (param2 << 8) };
   }
-  if (pageType === 0x01) {
-    return { slot, kind: "mouse", buttonMask: param2 || param1, param1 };
+  if (pageType === 0x01 && param3 === 0) {
+    return { slot, kind: "mouse", buttonMask: param2, param1 };
   }
-  if (pageType === 0x0b) {
+  if (pageType === 0x0b && param1 >= 1 && param1 <= 4) {
     return { slot, kind: "socd", mode: param1, hidKey1: param2, hidKey2: param3 };
   }
   if (pageType === 0x0d || pageType >= 0x80) {

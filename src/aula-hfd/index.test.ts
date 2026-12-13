@@ -203,13 +203,16 @@ test("magnetic RT codec preserves axisType and validates travel bounds", () => {
   rtBase[34 * 8 + 2] = 100; // 1.00 mm
   rtBase[34 * 8 + 4] = 10; // press RT 0.10 mm
   rtBase[34 * 8 + 6] = 10; // release RT 0.10 mm
+  rtBase[49 * 8] = 5; // A physical axisType = 5
+  rtBase[49 * 8 + 1] = 0x82; // rampageMode + unknown bit 7 (RT off)
+  rtBase[49 * 8 + 2] = 100; // 1.00 mm
 
   const actuationOnly = encodeAulaHfdMagneticRt([{ slot: 34, actuationMm: 0.35 }], rtBase);
   assert.equal(actuationOnly[34 * 8 + 1], 0x81);
 
   const patched = encodeAulaHfdMagneticRt([
     { slot: 34, actuationMm: 0.25, rapidTriggerEnabled: true, pressRtMm: 0.05, releaseRtMm: 0.08, continuousRt: true },
-    { slot: 49, actuationMm: 0.4 }, // inherits dominantAxisType = 5
+    { slot: 49, actuationMm: 0.4 },
   ], rtBase);
 
   const decoded = decodeAulaHfdMagneticRt(patched);
@@ -220,10 +223,13 @@ test("magnetic RT codec preserves axisType and validates travel bounds", () => {
   assert.equal(decoded[34]!.pressRtMm, 0.05);
   assert.equal(decoded[34]!.releaseRtMm, 0.08);
   assert.equal(decoded[34]!.continuousRt, true);
+  assert.equal(patched[49 * 8 + 1], 0x82);
   assert.equal(decoded[49]!.axisType, 5);
   assert.equal(decoded[49]!.actuationMm, 0.4);
   assert.equal(decoded[49]!.rapidTriggerEnabled, false);
+  assert.equal(decoded[49]!.rampageMode, true);
 
+  assert.throws(() => encodeAulaHfdMagneticRt([{ slot: 127, actuationMm: 0.5 }], rtBase), RangeError);
   assert.throws(() => encodeAulaHfdMagneticRt([{ slot: 34, actuationMm: 0.02 }], rtBase), RangeError);
   assert.throws(() => encodeAulaHfdMagneticRt([{ slot: 34, actuationMm: 0.5, rapidTriggerEnabled: true, pressRtMm: 0.01 }], rtBase), RangeError);
 });
@@ -302,4 +308,52 @@ test("keymap and SOCD codecs preserve special firmware slots and cleanly toggle 
   assert.equal(decodeAulaHfdKeySlot(cleared, 0).kind, "func");
   assert.equal(decodeAulaHfdKeySlot(cleared, 17).kind, "consumer");
   assert.equal(decodeAulaHfdKeySlot(cleared, 81).kind, "disabled");
+});
+
+test("decodeAulaHfdKeyMatrix then encodeAulaHfdKeyMatrix round-trips arbitrary 4-byte slots losslessly", () => {
+  const edgePatterns: ReadonlyArray<readonly [number, number, number, number]> = [
+    [0x00, 0x00, 0x00, 0x00],
+    [0x00, 0x01, 0x00, 0x00],
+    [0x01, 0x04, 0x00, 0x00],
+    [0x01, 0x00, 0x02, 0x00],
+    [0x01, 0x04, 0x00, 0x01],
+    [0x02, 0x00, 0x00, 0x00],
+    [0x02, 0x02, 0x00, 0x00],
+    [0x02, 0x00, 0x04, 0x01],
+    [0x03, 0xe9, 0x00, 0x00],
+    [0x03, 0xe9, 0x00, 0x01],
+    [0x0b, 0x00, 0x04, 0x07],
+    [0x0b, 0x03, 0x04, 0x07],
+    [0x0b, 0x05, 0x04, 0x07],
+    [0x0d, 0x00, 0x00, 0x01],
+  ];
+
+  const edgeMatrix = new Uint8Array(512);
+  edgePatterns.forEach((pattern, slot) => {
+    edgeMatrix.set(pattern, slot * 4);
+  });
+  const modifierOnly = decodeAulaHfdKeySlot(edgeMatrix, 6);
+  assert.equal(modifierOnly.kind, "keyboard");
+  assert.equal(decodeAulaHfdKeySlot(edgeMatrix, 2).kind, "mouse");
+  assert.equal(decodeAulaHfdKeySlot(edgeMatrix, 7).kind, "raw");
+  assert.deepEqual(encodeAulaHfdKeyMatrix(decodeAulaHfdKeyMatrix(edgeMatrix)), edgeMatrix);
+
+  const paramTuples: ReadonlyArray<readonly [number, number, number]> = [
+    [0x00, 0x00, 0x00],
+    [0x04, 0x00, 0x00],
+    [0x00, 0x04, 0x00],
+    [0x01, 0x04, 0x07],
+    [0x05, 0x10, 0x02],
+    [0xff, 0xfe, 0xfd],
+  ];
+  for (const [p1, p2, p3] of paramTuples) {
+    for (let blockBase = 0; blockBase < 256; blockBase += 128) {
+      const mat = new Uint8Array(512);
+      for (let slot = 0; slot < 128; slot += 1) {
+        const pageType = blockBase + slot;
+        mat.set([pageType, p1, p2, p3], slot * 4);
+      }
+      assert.deepEqual(encodeAulaHfdKeyMatrix(decodeAulaHfdKeyMatrix(mat)), mat);
+    }
+  }
 });

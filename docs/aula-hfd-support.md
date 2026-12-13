@@ -1,8 +1,8 @@
 # AULA MINI60HE MAX / SONiX HFD (`0xAA`/`0x55`) support
 
-OpenMouse supports the **AULA MINI60HE MAX** (firmware `1.53`) and compatible
-SONiX/HFD Hall-effect keyboards over both USB wired and its 2.4 GHz wireless
-receiver (`@openmouse/keyboard-protocol/aula-hfd`).
+OpenMouse currently matches the **AULA MINI60HE MAX** (firmware `1.53`)
+over both USB wired (`0x0C45:0x80A1`) and its 2.4 GHz wireless receiver
+(`0x0C45:0xFEFC`) (`@openmouse/keyboard-protocol/aula-hfd`).
 
 This uses the HFD `0xAA`/`0x55` chunked HID protocol, separate from the HERO 68 XS
 Bytech V3 protocol ([`aula-support.md`](./aula-support.md)) and the F99 Pro `0x13`

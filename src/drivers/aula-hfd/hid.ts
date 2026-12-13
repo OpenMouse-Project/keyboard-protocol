@@ -35,6 +35,7 @@ import {
   type AulaHfdLightingPatch,
   type AulaHfdLightingState,
   type AulaHfdMagneticRtEntry,
+  type AulaHfdMagneticRtPatch,
   type AulaHfdProduct,
   type AulaHfdSocdPair,
 } from "@openmouse/keyboard-protocol/aula-hfd";
@@ -119,9 +120,6 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
         this.device.removeEventListener("inputreport", this.onInputReport);
         this.listening = false;
       }
-      if (this.pendingChunk) {
-        this.failPendingChunk(this.pendingChunk, new Error("AULA HFD device closed."));
-      }
       if (this.device.opened) await this.device.close();
     });
   }
@@ -189,10 +187,7 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
 
   async setPollingRate(hz: number): Promise<number> {
     const updated = await this.setGameMode({ pollingRateHz: hz });
-    if (updated.pollingRateHz !== hz) {
-      throw new Error(`AULA HFD polling rate write did not persist (expected ${hz}, read ${updated.pollingRateHz}).`);
-    }
-    return updated.pollingRateHz;
+    return updated.pollingRateHz ?? hz;
   }
 
   async setGameMode(patch: AulaHfdGameModePatch): Promise<AulaHfdGameModeSettings> {
@@ -214,9 +209,6 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
 
   async setBrightness(value: number): Promise<number> {
     const updated = await this.setLighting({ brightness: value });
-    if (updated.brightness !== value) {
-      throw new Error(`AULA HFD brightness write did not persist (expected ${value}, read ${updated.brightness}).`);
-    }
     return updated.brightness;
   }
 
@@ -259,7 +251,7 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
    */
   async setCustomLed(
     entries: readonly AulaHfdCustomLedEntry[],
-    lightingPatch: Omit<AulaHfdLightingPatch, "mode"> = { brightness: AULA_HFD_LIGHTING_MAX_BRIGHTNESS },
+    lightingPatch: Omit<AulaHfdLightingPatch, "mode"> = {},
   ): Promise<AulaHfdCustomLedEntry[]> {
     return this.run(async () => {
       const product = this.requireProduct();
@@ -307,7 +299,7 @@ export class AulaHfdKeyboardHidClient implements KeyboardCommonControls {
     });
   }
 
-  async setMagneticRt(updates: readonly Partial<AulaHfdMagneticRtEntry>[]): Promise<AulaHfdMagneticRtEntry[]> {
+  async setMagneticRt(updates: readonly AulaHfdMagneticRtPatch[]): Promise<AulaHfdMagneticRtEntry[]> {
     return this.run(async () => {
       const product = this.requireProduct();
       await this.ensureOpen();

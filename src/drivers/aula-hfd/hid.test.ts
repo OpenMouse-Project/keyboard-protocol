@@ -327,3 +327,49 @@ test("open/close serialize cleanly and unknown lighting mode yields null generic
   assert.equal(status.aulaHfd?.lighting.mode, 21);
   await client2.close();
 });
+
+test("2.4 GHz receiver exercises multi-chunk writes, preserves custom brightness, and round-trips keymap", async () => {
+  const fake = createFakeHfdDevice({ transport: "receiver" });
+  // Populate tricky untouched keymap slots before reading and modifying one key
+  fake.keyMatrix.set([0x02, 0x02, 0x00, 0x00], 1 * 4); // modifier-only Shift
+  fake.keyMatrix.set([0x01, 0x04, 0x00, 0x00], 2 * 4); // mouse param1 only
+  fake.keyMatrix.set([0x02, 0x00, 0x04, 0x01], 3 * 4); // non-zero byte 3 -> raw
+  fake.keyMatrix.set([0x03, 0xe9, 0x00, 0x01], 4 * 4); // consumer non-zero byte 3 -> raw
+
+  const client = new AulaHfdKeyboardHidClient(fake.device);
+
+  assert.equal(await client.setBrightness(2), 2);
+  await client.setLightingEffect("5");
+  assert.equal(fake.lighting[0], 5);
+
+  const ledBefore = await client.readCustomLed();
+  assert.equal(ledBefore.length, 128);
+  const customAfter = await client.setCustomLed([
+    { slot: 49, red: 10, green: 20, blue: 30 },
+    { slot: 51, red: 40, green: 50, blue: 60 },
+  ]);
+  assert.equal(customAfter[49]!.green, 20);
+  assert.equal(customAfter[51]!.blue, 60);
+  assert.equal(fake.lighting[0], AULA_HFD_CUSTOM_LIGHTING_MODE);
+  assert.equal(fake.lighting[9], 2);
+
+  const rtBefore = await client.readMagneticRt();
+  assert.equal(rtBefore[34]!.axisType, 5);
+  const rtAfter = await client.setMagneticRt([
+    { slot: 34, actuationMm: 0.35, rapidTriggerEnabled: true, pressRtMm: 0.08, releaseRtMm: 0.08, continuousRt: true },
+  ]);
+  assert.equal(rtAfter[34]!.actuationMm, 0.35);
+  assert.equal(rtAfter[34]!.continuousRt, true);
+  await assert.rejects(() => client.setMagneticRt([{ slot: 127, actuationMm: 0.5 }]), RangeError);
+
+  const decodedMatrix = await client.readKeyMatrix("main");
+  decodedMatrix[17] = { slot: 17, kind: "keyboard", hidUsage: 0x05, modMask: 0x00 };
+  const confirmedMatrix = await client.setKeyMatrix(decodedMatrix, "main");
+  assert.equal(confirmedMatrix[17]!.kind, "keyboard");
+  assert.deepEqual(Array.from(fake.keyMatrix.subarray(1 * 4, 2 * 4)), [0x02, 0x02, 0x00, 0x00]);
+  assert.deepEqual(Array.from(fake.keyMatrix.subarray(2 * 4, 3 * 4)), [0x01, 0x04, 0x00, 0x00]);
+  assert.deepEqual(Array.from(fake.keyMatrix.subarray(3 * 4, 4 * 4)), [0x02, 0x00, 0x04, 0x01]);
+  assert.deepEqual(Array.from(fake.keyMatrix.subarray(4 * 4, 5 * 4)), [0x03, 0xe9, 0x00, 0x01]);
+
+  await client.close();
+});
