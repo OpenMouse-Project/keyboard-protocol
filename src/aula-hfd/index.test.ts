@@ -296,6 +296,14 @@ test("keymap and SOCD codecs preserve special firmware slots and cleanly toggle 
     mode: AULA_HFD_SOCD_MODES.lastInputPriority,
   }), RangeError);
 
+  assert.throws(() => applyAulaHfdSocdPair(withAd, {
+    slot1: 34,
+    slot2: 50,
+    hidKey1: 0x04,
+    hidKey2: 0x07,
+    mode: AULA_HFD_SOCD_MODES.lastInputPriority,
+  }), RangeError);
+
   assert.throws(() => encodeAulaHfdKeyMatrix([{ slot: 49, kind: "keyboard", hidUsage: 0x104, modMask: 0 }], mat), RangeError);
   assert.throws(() => encodeAulaHfdKeyMatrix([{ slot: 49, kind: "consumer", usage: 0x10000 }], mat), RangeError);
   assert.throws(() => encodeAulaHfdKeyMatrix([{ slot: 49, kind: "socd", mode: 3.5, hidKey1: 0x04, hidKey2: 0x07 }], mat), RangeError);

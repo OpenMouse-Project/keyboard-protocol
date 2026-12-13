@@ -735,16 +735,22 @@ export function applyAulaHfdSocdPair(baseBlock512: Uint8Array, pair: AulaHfdSocd
     throw new RangeError("AULA HFD SOCD pair requires two distinct valid key slots (0..127).");
   }
   for (const existing of extractAulaHfdSocdPairs(baseBlock512)) {
+    const samePair = (existing.slot1 === pair.slot1 && existing.slot2 === pair.slot2)
+      || (existing.slot1 === pair.slot2 && existing.slot2 === pair.slot1);
+    if (samePair) continue;
+
     const overlapsSlot = existing.slot1 === pair.slot1
       || existing.slot1 === pair.slot2
       || existing.slot2 === pair.slot1
       || existing.slot2 === pair.slot2;
-    if (!overlapsSlot || existing.slot2 === -1) continue;
-    const samePair = (existing.slot1 === pair.slot1 && existing.slot2 === pair.slot2)
-      || (existing.slot1 === pair.slot2 && existing.slot2 === pair.slot1);
-    if (!samePair) {
+    if (overlapsSlot && existing.slot2 !== -1) {
       throw new RangeError(
         `AULA HFD SOCD slot ${existing.slot1}/${existing.slot2} is already paired with another key; clear SOCD before reassigning.`,
+      );
+    }
+    if (!overlapsSlot && existing.mode === pair.mode && existing.hidKey1 === pair.hidKey1 && existing.hidKey2 === pair.hidKey2) {
+      throw new RangeError(
+        `AULA HFD SOCD signature (mode=${pair.mode}, keys=${pair.hidKey1}/${pair.hidKey2}) is already assigned to another pair.`,
       );
     }
   }
