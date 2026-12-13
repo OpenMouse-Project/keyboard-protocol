@@ -19,7 +19,7 @@ import {
   AULA_HFD_USB_USAGE_PAGE,
   AULA_HFD_VENDOR_ID,
 } from "@openmouse/keyboard-protocol/aula-hfd";
-import { AulaHfdKeyboardHidClient } from "./hid.ts";
+import { AulaHfdKeyboardHidClient } from "./hfd-hid.ts";
 
 function collection(usagePage: number, usage: number): HIDCollectionInfo {
   return { usagePage, usage, inputReports: [], outputReports: [], featureReports: [], children: [] };

@@ -12,7 +12,7 @@ import {
   decodeAulaF99ProFrame,
   encodeAulaF99ProFrame,
 } from "@openmouse/keyboard-protocol/aula-f99pro";
-import { AulaF99ProHidClient } from "./hid.ts";
+import { AulaF99ProHidClient } from "./f99pro-hid.ts";
 
 function createFakeReceiver(options: { mutateUnrelatedByteAfterWrite?: boolean } = {}): HIDDevice {
   const listeners = new Set<(event: HIDInputReportEvent) => void>();
