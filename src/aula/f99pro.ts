@@ -1,4 +1,4 @@
-export * from "./transport.js";
+export * from "./f99pro-transport.js";
 
 export const AULA_F99_PRO_COMMAND = {
   readIdentity: 0x05,

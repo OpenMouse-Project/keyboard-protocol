@@ -30,7 +30,7 @@ import {
   encodeAulaHfdMagneticRt,
   encodeAulaHfdTransfer,
   extractAulaHfdSocdPairs,
-} from "./index.ts";
+} from "./hfd.ts";
 
 test("AULA HFD product catalog identifies verified MINI60HE MAX USB and 2.4 GHz receiver", () => {
   const usb = aulaHfdProduct(0x0c45, 0x80a1);

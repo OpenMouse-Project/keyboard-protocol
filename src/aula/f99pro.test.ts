@@ -4,7 +4,7 @@ import {
   AULA_F99_PRO_LIGHTING_PAGE_SIZE,
   applyAulaF99ProLightingPatch,
   decodeAulaF99ProLightingPage,
-} from "./index.ts";
+} from "./f99pro.ts";
 
 function lightingPage(): Uint8Array {
   const page = new Uint8Array(AULA_F99_PRO_LIGHTING_PAGE_SIZE);

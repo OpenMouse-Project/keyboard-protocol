@@ -10,7 +10,7 @@
  * `0xFF68:0x0061`).
  */
 
-export * from "./transport.js";
+export * from "./hfd-transport.js";
 
 import {
   AULA_HFD_BLOCK_SIZE,
@@ -22,7 +22,7 @@ import {
   AULA_HFD_USB_USAGE_PAGE,
   AULA_HFD_VENDOR_ID,
   type AulaHfdTransportKind,
-} from "./transport.js";
+} from "./hfd-transport.js";
 
 export interface AulaHfdProduct {
   vendorId: number;

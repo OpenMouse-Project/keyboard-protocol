@@ -101,12 +101,12 @@
       "import": "./dist/aula/index.js"
     },
     "./aula-f99pro": {
-      "types": "./dist/aula/f99pro/index.d.ts",
-      "import": "./dist/aula/f99pro/index.js"
+      "types": "./dist/aula/f99pro.d.ts",
+      "import": "./dist/aula/f99pro.js"
     },
     "./aula-hfd": {
-      "types": "./dist/aula/hfd/index.d.ts",
-      "import": "./dist/aula/hfd/index.js"
+      "types": "./dist/aula/hfd.d.ts",
+      "import": "./dist/aula/hfd.js"
     },
     "./holtek": {
       "types": "./dist/holtek/index.d.ts",
