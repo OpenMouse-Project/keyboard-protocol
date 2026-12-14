@@ -84,9 +84,10 @@ See [the Attack Shark ledger](docs/attackshark-support.md).
 
 ### AULA
 
-HERO 68 XS ([ledger](docs/aula-support.md)), F99 Pro lighting over its 2.4 GHz
-receiver ([notes](docs/aula-f99pro-support.md)) and MINI60HE MAX over USB and
-receiver ([notes](docs/aula-hfd-support.md)), all verified on hardware.
+HERO 68 XS over USB and its 8K receiver ([ledger](docs/aula-support.md)), F99 Pro
+lighting over its 2.4 GHz receiver ([notes](docs/aula-f99pro-support.md)) and
+MINI60HE MAX over USB and receiver ([notes](docs/aula-hfd-support.md)), all
+verified on hardware.
 
 ### Glorious
 

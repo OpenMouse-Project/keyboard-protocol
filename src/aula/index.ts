@@ -1,6 +1,7 @@
 export * from "./transport.js";
 import {
   AULA_HERO_68_XS_RECEIVER_PID,
+  AULA_HERO_68_XS_USB_PID,
   AULA_VENDOR_ID,
   AULA_V3_MAX_PAYLOAD,
   AULA_HFD_BLOCK_SIZE,
@@ -15,13 +16,8 @@ import {
 } from "./transport.js";
 
 /**
- * AULA HERO 68 XS (8K wireless receiver, USB 372E:106C) Bytech V3 / Wireless8K
- * pure protocol codec.
- *
- * All encoders and decoders here are transport-independent. Hardware evidence
- * comes from live captures and independent write/read-back/restore checks on
- * an AULA HERO 68 XS (model ID 0x120000000010, firmware 0x0117) through its
- * Beiying Tech 8K wireless receiver.
+ * Transport-independent Bytech V3 codecs for the HERO 68 XS over USB and its
+ * 8K wireless receiver. Hardware evidence is recorded in docs/aula-support.md.
  */
 
 
@@ -42,6 +38,13 @@ export const AULA_PRODUCTS: readonly AulaProduct[] = [
   {
     vendorId: AULA_VENDOR_ID,
     productId: AULA_HERO_68_XS_RECEIVER_PID,
+    name: "AULA HERO 68 XS",
+    modelId: AULA_HERO_68_XS_MODEL_ID,
+    verified: true,
+  },
+  {
+    vendorId: AULA_VENDOR_ID,
+    productId: AULA_HERO_68_XS_USB_PID,
     name: "AULA HERO 68 XS",
     modelId: AULA_HERO_68_XS_MODEL_ID,
     verified: true,

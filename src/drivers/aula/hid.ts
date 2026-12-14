@@ -10,6 +10,7 @@ import {
   AULA_CONFIG_USAGE,
   AULA_CONFIG_USAGE_PAGE,
   AULA_HERO_68_XS_KEYS,
+  AULA_HERO_68_XS_USB_PID,
   AULA_INFO_PARAM,
   AULA_PARAM,
   AULA_REPORT_ID,
@@ -126,16 +127,12 @@ function hasConfigCollection(collections: readonly HIDCollectionInfo[]): boolean
   );
 }
 
-/**
- * WebHID client for AULA Bytech V3 / Wireless8K keyboards (currently the
- * AULA HERO 68 XS via its 8K wireless receiver, USB 372E:106C).
- */
-
 const AULA_CUSTOM_MODE = AULA_MAIN_LIGHTING_MODES.indexOf("Custom");
 const AULA_MAIN_LIGHTING_EFFECTS = AULA_MAIN_LIGHTING_MODES
   .map((label, mode) => ({ id: String(mode), label }))
   .filter((effect) => Number(effect.id) !== AULA_CUSTOM_MODE);
 
+/** WebHID client for AULA Bytech V3 keyboards over USB or an 8K receiver. */
 export class AulaKeyboardHidClient {
   readonly device: HIDDevice;
   private queue: Promise<unknown> = Promise.resolve();
@@ -183,8 +180,12 @@ export class AulaKeyboardHidClient {
 
   private requireProduct(): AulaProduct {
     const product = AulaKeyboardHidClient.productFor(this.device);
-    if (!product) throw new Error("Not a supported AULA Wireless8K keyboard interface.");
+    if (!product) throw new Error("Not a supported AULA Bytech V3 keyboard interface.");
     return product;
+  }
+
+  private get isWired(): boolean {
+    return this.device.productId === AULA_HERO_68_XS_USB_PID;
   }
 
   onEvent(listener: (event: AulaV3Event) => void): () => void {
@@ -194,7 +195,10 @@ export class AulaKeyboardHidClient {
 
   async open(): Promise<void> {
     this.requireProduct();
-    if (!this.device.opened) await this.device.open();
+    if (!this.device.opened) {
+      this.verifiedModelId = null;
+      await this.device.open();
+    }
     if (!this.listening) {
       this.device.addEventListener("inputreport", this.onInputReport);
       this.listening = true;
@@ -234,7 +238,7 @@ export class AulaKeyboardHidClient {
     const model = decodeAulaModelId(modelReply.data);
     if (model.id !== product.modelId) {
       this.verifiedModelId = null;
-      throw new Error(`Unsupported AULA model ID 0x${model.hex} on shared 8K receiver.`);
+      throw new Error(`Unsupported AULA model ID 0x${model.hex} on ${this.isWired ? "USB" : "shared 8K receiver"}.`);
     }
     if (epoch !== this.linkEpoch) throw new Error("The AULA receiver link changed while the model was read.");
     this.verifiedModelId = model.id;
@@ -289,7 +293,7 @@ export class AulaKeyboardHidClient {
         firmwareRaw: fw.raw,
         firmwareLabel: fw.label,
         battery,
-        connected: this.receiverConnected,
+        connected: this.isWired || this.receiverConnected,
         systemMode,
         pollingRateHz,
         winLock: winLockReply ? winLockReply.data[0] !== 0 : null,
@@ -309,8 +313,10 @@ export class AulaKeyboardHidClient {
       return {
         brand: "AULA",
         name: product.name,
-        connectionType: "Wireless",
-        connectionDetail: this.receiverConnected ? "2.4 GHz 8K receiver" : "2.4 GHz 8K receiver (keyboard disconnected)",
+        connectionType: this.isWired ? "Wired" : "Wireless",
+        connectionDetail: this.isWired ? "USB" : (
+          this.receiverConnected ? "2.4 GHz 8K receiver" : "2.4 GHz 8K receiver (keyboard disconnected)"
+        ),
         firmware: [fw.label],
         firmwareVersion: fw.label,
         layout: "68-key ANSI",
@@ -740,7 +746,11 @@ export class AulaKeyboardHidClient {
     replyPromise.catch(() => undefined);
 
     try {
-      await this.sendFragmented(txPacket);
+      if (this.isWired) {
+        await this.device.sendReport(AULA_REPORT_ID, txPacket.subarray(1));
+      } else {
+        await this.sendFragmented(txPacket);
+      }
     } catch (error) {
       this.pendingReply?.reject(error instanceof Error ? error : new Error(String(error)));
       this.pendingReply = null;
@@ -797,6 +807,12 @@ export class AulaKeyboardHidClient {
 
   private handleInputReport(event: HIDInputReportEvent): void {
     if (event.reportId !== AULA_REPORT_ID) return;
+    if (this.isWired) {
+      const { buffer, byteOffset, byteLength } = event.data;
+      this.handleV3Body(new Uint8Array(buffer, byteOffset, byteLength));
+      return;
+    }
+
     const frame = decodeAulaReport09(event.data);
     if (!frame) return;
 

@@ -132,6 +132,18 @@ test("an AULA HERO 68 XS 8K receiver goes to the AULA driver instead of VIA", ()
   assert.ok(createSupportedClient(other) instanceof ViaHidClient);
 });
 
+test("the wired AULA HERO 68 XS configuration interface goes to the AULA driver instead of VIA", () => {
+  const ids = { vendorId: 0x372e, productId: 0x103e };
+  const config = fakeDevice({ ...ids, collections: [collection(0xff60, 0x61), collection(0xff00, 1)] });
+  assert.ok(createSupportedClient(config) instanceof AulaKeyboardHidClient);
+  assert.ok(AULA_HID_FILTERS.some((filter) =>
+    filter.vendorId === ids.vendorId && filter.productId === ids.productId
+    && filter.usagePage === 0xff60 && filter.usage === 0x61,
+  ));
+  const keyboard = fakeDevice({ ...ids, collections: [collection(1, 6)] });
+  assert.equal(AulaKeyboardHidClient.isSupported(keyboard), false);
+});
+
 test("an AULA F99 Pro 2.4 GHz receiver goes to its driver", () => {
   const receiver = fakeDevice({ vendorId: 0x3554, productId: 0xfa09, collections: [collection(0xff02, 0x0002)] });
   assert.ok(createSupportedClient(receiver) instanceof AulaF99ProHidClient);

@@ -1,25 +1,20 @@
 /**
- * AULA HUB Bytech V3 / Wireless8K transport framing (USB Report 0x09).
+ * AULA HUB Bytech V3 transport framing (HID Report 0x09).
  *
- * Two layers carry configuration traffic over the 0xFF60:0x61 collection:
- * 1. Report 0x09 fragmentation with 3-bit sequence numbers, 14-byte chunks,
- *    bidirectional zero-length ACKs, and 8-bit additive checksums.
- * 2. 63-byte V3 business packets (`0x09 || B[0..62]` on TX, `B[0..62]` on RX)
- *    carrying command, param, aux, page counters, payload length, up to 56
- *    payload bytes, and a complemented checksum.
- *
- * Evidence: hardware captures and independent read-back tests on an AULA
- * HERO 68 XS through its 8K wireless receiver (372E:106C, firmware 0x0117).
+ * On the 0xFF60:0x61 collection, the wired keyboard sends one 63-byte V3 body
+ * per report. The 8K receiver wraps the same protocol in 19-byte reports
+ * with 14-byte fragments, 3-bit sequence numbers, and zero-length ACKs.
  */
 
 export const AULA_VENDOR_ID = 0x372e;
 export const AULA_HERO_68_XS_RECEIVER_PID = 0x106c;
+export const AULA_HERO_68_XS_USB_PID = 0x103e;
 export const AULA_CONFIG_USAGE_PAGE = 0xff60;
 export const AULA_CONFIG_USAGE = 0x61;
 
-/** HID report ID for Wireless8K fragmented packets and receiver link events. */
+/** HID report ID for wired V3 bodies, Wireless8K fragments, and receiver link events. */
 export const AULA_REPORT_ID = 0x09;
-/** WebHID payload size for report 0x09 (hidraw prepends 0x09 for 20 bytes). */
+/** Wireless8K WebHID payload size (hidraw prepends 0x09 for 20 bytes). */
 export const AULA_REPORT_DATA_SIZE = 19;
 export const AULA_FRAGMENT_MAGIC = 0x66;
 export const AULA_RECEIVER_EVENT_MAGIC = 0x0a;
@@ -27,7 +22,7 @@ export const AULA_FRAGMENT_MAX_DATA = 14;
 
 /** Host-to-device V3 business packet length (`0x09` prefix + 63-byte body). */
 export const AULA_TX_PACKET_SIZE = 64;
-/** Device-to-host V3 business packet length (63-byte body). */
+/** Device-to-host V3 body length. Also the WebHID payload size in both USB directions. */
 export const AULA_RX_PACKET_SIZE = 63;
 /** Maximum payload bytes in a single V3 business packet. */
 export const AULA_V3_MAX_PAYLOAD = 56;
@@ -222,7 +217,7 @@ export function encodeAulaV3Request(options: {
   return out;
 }
 
-/** Decodes a reassembled 63-byte device-to-host V3 business packet, or returns `null` if invalid. */
+/** Decodes a 63-byte device-to-host V3 body, or returns `null` if invalid. */
 export function decodeAulaV3Reply(body: Uint8Array): AulaV3Packet | null {
   if (body.length !== AULA_RX_PACKET_SIZE) return null;
   if (body[62] !== aulaV3Checksum(body)) return null;

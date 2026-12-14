@@ -5,12 +5,14 @@ import {
   AULA_CONFIG_USAGE,
   AULA_CONFIG_USAGE_PAGE,
   AULA_HERO_68_XS_RECEIVER_PID,
+  AULA_HERO_68_XS_USB_PID,
   AULA_INFO_PARAM,
   AULA_PARAM,
   AULA_REPORT_ID,
   AULA_VENDOR_ID,
   aulaV3Checksum,
   decodeAulaReport09,
+  decodeAulaV3Reply,
   encodeAulaAck,
   fragmentAulaPacket,
   type AulaV3Event,
@@ -73,6 +75,7 @@ function buildReplyBody(options: {
 function createFakeAulaDevice(options: {
   modelBytes?: readonly number[];
   dropFirstAck?: boolean;
+  wired?: boolean;
 } = {}) {
   const listeners = new Set<(event: HIDInputReportEvent) => void>();
   let rxChunks: Uint8Array[] = [];
@@ -103,6 +106,11 @@ function createFakeAulaDevice(options: {
   };
 
   const sendBody = (body: Uint8Array) => {
+    if (options.wired) {
+      queueMicrotask(() => emitRaw(body));
+      return;
+    }
+
     const { fragments, nextSeq } = fragmentAulaPacket(body, devSeq);
     devSeq = nextSeq;
     for (const fragment of fragments) {
@@ -294,8 +302,8 @@ function createFakeAulaDevice(options: {
 
   const hid = {
     vendorId: AULA_VENDOR_ID,
-    productId: AULA_HERO_68_XS_RECEIVER_PID,
-    productName: "Beiying Tech 8K Wireless Receiver",
+    productId: options.wired ? AULA_HERO_68_XS_USB_PID : AULA_HERO_68_XS_RECEIVER_PID,
+    productName: options.wired ? "HERO 68 XS" : "Beiying Tech 8K Wireless Receiver",
     opened: false,
     collections: [{
       usagePage: AULA_CONFIG_USAGE_PAGE,
@@ -316,6 +324,13 @@ function createFakeAulaDevice(options: {
     async sendReport(reportId: number, data: BufferSource) {
       assert.equal(reportId, AULA_REPORT_ID);
       const raw = new Uint8Array(data as ArrayBuffer);
+      if (options.wired) {
+        assert.equal(raw.length, 63, "USB sends one V3 body per report");
+        assert.ok(decodeAulaV3Reply(raw), "USB sends the body with a valid V3 checksum");
+        queueMicrotask(() => handleRequestBody(raw));
+        return;
+      }
+
       const frame = decodeAulaReport09(raw);
       assert.ok(frame, "host must only send valid Report 0x09 frames");
       if (frame.kind !== "data") return;
@@ -365,6 +380,8 @@ test("AulaKeyboardHidClient reads full HERO 68 XS status and recovers from a dro
   const status = await client.readStatus();
   assert.equal(status.brand, "AULA");
   assert.equal(status.name, "AULA HERO 68 XS");
+  assert.equal(status.connectionType, "Wireless");
+  assert.equal(status.connectionDetail, "2.4 GHz 8K receiver");
   assert.equal(status.firmwareVersion, "V1.170");
   assert.equal(status.activeProfile, 0);
   assert.equal(status.profileCount, 3);
@@ -385,6 +402,34 @@ test("AulaKeyboardHidClient reads full HERO 68 XS status and recovers from a dro
   assert.equal(status.brightness?.value, status.aula?.mainLighting?.brightness);
   assert.equal(status.lightingEffect, "17");
   assert.equal(status.lightingEffects?.some((effect) => effect.label === "Custom"), false);
+  await client.close();
+});
+
+test("AulaKeyboardHidClient exchanges whole V3 reports over USB and verifies the model before writing", async () => {
+  const { hid, sendBody, seenCommands, setModelBytes } = createFakeAulaDevice({
+    wired: true,
+    modelBytes: [0, 0, 0, 0, 0, 1],
+  });
+  const client = new AulaKeyboardHidClient(hid);
+  await assert.rejects(() => client.setPollingRate(8000), /Unsupported AULA model ID .* on USB/);
+  assert.deepEqual(seenCommands, [{ cmd: AULA_COMMAND.readInfo, param: AULA_INFO_PARAM.modelId }]);
+  setModelBytes([0x12, 0, 0, 0, 0, 0x10]);
+
+  const events: AulaV3Event[] = [];
+  client.onEvent((event) => events.push(event));
+  sendBody(buildReplyBody({ cmd: 0xfe, param: 0x05, aux: 0x26, pages: 0x10 }));
+  const status = await client.readStatus();
+  assert.deepEqual(events, [{ kind: "battery", percent: 38, charging: true, full: false, statusByte: 0x10 }]);
+  assert.equal(status.connectionType, "Wired");
+  assert.equal(status.connectionDetail, "USB");
+  assert.equal(status.aula?.connected, true);
+  assert.equal(status.aula?.modelId, "120000000010");
+  assert.equal(status.firmwareVersion, "V1.170");
+  assert.equal(await client.setPollingRate(8000), 8000);
+  assert.deepEqual(seenCommands.slice(-2), [
+    { cmd: AULA_COMMAND.writeParam, param: AULA_PARAM.pollingRate },
+    { cmd: AULA_COMMAND.readParam, param: AULA_PARAM.pollingRate },
+  ]);
   await client.close();
 });
 
