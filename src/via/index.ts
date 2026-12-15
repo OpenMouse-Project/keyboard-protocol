@@ -1299,6 +1299,8 @@ export function parseViaDefinition(source: unknown): ViaDefinition {
   return parseServedDefinition(def, { rows: matrix.rows!, cols: matrix.cols! });
 }
 
+export { normalizeRawViaDefinition } from "./definition-file.ts";
+
 export const VIA_USAGE_PAGE = 0xff60;
 export const VIA_USAGE = 0x61;
 export const VIA_REPORT_ID = 0;
