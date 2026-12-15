@@ -231,7 +231,8 @@ test("a board that never answers keyboard values connects with them unknown and 
     macroBufferSize: 16,
   });
   await via.readStatus();
-  assert.equal(board.sent.filter((frame) => frame[0] === VIA_COMMAND.getKeyboardValue).length, 1);
+  await via.readStatus();
+  assert.equal(board.sent.filter((frame) => frame[0] === VIA_COMMAND.getKeyboardValue).length, 2);
   assert.deepEqual(await via.readKeymap(MATRIX), [[4, 5, 6, 7, 8, 9], [0x5100, 0x5101, 0x5102, 0x5103, 0x5104, 0x5105]]);
   await assert.rejects(via.setLayoutOptions(1), /did not answer/);
   await assert.rejects(via.readKeymap(MATRIX), /Reconnect/);
@@ -280,15 +281,17 @@ test("a late reply that reaches a new connection to the same board is dropped th
 
 const valueReads = (board: FakeViaBoard) => board.sent.filter((frame) => frame[0] === VIA_COMMAND.getKeyboardValue).map((frame) => frame[1]);
 
-test("a status read that timed out is not sent again by a new client for a board with the same ids", async () => {
+test("a status read that timed out twice in a row is not sent again by a new client for a board with the same ids", async () => {
   const first = new FakeViaBoard();
   const second = new FakeViaBoard();
-  second.productId = first.productId;
-  for (const board of [first, second]) {
+  const third = new FakeViaBoard();
+  second.productId = third.productId = first.productId;
+  for (const board of [first, second, third]) {
     board.ignored.add(VIA_COMMAND.getKeyboardValue);
     assert.equal((await client(board).readStatus()).via?.layoutOptions, null);
   }
-  assert.equal(valueReads(first).length + valueReads(second).length, 1);
+  assert.equal(valueReads(first).length + valueReads(second).length, 2);
+  assert.equal(valueReads(third).length, 0);
   const other = new FakeViaBoard();
   assert.equal((await client(other).readStatus()).via?.layoutOptions, 3);
 });
@@ -296,8 +299,9 @@ test("a status read that timed out is not sent again by a new client for a board
 test("layout options are read first and survive a board that ignores the firmware and keycodes versions", async () => {
   const first = new FakeViaBoard();
   const second = new FakeViaBoard();
-  second.productId = first.productId;
-  for (const board of [first, second]) {
+  const third = new FakeViaBoard();
+  second.productId = third.productId = first.productId;
+  for (const board of [first, second, third]) {
     board.ignoredValues = new Set([0x04, 0x06]);
     const status = await client(board).readStatus();
     assert.equal(status.via?.layoutOptions, 3);
@@ -306,7 +310,32 @@ test("layout options are read first and survive a board that ignores the firmwar
     assert.equal(status.via?.uptimeMs, 1000);
   }
   assert.deepEqual(valueReads(first), [0x02, 0x04, 0x06, 0x01]);
-  assert.deepEqual(valueReads(second), [0x02, 0x01]);
+  assert.deepEqual(valueReads(second), [0x02, 0x04, 0x06, 0x01]);
+  assert.deepEqual(valueReads(third), [0x02, 0x01]);
+});
+
+test("one dropped layout options reply does not hide the layout from the next client", async () => {
+  const board = new FakeViaBoard();
+  for (const dropped of [true, false, true, false]) {
+    board.ignoredValues = new Set(dropped ? [0x02] : []);
+    assert.equal((await client(board).readStatus()).via?.layoutOptions, dropped ? null : 3);
+  }
+  assert.deepEqual(valueReads(board), [0x02, 0x02, 0x04, 0x06, 0x01, 0x02, 0x02, 0x04, 0x06, 0x01]);
+});
+
+test("a board that never answers keyboard values costs two of them per session", async () => {
+  const board = new FakeViaBoard();
+  board.ignored.add(VIA_COMMAND.getKeyboardValue);
+  for (let index = 0; index < 3; index += 1) assert.equal((await client(board).readStatus()).via?.layoutOptions, null);
+  assert.deepEqual(valueReads(board), [0x02, 0x02]);
+});
+
+test("a board that answers the macro count but never the buffer size stops being asked for both", async () => {
+  const board = new FakeViaBoard();
+  board.ignored.add(VIA_COMMAND.macroGetBufferSize);
+  for (let index = 0; index < 3; index += 1) await client(board).readStatus();
+  const macroReads = board.sent.filter((frame) => frame[0] === VIA_COMMAND.macroGetCount || frame[0] === VIA_COMMAND.macroGetBufferSize).map((frame) => frame[0]);
+  assert.deepEqual(macroReads, [VIA_COMMAND.macroGetCount, VIA_COMMAND.macroGetBufferSize, VIA_COMMAND.macroGetCount, VIA_COMMAND.macroGetBufferSize]);
 });
 
 test("the switch matrix reads as one big-endian bit mask per row", async () => {

@@ -60,7 +60,7 @@ class ViaTimeoutError extends Error {}
 const answers = (frame: Uint8Array, request: Uint8Array, headerLength: number): boolean =>
   viaReplyMatches(viaIsUnhandled(frame) ? Uint8Array.of(request[0]!, ...frame.subarray(1)) : frame, request, headerLength);
 
-type ViaBoard = { unanswered: Set<string>; late: { request: Uint8Array; headerLength: number }[] };
+type ViaBoard = { timeouts: Map<string, number>; late: { request: Uint8Array; headerLength: number }[] };
 
 const boards = new Map<string, ViaBoard>();
 
@@ -100,7 +100,7 @@ export class ViaHidClient {
   constructor(device: HIDDevice) {
     this.device = device;
     const id = `${device.vendorId}:${device.productId}`;
-    this.board = boards.get(id) ?? { unanswered: new Set(), late: [] };
+    this.board = boards.get(id) ?? { timeouts: new Map(), late: [] };
     boards.set(id, this.board);
   }
 
@@ -177,13 +177,18 @@ export class ViaHidClient {
     }
   }
 
-  private async optional<T>(path: readonly number[], read: () => Promise<T>): Promise<T | null> {
-    if (path.some((_, index) => this.board.unanswered.has(path.slice(0, index + 1).join()))) return null;
+  private async optional<T>(reads: Map<string, boolean>, path: readonly number[], read: () => Promise<T>): Promise<T | null> {
+    const skipped = (key: string) => reads.get(key) === false || (this.board.timeouts.get(key) ?? 0) >= 2;
+    if (path.some((_, index) => skipped(path.slice(0, index + 1).join()))) return null;
+    const key = path.join();
     try {
-      return await read();
+      const value = await read();
+      reads.set(key, reads.get(key) ?? true);
+      return value;
     } catch (error) {
-      if (error instanceof ViaTimeoutError) this.board.unanswered.add(path.join());
-      else if (!(error instanceof ViaUnhandledError)) throw error;
+      if (error instanceof ViaTimeoutError) reads.set(key, false);
+      else if (error instanceof ViaUnhandledError) reads.set(key, reads.get(key) ?? true);
+      else throw error;
       return null;
     }
   }
@@ -237,15 +242,17 @@ export class ViaHidClient {
   readStatus(): Promise<KeyboardStatus> {
     return this.serialized(async () => {
       const protocolVersion = await this.protocolVersion();
-      const layerCount = await this.optional([VIA_COMMAND.getLayerCount], () => this.layerCount(false));
+      const reads = new Map<string, boolean>();
+      const layerCount = await this.optional(reads, [VIA_COMMAND.getLayerCount], () => this.layerCount(false));
       const value = (id: number, path = [VIA_COMMAND.getKeyboardValue, id]) =>
-        this.optional(path, async () => viaUint32(await this.keyboardValue(id, 4, false)));
+        this.optional(reads, path, async () => viaUint32(await this.keyboardValue(id, 4, false)));
       const layoutOptions = await value(VIA_KEYBOARD_VALUE.layoutOptions, [VIA_COMMAND.getKeyboardValue]);
       const firmwareVersion = await value(VIA_KEYBOARD_VALUE.firmwareVersion);
       const keycodesVersion = await value(VIA_KEYBOARD_VALUE.keycodesVersion);
       const uptimeMs = await value(VIA_KEYBOARD_VALUE.uptime);
-      const macroCount = await this.optional([VIA_COMMAND.macroGetCount], async () => decodeViaMacroCount(await this.call(encodeViaMacroGetCount(), 0, false)));
-      const macroBufferSize = await this.optional([VIA_COMMAND.macroGetCount], async () => decodeViaMacroBufferSize(await this.call(encodeViaMacroGetBufferSize(), 0, false)));
+      const macroCount = await this.optional(reads, [VIA_COMMAND.macroGetCount], async () => decodeViaMacroCount(await this.call(encodeViaMacroGetCount(), 0, false)));
+      const macroBufferSize = await this.optional(reads, [VIA_COMMAND.macroGetCount], async () => decodeViaMacroBufferSize(await this.call(encodeViaMacroGetBufferSize(), 0, false)));
+      for (const [key, answered] of reads) this.board.timeouts.set(key, answered ? 0 : (this.board.timeouts.get(key) ?? 0) + 1);
       const via: ViaStatus = {
         protocolVersion, layerCount, firmwareVersion, keycodesVersion, layoutOptions, uptimeMs, macroCount, macroBufferSize,
       };
