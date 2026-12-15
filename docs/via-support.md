@@ -29,8 +29,12 @@ fake board only. Other boards, and VIA protocols other than 11, are unverified.
   paired by command id plus the echoed addressing bytes, and a timeout faults
   the session until reconnect. The status reads after the protocol version
   (layer count, keyboard values, macro count and buffer size) are the exception:
-  a timeout there reports the value as unknown, that read is not sent again on
-  the same connection, and a late reply to it is dropped.
+  a timeout there reports the value as unknown, and that read is not sent again
+  to any board with the same vendor and product id for the rest of the session,
+  because OpenMouse Desktop opens a new connection for every operation. Layout
+  options are read first of the keyboard values: a timeout there skips every
+  keyboard value, while a timeout on a later one skips only that value. A late
+  reply to a timed-out read is dropped by any connection to that board.
 
 ## Implemented
 

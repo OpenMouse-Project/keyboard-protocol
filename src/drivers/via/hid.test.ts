@@ -6,9 +6,11 @@ import { VIA_COMMAND, VIA_REPORT_LENGTH, decodeViaKeymap, encodeViaKeymap } from
 
 const MATRIX = { rows: 2, cols: 3 };
 
+let boards = 0;
+
 class FakeViaBoard {
   vendorId = 0xfeed;
-  productId = 0x0001;
+  productId = ++boards;
   productName = "Test VIA Board";
   opened = false;
   collections = [{ usagePage: 0xff60, usage: 0x61, inputReports: [], outputReports: [], featureReports: [], children: [] }];
@@ -23,6 +25,7 @@ class FakeViaBoard {
   corruptKeymapWrites = false;
   silent = false;
   ignored = new Set<number>();
+  ignoredValues = new Set<number>();
   answerLate = false;
   sent: number[][] = [];
   private held: Uint8Array<ArrayBuffer>[] = [];
@@ -38,7 +41,7 @@ class FakeViaBoard {
     this.sent.push([...request]);
     if (this.silent) return;
     const reply = this.respond(request);
-    if (this.ignored.has(request[0]!)) {
+    if (this.ignored.has(request[0]!) || (request[0] === VIA_COMMAND.getKeyboardValue && this.ignoredValues.has(request[1]!))) {
       if (this.answerLate) this.held.push(reply);
       return;
     }
@@ -254,11 +257,56 @@ test("a macro count that times out skips the buffer size read", async () => {
 test("a late reply to a timed-out status read is not taken as the answer to a later request", async () => {
   const board = new FakeViaBoard();
   board.ignored.add(VIA_COMMAND.getKeyboardValue);
-  board.unhandled.add(0x04);
+  board.unhandled.add(0x02);
   board.answerLate = true;
   const status = await client(board).readStatus();
-  assert.equal(status.via?.firmwareVersion, null);
+  assert.equal(status.via?.layoutOptions, null);
   assert.equal(status.via?.macroCount, 3);
+});
+
+test("a late reply that reaches a new connection to the same board is dropped there too", async () => {
+  const board = new FakeViaBoard();
+  board.ignored.add(VIA_COMMAND.getKeyboardValue);
+  board.ignored.add(VIA_COMMAND.macroGetCount);
+  board.unhandled.add(0x02);
+  board.answerLate = true;
+  const first = client(board);
+  await first.readStatus();
+  await first.close();
+  const status = await client(board).readStatus();
+  assert.equal(status.via?.protocolVersion, 9);
+  assert.equal(status.via?.layerCount, 2);
+});
+
+const valueReads = (board: FakeViaBoard) => board.sent.filter((frame) => frame[0] === VIA_COMMAND.getKeyboardValue).map((frame) => frame[1]);
+
+test("a status read that timed out is not sent again by a new client for a board with the same ids", async () => {
+  const first = new FakeViaBoard();
+  const second = new FakeViaBoard();
+  second.productId = first.productId;
+  for (const board of [first, second]) {
+    board.ignored.add(VIA_COMMAND.getKeyboardValue);
+    assert.equal((await client(board).readStatus()).via?.layoutOptions, null);
+  }
+  assert.equal(valueReads(first).length + valueReads(second).length, 1);
+  const other = new FakeViaBoard();
+  assert.equal((await client(other).readStatus()).via?.layoutOptions, 3);
+});
+
+test("layout options are read first and survive a board that ignores the firmware and keycodes versions", async () => {
+  const first = new FakeViaBoard();
+  const second = new FakeViaBoard();
+  second.productId = first.productId;
+  for (const board of [first, second]) {
+    board.ignoredValues = new Set([0x04, 0x06]);
+    const status = await client(board).readStatus();
+    assert.equal(status.via?.layoutOptions, 3);
+    assert.equal(status.via?.firmwareVersion, null);
+    assert.equal(status.via?.keycodesVersion, null);
+    assert.equal(status.via?.uptimeMs, 1000);
+  }
+  assert.deepEqual(valueReads(first), [0x02, 0x04, 0x06, 0x01]);
+  assert.deepEqual(valueReads(second), [0x02, 0x01]);
 });
 
 test("the switch matrix reads as one big-endian bit mask per row", async () => {
