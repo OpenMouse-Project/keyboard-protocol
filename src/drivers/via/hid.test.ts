@@ -22,7 +22,10 @@ class FakeViaBoard {
   unhandled = new Set<number>([0x06]);
   corruptKeymapWrites = false;
   silent = false;
+  ignored = new Set<number>();
+  answerLate = false;
   sent: number[][] = [];
+  private held: Uint8Array<ArrayBuffer>[] = [];
   private listeners = new Set<(event: HIDInputReportEvent) => void>();
 
   async open(): Promise<void> { this.opened = true; }
@@ -35,8 +38,14 @@ class FakeViaBoard {
     this.sent.push([...request]);
     if (this.silent) return;
     const reply = this.respond(request);
-    const event = { reportId: 0, data: new DataView(reply.buffer), device: this } as unknown as HIDInputReportEvent;
-    for (const listener of this.listeners) listener(event);
+    if (this.ignored.has(request[0]!)) {
+      if (this.answerLate) this.held.push(reply);
+      return;
+    }
+    for (const frame of [...this.held.splice(0), reply]) {
+      const event = { reportId: 0, data: new DataView(frame.buffer), device: this } as unknown as HIDInputReportEvent;
+      for (const listener of this.listeners) listener(event);
+    }
   }
 
   private respond(request: Uint8Array): Uint8Array<ArrayBuffer> {
@@ -201,6 +210,55 @@ test("a silent board times out and the session refuses further commands", async 
   await assert.rejects(via.readKeycode(0, 0, 0), /did not answer/);
   board.silent = false;
   await assert.rejects(via.readKeycode(0, 0, 0), /Reconnect/);
+});
+
+test("a board that never answers keyboard values connects with them unknown and stays usable", async () => {
+  const board = new FakeViaBoard();
+  board.ignored.add(VIA_COMMAND.getKeyboardValue);
+  const via = client(board);
+  const status = await via.readStatus();
+  assert.deepEqual(status.via, {
+    protocolVersion: 9,
+    layerCount: 2,
+    firmwareVersion: null,
+    keycodesVersion: null,
+    layoutOptions: null,
+    uptimeMs: null,
+    macroCount: 3,
+    macroBufferSize: 16,
+  });
+  await via.readStatus();
+  assert.equal(board.sent.filter((frame) => frame[0] === VIA_COMMAND.getKeyboardValue).length, 1);
+  assert.deepEqual(await via.readKeymap(MATRIX), [[4, 5, 6, 7, 8, 9], [0x5100, 0x5101, 0x5102, 0x5103, 0x5104, 0x5105]]);
+  await assert.rejects(via.setLayoutOptions(1), /did not answer/);
+  await assert.rejects(via.readKeymap(MATRIX), /Reconnect/);
+});
+
+test("a board that never answers the protocol version still fails", async () => {
+  const board = new FakeViaBoard();
+  board.ignored.add(VIA_COMMAND.getProtocolVersion);
+  const via = client(board);
+  await assert.rejects(via.readStatus(), /did not answer/);
+  await assert.rejects(via.readStatus(), /Reconnect/);
+});
+
+test("a macro count that times out skips the buffer size read", async () => {
+  const board = new FakeViaBoard();
+  board.ignored.add(VIA_COMMAND.macroGetCount);
+  const status = await client(board).readStatus();
+  assert.equal(status.via?.macroCount, null);
+  assert.equal(status.via?.macroBufferSize, null);
+  assert.equal(board.sent.some((frame) => frame[0] === VIA_COMMAND.macroGetBufferSize), false);
+});
+
+test("a late reply to a timed-out status read is not taken as the answer to a later request", async () => {
+  const board = new FakeViaBoard();
+  board.ignored.add(VIA_COMMAND.getKeyboardValue);
+  board.unhandled.add(0x04);
+  board.answerLate = true;
+  const status = await client(board).readStatus();
+  assert.equal(status.via?.firmwareVersion, null);
+  assert.equal(status.via?.macroCount, 3);
 });
 
 test("the switch matrix reads as one big-endian bit mask per row", async () => {

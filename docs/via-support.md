@@ -25,8 +25,12 @@ fake board only. Other boards, and VIA protocols other than 11, are unverified.
 - One raw-HID collection: usage page `0xFF60`, usage `0x61`, 32-byte reports.
 - The driver matches the collection only, not vendor or product ids, so any
   VIA board is recognised. Brand drivers in the registry take precedence.
-- There is no transaction id. Replies are paired by command id plus the echoed
-  addressing bytes, and a timeout faults the session until reconnect.
+- There is no transaction id. Replies, the unhandled reply `0xFF` included, are
+  paired by command id plus the echoed addressing bytes, and a timeout faults
+  the session until reconnect. The status reads after the protocol version
+  (layer count, keyboard values, macro count and buffer size) are the exception:
+  a timeout there reports the value as unknown, that read is not sent again on
+  the same connection, and a late reply to it is dropped.
 
 ## Implemented
 
