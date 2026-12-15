@@ -323,6 +323,34 @@ test("one dropped layout options reply does not hide the layout from the next cl
   assert.deepEqual(valueReads(board), [0x02, 0x02, 0x04, 0x06, 0x01, 0x02, 0x02, 0x04, 0x06, 0x01]);
 });
 
+test("an explicit unhandled reply resets the count of dropped layout options replies", async () => {
+  const board = new FakeViaBoard();
+  board.unhandled.add(0x02);
+  for (const dropped of [true, false, true, true, true]) {
+    board.ignoredValues = new Set(dropped ? [0x02] : []);
+    assert.equal((await client(board).readStatus()).via?.layoutOptions, null);
+  }
+  assert.deepEqual(valueReads(board), [0x02, 0x02, 0x04, 0x06, 0x01, 0x02, 0x02]);
+});
+
+test("a status read that fails partway still counts its timeouts", async () => {
+  const board = new FakeViaBoard();
+  board.ignored.add(VIA_COMMAND.getKeyboardValue);
+  const send = board.sendReport.bind(board);
+  let unplug = true;
+  board.sendReport = async (reportId, source) => {
+    const request = source instanceof ArrayBuffer ? new Uint8Array(source) : new Uint8Array(source.buffer, source.byteOffset, source.byteLength);
+    if (unplug && request[0] === VIA_COMMAND.macroGetCount) {
+      unplug = false;
+      throw new Error("The device was unplugged.");
+    }
+    return send(reportId, source);
+  };
+  await assert.rejects(client(board).readStatus(), /unplugged/);
+  for (let index = 0; index < 3; index += 1) await client(board).readStatus();
+  assert.deepEqual(valueReads(board), [0x02, 0x02]);
+});
+
 test("a board that never answers keyboard values costs two of them per session", async () => {
   const board = new FakeViaBoard();
   board.ignored.add(VIA_COMMAND.getKeyboardValue);

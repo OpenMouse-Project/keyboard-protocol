@@ -186,7 +186,10 @@ export class ViaHidClient {
       reads.set(key, reads.get(key) ?? true);
       return value;
     } catch (error) {
-      if (error instanceof ViaTimeoutError) reads.set(key, false);
+      if (error instanceof ViaTimeoutError) {
+        reads.set(key, false);
+        this.board.timeouts.set(key, (this.board.timeouts.get(key) ?? 0) + 1);
+      }
       else if (error instanceof ViaUnhandledError) reads.set(key, reads.get(key) ?? true);
       else throw error;
       return null;
@@ -252,7 +255,7 @@ export class ViaHidClient {
       const uptimeMs = await value(VIA_KEYBOARD_VALUE.uptime);
       const macroCount = await this.optional(reads, [VIA_COMMAND.macroGetCount], async () => decodeViaMacroCount(await this.call(encodeViaMacroGetCount(), 0, false)));
       const macroBufferSize = await this.optional(reads, [VIA_COMMAND.macroGetCount], async () => decodeViaMacroBufferSize(await this.call(encodeViaMacroGetBufferSize(), 0, false)));
-      for (const [key, answered] of reads) this.board.timeouts.set(key, answered ? 0 : (this.board.timeouts.get(key) ?? 0) + 1);
+      for (const [key, answered] of reads) if (answered) this.board.timeouts.set(key, 0);
       const via: ViaStatus = {
         protocolVersion, layerCount, firmwareVersion, keycodesVersion, layoutOptions, uptimeMs, macroCount, macroBufferSize,
       };
