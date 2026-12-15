@@ -36,7 +36,6 @@ test("a raw VIA definition file becomes the key list the shared parser reads", (
   assert.equal(definition.optionKeys[0]?.[0]?.length, 1);
   assert.equal(definition.optionKeys[0]?.[1]?.length, 1);
   assert.deepEqual(definition.optionKeys[0]?.[0]?.map((key) => [key.row, key.col, key.x, key.y]), [[1, 1, 1, 1]]);
-  // The alternative key is moved over the default key instead of sitting one unit to its right.
   assert.deepEqual(definition.optionKeys[0]?.[1]?.map((key) => [key.row, key.col, key.x, key.y]), [[1, 2, 1, 1]]);
 });
 

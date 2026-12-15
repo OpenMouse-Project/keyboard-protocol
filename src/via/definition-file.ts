@@ -1,10 +1,5 @@
 import type { ViaKey } from "./index.ts";
 
-/**
- * A VIA definition file uses vendorId/productId strings and KLE keymap rows.
- * The normalized form served by usevia.app carries a combined vendorProductId
- * and a flat key list. This adapter turns the file into that normalized shape.
- */
 type UnknownRecord = Record<string, unknown>;
 
 interface KeyGroup {
@@ -44,7 +39,6 @@ interface Bounds {
   y1: number;
 }
 
-/** The label positions KLE uses for each alignment setting. */
 const ALIGNMENT: readonly (readonly number[])[] = [
   [0, 6, 2, 8, 9, 11, 3, 5, 1, 4, 7, 10],
   [1, 7, -1, -1, 9, 11, 4, -1, -1, -1, -1, 10],
@@ -237,7 +231,6 @@ function layoutFromKle(layout: Layout): { width: number; height: number; keys: S
   }
   const optionKeys: Record<number, Record<number, ServedKey[]>> = {};
   for (const [group, options] of groups) {
-    // Some definitions only describe the alternative choices. Use choice 0 as the reference when it exists.
     const baseKeys = options.get(0) ?? options.values().next().value;
     if (!baseKeys || baseKeys.length === 0) continue;
     const base = pivotPoint(pivot(baseKeys));
@@ -246,7 +239,6 @@ function layoutFromKle(layout: Layout): { width: number; height: number; keys: S
       const delta = choice === 0 ? { x: 0, y: 0 } : { x: pivotPoint(pivot(keys)).x - base.x, y: pivotPoint(pivot(keys)).y - base.y };
       optionKeys[group]![choice] = keys.map((key) => {
         const normalized = viaKey(key, minX, minY);
-        // Move the alternative over the default, but keep its rotation origin anchored to the board.
         return { ...normalized, x: normalized.x - delta.x, y: normalized.y - delta.y };
       });
     }
@@ -283,7 +275,6 @@ function combinedId(definition: UnknownRecord): number | null {
   return vendorId * 65536 + productId;
 }
 
-/** Returns the definition in the normalized key-list shape, or the input unchanged when it is already there. */
 export function normalizeRawViaDefinition(source: unknown): unknown {
   const definition = record(source);
   if (!definition) return source;
