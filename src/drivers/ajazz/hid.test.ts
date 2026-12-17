@@ -5,16 +5,27 @@ import {
   AJAZZ_AK820_PRO_DONGLE_PID,
   AJAZZ_AK820_PRO_LEGACY_USAGE_PAGE,
   AJAZZ_AK820_PRO_VENDOR_ID,
+  AJAZZ_AK820_PRO_VENDOR_USAGE_PAGE,
   AJAZZ_AK820_PRO_WIRED_PID,
   AJAZZ_AK820_PRO_WIRELESS_USAGE_PAGE,
   AJAZZ_LEGACY_CMD,
   AJAZZ_WIRELESS_CMD,
+  ajazzMacroDataLength,
+  ajazzSum16,
   ajazzWirelessChecksum,
+  type AjazzMacroDef,
 } from "../../ajazz/index.js";
 import { AjazzAk820ProHidClient } from "./hid.ts";
 
-function fakeWiredDevice(): HIDDevice & { featureWrites: Uint8Array[] } {
+const bytesOf = (data: BufferSource) => ArrayBuffer.isView(data)
+  ? Uint8Array.from(new Uint8Array(data.buffer, data.byteOffset, data.byteLength))
+  : Uint8Array.from(new Uint8Array(data));
+
+const isCommand = (packet: Uint8Array, cmd: number) => packet[0] === 0x04 && packet[1] === cmd;
+
+function fakeWiredDevice(badCommits = 0): HIDDevice & { featureWrites: Uint8Array[] } {
   const featureWrites: Uint8Array[] = [];
+  let pending: Uint8Array[] = [];
   return {
     vendorId: AJAZZ_AK820_PRO_VENDOR_ID,
     productId: AJAZZ_AK820_PRO_WIRED_PID,
@@ -33,17 +44,32 @@ function fakeWiredDevice(): HIDDevice & { featureWrites: Uint8Array[] } {
     open: async function () { this.opened = true; },
     close: async function () { this.opened = false; },
     sendFeatureReport: async (_id: number, data: BufferSource) => {
-      const view = ArrayBuffer.isView(data)
-        ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
-        : new Uint8Array(data);
-      featureWrites.push(Uint8Array.from(view));
+      const bytes = bytesOf(data);
+      featureWrites.push(bytes);
+      pending.push(bytes);
     },
-    receiveFeatureReport: async () => new DataView(new ArrayBuffer(64)),
+    receiveFeatureReport: async () => {
+      const reply = new Uint8Array(64);
+      const last = pending.at(-1);
+      if (last && isCommand(last, AJAZZ_LEGACY_CMD.COMMIT)) {
+        let sum = pending.slice(0, -1).reduce((acc, packet) => (acc + ajazzSum16(packet)) & 0xffff, 0);
+        if (badCommits > 0) {
+          badCommits -= 1;
+          sum = (sum + 1) & 0xffff;
+        }
+        reply[4] = sum & 0xff;
+        reply[5] = sum >> 8;
+      }
+      pending = [];
+      return new DataView(reply.buffer);
+    },
     featureWrites,
   } as unknown as HIDDevice & { featureWrites: Uint8Array[] };
 }
 
-function fakeDongleDevice(outputBytes = 32): HIDDevice & { outputWrites: Uint8Array[] } {
+type DongleMode = "echo" | "silent" | "reject";
+
+function fakeDongleDevice(outputBytes = 32, mode: DongleMode = "echo"): HIDDevice & { outputWrites: Uint8Array[] } {
   const outputWrites: Uint8Array[] = [];
   const listeners = new Set<(event: HIDInputReportEvent) => void>();
   return {
@@ -56,8 +82,8 @@ function fakeDongleDevice(outputBytes = 32): HIDDevice & { outputWrites: Uint8Ar
         usagePage: AJAZZ_AK820_PRO_WIRELESS_USAGE_PAGE,
         usage: 0x61,
         featureReports: [],
-        outputReports: [{ reportId: 0, items: [{ reportCount: outputBytes, reportSize: 8 }] }],
-        inputReports: [{ reportId: 0, items: [{ reportCount: outputBytes, reportSize: 8 }] }],
+        outputReports: outputBytes > 0 ? [{ reportId: 0, items: [{ reportCount: outputBytes, reportSize: 8 }] }] : [],
+        inputReports: [{ reportId: 0, items: [{ reportCount: 32, reportSize: 8 }] }],
         children: [],
       },
     ],
@@ -66,14 +92,12 @@ function fakeDongleDevice(outputBytes = 32): HIDDevice & { outputWrites: Uint8Ar
     addEventListener: (_type: string, fn: (event: HIDInputReportEvent) => void) => { listeners.add(fn); },
     removeEventListener: (_type: string, fn: (event: HIDInputReportEvent) => void) => { listeners.delete(fn); },
     sendReport: async (_id: number, data: BufferSource) => {
-      const view = ArrayBuffer.isView(data)
-        ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
-        : new Uint8Array(data);
-      outputWrites.push(Uint8Array.from(view));
+      const view = bytesOf(data);
+      outputWrites.push(view);
+      if (mode === "reject") throw new Error("send failed");
+      if (mode === "silent") return;
       const reply = new Uint8Array(32);
-      reply[0] = view[0]!;
-      reply[1] = view[1]!;
-      reply[2] = view[2]!;
+      reply.set(view.subarray(0, 3));
       if (view[0] === AJAZZ_WIRELESS_CMD.PING) reply[3] = 78;
       reply[31] = ajazzWirelessChecksum(reply);
       queueMicrotask(() => {
@@ -85,28 +109,65 @@ function fakeDongleDevice(outputBytes = 32): HIDDevice & { outputWrites: Uint8Ar
   } as unknown as HIDDevice & { outputWrites: Uint8Array[] };
 }
 
+function fakeScreenDevice(acks = true): HIDDevice & { blocks: number } {
+  const listeners = new Set<(event: HIDInputReportEvent) => void>();
+  const device = {
+    vendorId: AJAZZ_AK820_PRO_VENDOR_ID,
+    productId: AJAZZ_AK820_PRO_WIRED_PID,
+    opened: false,
+    blocks: 0,
+    collections: [{
+      usagePage: AJAZZ_AK820_PRO_VENDOR_USAGE_PAGE,
+      usage: 0x01,
+      featureReports: [],
+      outputReports: [{ reportId: 0, items: [{ reportCount: 4096, reportSize: 8 }] }],
+      inputReports: [{ reportId: 0, items: [{ reportCount: 64, reportSize: 8 }] }],
+      children: [],
+    }],
+    open: async function () { this.opened = true; },
+    close: async function () { this.opened = false; },
+    addEventListener: (_type: string, fn: (event: HIDInputReportEvent) => void) => { listeners.add(fn); },
+    removeEventListener: (_type: string, fn: (event: HIDInputReportEvent) => void) => { listeners.delete(fn); },
+    sendReport: async () => {
+      device.blocks += 1;
+      if (!acks) return;
+      queueMicrotask(() => {
+        const event = { reportId: 0, data: new DataView(new Uint8Array([0x01, 0x5a, 0x02]).buffer) } as HIDInputReportEvent;
+        for (const fn of listeners) fn(event);
+      });
+    },
+  };
+  return device as unknown as HIDDevice & { blocks: number };
+}
+
+const noWait = async () => {};
+
+const commitCount = (writes: Uint8Array[]) => writes.filter((packet) => isCommand(packet, AJAZZ_LEGACY_CMD.COMMIT)).length;
+
+const lastSystemPacket = (writes: Uint8Array[]) => {
+  const index = writes.findLastIndex((packet) => isCommand(packet, AJAZZ_LEGACY_CMD.SLEEP));
+  return writes[index + 1]!;
+};
+
+const macro = (id: number, events = 1): AjazzMacroDef => ({
+  id,
+  name: `M${id}`,
+  mode: "once",
+  repeatCount: 1,
+  events: Array.from({ length: events }, () => ({ kind: "keyDown" as const, code: 4 })),
+});
+
 test("AjazzAk820ProHidClient matches wired 0xFF13 and 32-byte 2.4G dongle, rejects 64-byte dongle and 4096-byte screen nodes", () => {
   assert.equal(AjazzAk820ProHidClient.isSupported(fakeWiredDevice()), true);
   assert.equal(AjazzAk820ProHidClient.isSupported(fakeDongleDevice(32)), true);
   assert.equal(AjazzAk820ProHidClient.isSupported(fakeDongleDevice(64)), false);
-  const screenOnlyNode = {
-    vendorId: AJAZZ_AK820_PRO_VENDOR_ID,
-    productId: AJAZZ_AK820_PRO_WIRED_PID,
-    collections: [{
-      usagePage: 0xff68,
-      usage: 0x01,
-      featureReports: [],
-      outputReports: [{ reportId: 0, items: [{ reportCount: 4096, reportSize: 8 }] }],
-      inputReports: [],
-      children: [],
-    }],
-  } as unknown as HIDDevice;
-  assert.equal(AjazzAk820ProHidClient.isSupported(screenOnlyNode), false);
+  assert.equal(AjazzAk820ProHidClient.isSupported(fakeDongleDevice(0)), false);
+  assert.equal(AjazzAk820ProHidClient.isSupported(fakeScreenDevice()), false);
 });
 
 test("AjazzAk820ProHidClient sends BEGIN -> LIGHTING -> DATA -> COMMIT -> SAVE on wired legacy", async () => {
   const device = fakeWiredDevice();
-  const client = new AjazzAk820ProHidClient(device, async () => {});
+  const client = new AjazzAk820ProHidClient(device, noWait);
 
   const status = await client.readStatus();
   assert.equal(status.brand, "AJAZZ");
@@ -120,7 +181,7 @@ test("AjazzAk820ProHidClient sends BEGIN -> LIGHTING -> DATA -> COMMIT -> SAVE o
     rainbow: false,
     brightness: 4,
     speed: 2,
-    direction: 3,
+    direction: 1,
   });
 
   assert.equal(device.featureWrites.length, 5);
@@ -131,9 +192,80 @@ test("AjazzAk820ProHidClient sends BEGIN -> LIGHTING -> DATA -> COMMIT -> SAVE o
   assert.equal(device.featureWrites[4]![1], AJAZZ_LEGACY_CMD.SAVE);
 });
 
+test("out-of-range lighting and system values are rejected before any write", async () => {
+  const device = fakeWiredDevice();
+  const client = new AjazzAk820ProHidClient(device, noWait);
+  const base = { effect: 0x01, color: "#112233", rainbow: false, brightness: 4, speed: 2, direction: 0 };
+  await assert.rejects(client.setLighting({ ...base, brightness: 6 }), RangeError);
+  await assert.rejects(client.setLighting({ ...base, effect: 0x42 }), RangeError);
+  await assert.rejects(client.setLighting({ ...base, color: "red" }), RangeError);
+  await assert.rejects(client.setSystemSettings({ blockWin: false, blockAltF4: false, blockAltTab: false, fnToggle: false, sleep: 4, response: 2 }), RangeError);
+  await assert.rejects(client.setSystemSettings({ blockWin: false, blockAltF4: false, blockAltTab: false, fnToggle: false, sleep: 1, response: 6 }), RangeError);
+  assert.equal(device.featureWrites.length, 0);
+});
+
+test("overlapping partial lighting updates keep each other's change", async () => {
+  const device = fakeWiredDevice();
+  const client = new AjazzAk820ProHidClient(device, noWait);
+  const brightness = client.setBrightness(2);
+  const effect = client.setLightingEffect("1");
+  await Promise.all([brightness, effect]);
+  const data = device.featureWrites.filter((_, index) => index % 5 === 2).at(-1)!;
+  assert.equal(data[0], 0x01);
+  assert.equal(data[9], 2);
+  const state = await client.readState();
+  assert.equal(state.lighting.brightness, 2);
+  assert.equal(state.lighting.effect, 1);
+});
+
+test("changing the sleep timer keeps the other system settings", async () => {
+  const device = fakeWiredDevice();
+  const client = new AjazzAk820ProHidClient(device, noWait);
+  await client.setSystemSettings({ blockWin: true, blockAltF4: true, blockAltTab: false, fnToggle: true, sleep: 2, response: 4 });
+  assert.equal(await client.setSleepTimer(1), 1);
+  assert.deepEqual([...lastSystemPacket(device.featureWrites).slice(1, 9)], [1, 1, 1, 0, 1, 1, 0, 4]);
+  const state = await client.readState();
+  assert.equal(state.sleepTimer, 1);
+  assert.equal(state.system.blockWin, true);
+});
+
+test("wired uploads retry when the COMMIT checksum does not match and fail after three tries", async () => {
+  const retried = fakeWiredDevice(1);
+  await new AjazzAk820ProHidClient(retried, noWait).setKeymapAndMacros({}, {}, []);
+  assert.equal(commitCount(retried.featureWrites), 4);
+
+  const refused = fakeWiredDevice(3);
+  await assert.rejects(
+    new AjazzAk820ProHidClient(refused, noWait).setKeymapAndMacros({}, {}, [macro(0)]),
+    /did not accept the macros/,
+  );
+  assert.equal(commitCount(refused.featureWrites), 3);
+});
+
+test("an empty macro list still erases the onboard macros on wired", async () => {
+  const device = fakeWiredDevice();
+  await new AjazzAk820ProHidClient(device, noWait).setKeymapAndMacros({}, {}, []);
+  assert.equal(device.featureWrites.filter((packet) => isCommand(packet, AJAZZ_LEGACY_CMD.MACRO_ERASE)).length, 1);
+  assert.equal(device.featureWrites.filter((packet) => isCommand(packet, AJAZZ_LEGACY_CMD.MACRO_WRITE)).length, 1);
+});
+
+test("state snapshots are copies of the applied bindings and macros", async () => {
+  const client = new AjazzAk820ProHidClient(fakeWiredDevice(), noWait);
+  const normal = { 39: { kind: "key" as const, mods: 0, code: 6 } };
+  const macros = [macro(0)];
+  await client.setKeymapAndMacros(normal, {}, macros);
+  normal[39].code = 7;
+  (macros[0]!.events as { code: number }[])[0]!.code = 9;
+  const first = await client.readState();
+  (first.keymapNormal[39] as { code: number }).code = 8;
+  const second = await client.readState();
+  assert.deepEqual(second.keymapNormal[39], { kind: "key", mods: 0, code: 6 });
+  assert.deepEqual(second.macros[0]!.events[0], { kind: "keyDown", code: 4 });
+});
+
 test("AjazzAk820ProHidClient reads battery and writes lighting/sleep/clock over 2.4G dongle", async () => {
   const device = fakeDongleDevice(32);
-  const client = new AjazzAk820ProHidClient(device, async () => {});
+  const client = new AjazzAk820ProHidClient(device, noWait);
 
   const status = await client.readStatus();
   assert.equal(status.connectionType, "Wireless");
@@ -154,4 +286,46 @@ test("AjazzAk820ProHidClient reads battery and writes lighting/sleep/clock over 
 
   await client.syncClock(new Date(2026, 11, 17, 10, 30, 0));
   assert.equal(device.outputWrites.at(-1)![0], AJAZZ_WIRELESS_CMD.SYNC_TIME);
+});
+
+test("2.4G writes fail when the receiver never echoes or the send fails, but status still reads", async () => {
+  const silent = fakeDongleDevice(32, "silent");
+  const client = new AjazzAk820ProHidClient(silent, noWait);
+  assert.equal((await client.readStatus()).batteryPercent, null);
+  const before = silent.outputWrites.length;
+  await assert.rejects(client.setBrightness(3), /did not answer/);
+  assert.equal(silent.outputWrites.length - before, 3);
+  assert.equal((await client.readState()).lighting.brightness, 5);
+
+  const failing = new AjazzAk820ProHidClient(fakeDongleDevice(32, "reject"), noWait);
+  await assert.rejects(failing.syncClock(), /send failed/);
+});
+
+test("2.4G macro upload sets the last chunk length from the unpadded macro data", async () => {
+  const device = fakeDongleDevice(32);
+  const macros = [macro(0, 3), macro(1, 2)];
+  await new AjazzAk820ProHidClient(device, noWait).setKeymapAndMacros({}, {}, macros);
+  const macroFrames = device.outputWrites.filter((frame) => frame[0] === AJAZZ_WIRELESS_CMD.MACROS);
+  assert.equal(macroFrames.at(-1)![1], ajazzMacroDataLength(macros) % 28);
+  assert.equal(macroFrames.slice(0, -1).every((frame) => frame[1] === 28), true);
+});
+
+test("screen upload checks the data interface, waits for each ack and closes what it opened", async () => {
+  const rgb565 = new Uint8Array(128 * 128 * 2);
+  const wired = fakeWiredDevice();
+  const client = new AjazzAk820ProHidClient(wired, noWait);
+  await assert.rejects(client.uploadScreen([{ rgb565, durationMs: 0 }], wired), /4096-byte 0xFF68/);
+  assert.equal(wired.featureWrites.length, 0);
+
+  const screen = fakeScreenDevice();
+  const progress: number[] = [];
+  await client.uploadScreen([{ rgb565, durationMs: 0 }], screen, (sent) => progress.push(sent));
+  assert.equal(screen.blocks, 9);
+  assert.equal(progress.at(-1), 9);
+  assert.equal(screen.opened, false);
+  assert.equal(isCommand(wired.featureWrites.at(-1)!, AJAZZ_LEGACY_CMD.COMMIT), true);
+
+  const mute = fakeScreenDevice(false);
+  await assert.rejects(client.uploadScreen([{ rgb565, durationMs: 0 }], mute), /No acknowledgement for screen block 1\/9/);
+  assert.equal(mute.opened, false);
 });

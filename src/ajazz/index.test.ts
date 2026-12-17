@@ -9,14 +9,17 @@ import {
   ajazzLegacyClockDataPacket,
   ajazzLegacyLightingCmdPacket,
   ajazzLegacyLightingDataPacket,
-  ajazzLegacySleepDataPacket,
+  ajazzSystemDataPacket,
   ajazzVendorFrame,
   ajazzVendorLightingPayload,
   ajazzWirelessChecksum,
   ajazzWirelessClockPayload,
   ajazzWirelessFrame,
   ajazzWirelessLightingPayload,
-  ajazzWirelessSleepPayload,
+  ajazzWirelessSystemPayload,
+  ajazzMacroDataLength,
+  ajazzSum16,
+  isAjazzWirelessEcho,
   isAjazzWirelessReply,
   parseAjazzWirelessBattery,
   ajazzColorTable,
@@ -54,11 +57,9 @@ test("encodes legacy 0xFF13 lighting, sleep, and clock packets", () => {
   assert.equal(data[11], 3);
   assert.deepEqual([...data.slice(14, 16)], [0xaa, 0x55]);
 
-  const sleep = ajazzLegacySleepDataPacket(2);
-  assert.equal(sleep[1], 1);
-  assert.equal(sleep[6], 2);
-  assert.equal(sleep[8], 2);
-  assert.deepEqual([...sleep.slice(62, 64)], [0xaa, 0x55]);
+  const system = ajazzSystemDataPacket({ blockWin: true, blockAltF4: false, blockAltTab: true, fnToggle: true, sleep: 2, response: 4 });
+  assert.deepEqual([...system.slice(1, 9)], [1, 1, 0, 1, 1, 2, 0, 4]);
+  assert.deepEqual([...system.slice(62, 64)], [0xaa, 0x55]);
 
   const clock = ajazzLegacyClockDataPacket(new Date(2026, 11, 17, 10, 30, 45));
   assert.deepEqual([...clock.slice(1, 9)], [0x01, 0x5a, 26, 12, 17, 10, 30, 45]);
@@ -109,9 +110,11 @@ test("encodes 2.4 GHz wireless 32-byte frames and validates replies + battery", 
   assert.equal(frame[2], 0);
   assert.equal(frame[31], ajazzWirelessChecksum(frame));
 
-  const sleep = ajazzWirelessSleepPayload(3);
-  assert.equal(sleep[6], 3);
-  assert.equal(sleep[8], 2);
+  const system = ajazzWirelessSystemPayload({ blockWin: true, blockAltF4: false, blockAltTab: false, fnToggle: false, sleep: 3, response: 5 });
+  assert.equal(system[2], 1);
+  assert.equal(system[6], 3);
+  assert.equal(system[8], 5);
+  assert.deepEqual([...system.slice(14, 16)], [0xaa, 0x55]);
 
   const clock = ajazzWirelessClockPayload(new Date(2026, 10, 2, 21, 45, 23));
   assert.deepEqual([...clock.slice(1, 9)], [0x01, 0x5a, 26, 11, 2, 21, 45, 23]);
@@ -124,6 +127,31 @@ test("encodes 2.4 GHz wireless 32-byte frames and validates replies + battery", 
   pingReply[31] = ajazzWirelessChecksum(pingReply);
   assert.equal(isAjazzWirelessReply(pingReply, AJAZZ_WIRELESS_CMD.PING), true);
   assert.equal(parseAjazzWirelessBattery(pingReply), 85);
+
+  const echo = new Uint8Array(32);
+  echo.set(frame.subarray(0, 3));
+  assert.equal(isAjazzWirelessEcho(echo, frame), true);
+  echo[2] = 1;
+  assert.equal(isAjazzWirelessEcho(echo, frame), false);
+  assert.equal(isAjazzWirelessEcho(new Uint8Array(2), frame), false);
+});
+
+test("sums upload bytes into the 16-bit value the keyboard reports on COMMIT", () => {
+  assert.equal(ajazzSum16(new Uint8Array([1, 2, 3])), 6);
+  assert.equal(ajazzSum16(new Uint8Array(300).fill(0xff)), (300 * 0xff) & 0xffff);
+});
+
+test("macro block places each macro at its id slot and rejects bad ids", () => {
+  const macro = (id: number) => ({ id, name: `M${id}`, mode: "once" as const, repeatCount: 1, events: [{ kind: "keyDown" as const, code: 4 }] });
+  const block = ajazzEncodeMacroBlock([macro(7), macro(2)], 64);
+  assert.equal(block[0] | (block[1] << 8), 0);
+  assert.equal(block[7 * 4] | (block[7 * 4 + 1] << 8), 400);
+  assert.equal(block[2 * 4] | (block[2 * 4 + 1] << 8), 412);
+  assert.equal(ajazzMacroDataLength([macro(7), macro(2)]), 424);
+  assert.equal(ajazzMacroDataLength([]), 400);
+  assert.throws(() => ajazzEncodeMacroBlock([macro(3), macro(3)], 64), RangeError);
+  assert.throws(() => ajazzEncodeMacroBlock([macro(100)], 64), RangeError);
+  assert.throws(() => ajazzEncodeMacroBlock([macro(-1)], 28), RangeError);
 });
 
 test("encodes per-key RGB table, screen RGB565 blocks, keymap table, and macro block", () => {

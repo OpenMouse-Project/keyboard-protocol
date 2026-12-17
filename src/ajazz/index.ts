@@ -6,7 +6,7 @@
  *                64-byte unnumbered feature reports (`0x04` command framing).
  *  - `vendor`:   wired USB (`0x0C45:0x8009` / `0x800A`), usage page `0xFF68`,
  *                64-byte unnumbered output reports (`0xAA` command framing).
- *  - `wireless`: 2.4 GHz dongle (`0x0C45:0xFDFD`), usage page `0xFF60`,
+ *  - `wireless`: 2.4 GHz dongle (`0x0C45:0xFDFD` / `0xFEFE`), usage page `0xFF60`,
  *                32-byte unnumbered output/input reports with trailing checksum.
  */
 
@@ -83,10 +83,8 @@ export interface AjazzAk820ProDirectionOption {
 }
 
 export const AJAZZ_AK820_PRO_DIRECTIONS: readonly AjazzAk820ProDirectionOption[] = [
-  { id: 0, name: "Left" },
-  { id: 1, name: "Down" },
-  { id: 2, name: "Up" },
-  { id: 3, name: "Right" },
+  { id: 0, name: "Right / Down" },
+  { id: 1, name: "Left / Up" },
 ];
 
 export interface AjazzAk820ProSleepOption {
@@ -192,7 +190,7 @@ export const AJAZZ_AK820_PRO_DEFAULT_LIGHTING: AjazzAk820ProLighting = {
   rainbow: true,
   brightness: 5,
   speed: 3,
-  direction: 3,
+  direction: 0,
 };
 
 export const AJAZZ_LEGACY_CMD = {
@@ -325,16 +323,6 @@ export function ajazzLegacySleepCmdPacket(): Uint8Array<ArrayBuffer> {
   return p;
 }
 
-export function ajazzLegacySleepDataPacket(timer: number): Uint8Array<ArrayBuffer> {
-  const p = legacyPacket();
-  p[1] = 0x01;
-  p[6] = clamp(timer, 0, 3);
-  p[8] = 0x02;
-  p[62] = 0xaa;
-  p[63] = 0x55;
-  return p;
-}
-
 // ── Vendor wired 0xFF68 output-report builders (64 bytes, 0xAA magic) ─────
 
 export function ajazzVendorLightingPayload(lighting: AjazzAk820ProLighting): Uint8Array<ArrayBuffer> {
@@ -425,14 +413,14 @@ export function ajazzWirelessClockPayload(date: Date = new Date()): Uint8Array<A
   return p;
 }
 
-export function ajazzWirelessSleepPayload(timer: number): Uint8Array<ArrayBuffer> {
-  const p = new Uint8Array(16);
-  p[1] = 0x01;
-  p[6] = clamp(timer, 0, 3);
-  p[8] = 0x02;
-  p[14] = 0xaa;
-  p[15] = 0x55;
-  return p;
+export function isAjazzWirelessEcho(data: Uint8Array, frame: Uint8Array): boolean {
+  return data.length >= 3 && data[0] === frame[0] && data[1] === frame[1] && data[2] === frame[2];
+}
+
+export function ajazzSum16(data: Uint8Array): number {
+  let sum = 0;
+  for (const byte of data) sum = (sum + byte) & 0xffff;
+  return sum;
 }
 
 export function isAjazzWirelessReply(data: Uint8Array, cmd: number): boolean {
@@ -635,22 +623,31 @@ function encodeMacroEvent(ev: AjazzMacroEvent): [number, number, number, number]
   }
 }
 
+export function ajazzMacroDataLength(macros: readonly AjazzMacroDef[]): number {
+  return macros.reduce((pos, macro) => pos + 8 + 4 * macro.events.length, AJAZZ_MACRO_DATA_START);
+}
+
 /**
  * Encode up to 100 macros into the JM/Sonix storage block (max 3584 bytes),
  * padded to a multiple of `unit` (64 wired, 28 over 2.4 GHz), ending with `AA 55`.
  */
 export function ajazzEncodeMacroBlock(macros: readonly AjazzMacroDef[], unit: 64 | 28): Uint8Array<ArrayBuffer> {
   if (macros.length > 100) throw new RangeError("AJAZZ AK820 Pro supports at most 100 macros.");
+  const seen = new Set<number>();
+  for (const { id } of macros) {
+    if (!Number.isInteger(id) || id < 0 || id > 99) throw new RangeError(`AJAZZ AK820 Pro macro id ${id} must be 0..99.`);
+    if (seen.has(id)) throw new RangeError(`AJAZZ AK820 Pro macro id ${id} is used twice.`);
+    seen.add(id);
+  }
   const buf = new Uint8Array(AJAZZ_MACRO_BLOCK_MAX);
   let pos = AJAZZ_MACRO_DATA_START;
-  for (let i = 0; i < macros.length; i += 1) {
-    const macro = macros[i]!;
+  for (const macro of macros) {
     const bodyLen = 8 + 4 * macro.events.length;
     if (pos + bodyLen > AJAZZ_MACRO_BLOCK_MAX - 2) {
       throw new RangeError("Macros exceed the 3584-byte onboard macro memory limit.");
     }
-    buf[i * 4] = pos & 0xff;
-    buf[i * 4 + 1] = (pos >> 8) & 0xff;
+    buf[macro.id * 4] = pos & 0xff;
+    buf[macro.id * 4 + 1] = (pos >> 8) & 0xff;
     buf[pos] = macro.events.length & 0xff;
     buf[pos + 1] = (macro.events.length >> 8) & 0xff;
     for (let j = 0; j < macro.events.length; j += 1) {

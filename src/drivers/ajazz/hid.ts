@@ -7,13 +7,17 @@ import {
   AJAZZ_AK820_PRO_DONGLE_ALT_PID,
   AJAZZ_AK820_PRO_DONGLE_PID,
   AJAZZ_AK820_PRO_EFFECTS,
+  AJAZZ_AK820_PRO_LEGACY_PACKET_LENGTH,
   AJAZZ_AK820_PRO_LEGACY_USAGE_PAGE,
   AJAZZ_AK820_PRO_PRODUCTS,
   AJAZZ_AK820_PRO_REPORT_ID,
+  AJAZZ_AK820_PRO_SPEED_MAX,
+  AJAZZ_AK820_PRO_SPEED_MIN,
   AJAZZ_AK820_PRO_VENDOR_USAGE_PAGE,
   AJAZZ_AK820_PRO_WIRELESS_PACKET_LENGTH,
   AJAZZ_AK820_PRO_WIRELESS_USAGE_PAGE,
   AJAZZ_LEGACY_CMD,
+  AJAZZ_SCREEN_BLOCK_BYTES,
   AJAZZ_VENDOR_CMD,
   AJAZZ_WIRELESS_CMD,
   ajazzColorTable,
@@ -28,9 +32,10 @@ import {
   ajazzLegacyLightingDataPacket,
   ajazzLegacySavePacket,
   ajazzLegacySleepCmdPacket,
-  ajazzLegacySleepDataPacket,
+  ajazzMacroDataLength,
   ajazzScreenBlocks,
   ajazzSplitPackets,
+  ajazzSum16,
   ajazzSystemDataPacket,
   ajazzVendorFrame,
   ajazzVendorLightingPayload,
@@ -38,9 +43,8 @@ import {
   ajazzWirelessFrame,
   ajazzWirelessFrames,
   ajazzWirelessLightingPayload,
-  ajazzWirelessSleepPayload,
   ajazzWirelessSystemPayload,
-  isAjazzWirelessReply,
+  isAjazzWirelessEcho,
   parseAjazzWirelessBattery,
   type AjazzAk820ProLighting,
   type AjazzAk820ProProduct,
@@ -58,8 +62,39 @@ const AJAZZ_LIGHTING_EFFECTS: readonly KeyboardLightingEffect[] = AJAZZ_AK820_PR
 
 const LEGACY_PACE_MS = 35;
 const WIRELESS_REPLY_TIMEOUT_MS = 450;
+const SCREEN_ACK_TIMEOUT_MS = 3000;
+const RETRIES = 3;
+const MACRO_CHUNK = 28;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+const isIntIn = (value: unknown, min: number, max: number) =>
+  Number.isInteger(value) && (value as number) >= min && (value as number) <= max;
+
+function validateLighting(lighting: AjazzAk820ProLighting): void {
+  if (!AJAZZ_AK820_PRO_EFFECTS.some((effect) => effect.id === lighting.effect)) {
+    throw new RangeError(`Unknown AJAZZ AK820 Pro lighting effect ${lighting.effect}.`);
+  }
+  if (typeof lighting.color !== "string" || !/^#?[0-9a-f]{6}$/i.test(lighting.color.trim())) {
+    throw new RangeError(`AJAZZ AK820 Pro colour "${lighting.color}" must be #rrggbb.`);
+  }
+  if (typeof lighting.rainbow !== "boolean") throw new RangeError("AJAZZ AK820 Pro rainbow must be a boolean.");
+  if (!isIntIn(lighting.brightness, AJAZZ_AK820_PRO_BRIGHTNESS_MIN, AJAZZ_AK820_PRO_BRIGHTNESS_MAX)) {
+    throw new RangeError(`AJAZZ AK820 Pro brightness must be ${AJAZZ_AK820_PRO_BRIGHTNESS_MIN}-${AJAZZ_AK820_PRO_BRIGHTNESS_MAX}.`);
+  }
+  if (!isIntIn(lighting.speed, AJAZZ_AK820_PRO_SPEED_MIN, AJAZZ_AK820_PRO_SPEED_MAX)) {
+    throw new RangeError(`AJAZZ AK820 Pro speed must be ${AJAZZ_AK820_PRO_SPEED_MIN}-${AJAZZ_AK820_PRO_SPEED_MAX}.`);
+  }
+  if (!isIntIn(lighting.direction, 0, 3)) throw new RangeError("AJAZZ AK820 Pro direction must be 0..3.");
+}
+
+function validateSystem(settings: AjazzSystemSettings): void {
+  for (const key of ["blockWin", "blockAltF4", "blockAltTab", "fnToggle"] as const) {
+    if (typeof settings[key] !== "boolean") throw new RangeError(`AJAZZ AK820 Pro ${key} must be a boolean.`);
+  }
+  if (!isIntIn(settings.sleep, 0, 3)) throw new RangeError("AJAZZ AK820 Pro sleep timer must be 0..3.");
+  if (!isIntIn(settings.response, 1, 5)) throw new RangeError("AJAZZ AK820 Pro response level must be 1..5.");
+}
 
 function hasUsagePage(collections: readonly HIDCollectionInfo[] | undefined, usagePage: number): boolean {
   for (const collection of collections ?? []) {
@@ -96,6 +131,10 @@ function hasFeatureReports(collections: readonly HIDCollectionInfo[] | undefined
   return false;
 }
 
+function reportBytes(event: HIDInputReportEvent): Uint8Array {
+  return new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength).slice();
+}
+
 export class AjazzAk820ProHidClient {
   readonly device: HIDDevice;
   readonly product: AjazzAk820ProProduct;
@@ -108,7 +147,6 @@ export class AjazzAk820ProHidClient {
   private keymapNormal: Record<number, AjazzKeyBinding> = {};
   private keymapFn: Record<number, AjazzKeyBinding> = {};
   private macros: AjazzMacroDef[] = [];
-  private sleepTimer = 2; // 5 min default
   private system: AjazzSystemSettings = { ...AJAZZ_AK820_PRO_DEFAULT_SYSTEM };
   private batteryPercent: number | null = null;
 
@@ -133,10 +171,10 @@ export class AjazzAk820ProHidClient {
     if (!product) return undefined;
 
     if (product.productId === AJAZZ_AK820_PRO_DONGLE_PID || product.productId === AJAZZ_AK820_PRO_DONGLE_ALT_PID) {
-      if (!hasUsagePage(device.collections, AJAZZ_AK820_PRO_WIRELESS_USAGE_PAGE)) return undefined;
-      const len = maxOutputReportLength(device.collections, AJAZZ_AK820_PRO_WIRELESS_USAGE_PAGE);
       // Only claim the 32-byte MI_03 control interface (not the 64-byte MI_04 node).
-      if (len > 0 && len !== AJAZZ_AK820_PRO_WIRELESS_PACKET_LENGTH) return undefined;
+      if (maxOutputReportLength(device.collections, AJAZZ_AK820_PRO_WIRELESS_USAGE_PAGE) !== AJAZZ_AK820_PRO_WIRELESS_PACKET_LENGTH) {
+        return undefined;
+      }
       return { product, transport: "wireless", outputLen: AJAZZ_AK820_PRO_WIRELESS_PACKET_LENGTH };
     }
 
@@ -148,7 +186,7 @@ export class AjazzAk820ProHidClient {
     if (hasUsagePage(device.collections, AJAZZ_AK820_PRO_VENDOR_USAGE_PAGE)) {
       const len = maxOutputReportLength(device.collections, AJAZZ_AK820_PRO_VENDOR_USAGE_PAGE);
       // Stock 0xFF13 firmware exposes a 4096-byte 0xFF68 interface for TFT screen
-      // block uploads — never claim that as the 64-byte 0xAA vendor control channel.
+      // block uploads - never claim that as the 64-byte 0xAA vendor control channel.
       if (len === 64) {
         return { product, transport: "vendor", outputLen: len };
       }
@@ -193,56 +231,96 @@ export class AjazzAk820ProHidClient {
     }
   }
 
-  private async sendWirelessAndWait(cmd: number, payload: Uint8Array = new Uint8Array(0)): Promise<Uint8Array | null> {
-    await this.open();
-    const frame = ajazzWirelessFrame(cmd, payload, 0, this.outputLen);
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      const finish = (reply: Uint8Array | null) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        this.device.removeEventListener("inputreport", onReport);
-        resolve(reply);
+  private async legacyUpload(
+    commands: (packetCount: number) => readonly Uint8Array<ArrayBuffer>[],
+    data: Uint8Array,
+    what: string,
+  ): Promise<void> {
+    const packets = ajazzSplitPackets(data);
+    const expected = ajazzSum16(data);
+    for (let attempt = 0; attempt < RETRIES; attempt += 1) {
+      for (const command of commands(packets.length)) await this.sendLegacyCommand(command);
+      for (const packet of packets) await this.sendLegacyCommand(packet, false);
+      const reply = await this.sendLegacyCommand(ajazzLegacyCommitPacket());
+      if (reply && reply.length >= 6 && (reply[4]! | (reply[5]! << 8)) === expected) return;
+    }
+    throw new Error(`The AJAZZ AK820 Pro did not accept the ${what}.`);
+  }
+
+  private async legacyTable(command: number, table: Uint8Array, what: string): Promise<void> {
+    await this.legacyUpload(
+      (count) => [ajazzLegacyBeginPacket(0), ajazzLegacyControlPacket(command, 0, count)],
+      table,
+      what,
+    );
+    await this.sendLegacyCommand(ajazzLegacySavePacket());
+  }
+
+  private async legacyLighting(lighting: AjazzAk820ProLighting): Promise<void> {
+    await this.sendLegacyCommand(ajazzLegacyBeginPacket(1));
+    await this.sendLegacyCommand(ajazzLegacyLightingCmdPacket());
+    await this.sendLegacyCommand(ajazzLegacyLightingDataPacket(lighting), false);
+    await this.sendLegacyCommand(ajazzLegacyCommitPacket());
+    await this.sendLegacyCommand(ajazzLegacySavePacket());
+  }
+
+  private async wirelessAttempt(frame: Uint8Array<ArrayBuffer>): Promise<Uint8Array | null> {
+    let onReport: (event: HIDInputReportEvent) => void = () => {};
+    const echo = new Promise<Uint8Array>((resolve) => {
+      onReport = (event) => {
+        const data = reportBytes(event);
+        if (isAjazzWirelessEcho(data, frame)) resolve(data);
       };
-      const onReport = (event: HIDInputReportEvent) => {
-        const data = new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength);
-        if (isAjazzWirelessReply(data, cmd)) finish(data);
-      };
-      const timer = setTimeout(() => finish(null), WIRELESS_REPLY_TIMEOUT_MS);
-      this.device.addEventListener("inputreport", onReport);
-      this.device.sendReport(AJAZZ_AK820_PRO_REPORT_ID, frame as BufferSource).catch((error) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        this.device.removeEventListener("inputreport", onReport);
-        reject(error);
-      });
     });
+    this.device.addEventListener("inputreport", onReport);
+    try {
+      await this.device.sendReport(AJAZZ_AK820_PRO_REPORT_ID, frame as BufferSource);
+      return await Promise.race([echo, this.wait(WIRELESS_REPLY_TIMEOUT_MS).then(() => null)]);
+    } finally {
+      this.device.removeEventListener("inputreport", onReport);
+    }
+  }
+
+  private async wirelessSend(frames: readonly Uint8Array<ArrayBuffer>[]): Promise<void> {
+    await this.open();
+    for (const frame of frames) {
+      let reply: Uint8Array | null = null;
+      for (let attempt = 0; attempt < RETRIES && !reply; attempt += 1) reply = await this.wirelessAttempt(frame);
+      if (!reply) {
+        throw new Error("The AJAZZ 2.4 GHz receiver did not answer. Wake the keyboard with a key press and try again.");
+      }
+    }
+  }
+
+  private wirelessCommand(cmd: number, payload: Uint8Array): Promise<void> {
+    return this.wirelessSend([ajazzWirelessFrame(cmd, payload, 0, this.outputLen)]);
   }
 
   async readState(): Promise<AjazzAk820ProState> {
     return this.enqueue(async () => {
       await this.open();
       if (this.transport === "wireless") {
-        const reply = await this.sendWirelessAndWait(AJAZZ_WIRELESS_CMD.PING);
-        if (reply) {
+        const ping = ajazzWirelessFrame(AJAZZ_WIRELESS_CMD.PING, new Uint8Array(0), 0, this.outputLen);
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          const reply = await this.wirelessAttempt(ping);
+          if (!reply) continue;
           const pct = parseAjazzWirelessBattery(reply);
           if (pct !== null) this.batteryPercent = pct;
+          break;
         }
       }
-      return {
+      return structuredClone({
         transport: this.transport,
-        lighting: { ...this.lighting },
-        perKeyColors: { ...this.perKeyColors },
-        keymapNormal: { ...this.keymapNormal },
-        keymapFn: { ...this.keymapFn },
-        macros: this.macros.map((m) => ({ ...m, events: [...m.events] })),
-        sleepTimer: this.sleepTimer,
-        system: { ...this.system },
+        lighting: this.lighting,
+        perKeyColors: this.perKeyColors,
+        keymapNormal: this.keymapNormal,
+        keymapFn: this.keymapFn,
+        macros: this.macros,
+        sleepTimer: this.system.sleep,
+        system: this.system,
         batteryPercent: this.batteryPercent,
         writeOnly: true,
-      };
+      });
     });
   }
 
@@ -265,7 +343,7 @@ export class AjazzAk820ProHidClient {
       connectionDetail: transportLabel,
       firmware: [],
       firmwareVersion: null,
-      layout: "75% (82-key)",
+      layout: "75% (81-key)",
       serial: null,
       activeProfile: null,
       profileCount: null,
@@ -285,16 +363,13 @@ export class AjazzAk820ProHidClient {
     };
   }
 
-  async setLighting(lighting: AjazzAk820ProLighting): Promise<AjazzAk820ProLighting> {
-    const next: AjazzAk820ProLighting = { ...lighting };
-    await this.enqueue(async () => {
+  private updateLighting(patch: Partial<AjazzAk820ProLighting>): Promise<AjazzAk820ProLighting> {
+    return this.enqueue(async () => {
+      const next: AjazzAk820ProLighting = { ...this.lighting, ...patch };
+      validateLighting(next);
       await this.open();
       if (this.transport === "legacy") {
-        await this.sendLegacyCommand(ajazzLegacyBeginPacket(1));
-        await this.sendLegacyCommand(ajazzLegacyLightingCmdPacket());
-        await this.sendLegacyCommand(ajazzLegacyLightingDataPacket(next), false);
-        await this.sendLegacyCommand(ajazzLegacyCommitPacket());
-        await this.sendLegacyCommand(ajazzLegacySavePacket());
+        await this.legacyLighting(next);
       } else if (this.transport === "vendor") {
         const frame = ajazzVendorFrame(
           AJAZZ_VENDOR_CMD.SET_LED_EFFECT,
@@ -303,70 +378,65 @@ export class AjazzAk820ProHidClient {
         );
         await this.device.sendReport(AJAZZ_AK820_PRO_REPORT_ID, frame as BufferSource);
       } else {
-        await this.sendWirelessAndWait(
-          AJAZZ_WIRELESS_CMD.SET_LED_EFFECT,
-          ajazzWirelessLightingPayload(next),
-        );
+        await this.wirelessCommand(AJAZZ_WIRELESS_CMD.SET_LED_EFFECT, ajazzWirelessLightingPayload(next));
       }
       this.lighting = next;
+      return { ...next };
     });
-    return { ...this.lighting };
+  }
+
+  async setLighting(lighting: AjazzAk820ProLighting): Promise<AjazzAk820ProLighting> {
+    validateLighting(lighting);
+    return this.updateLighting({ ...lighting });
   }
 
   async setBrightness(value: number): Promise<number> {
-    if (!Number.isInteger(value) || value < AJAZZ_AK820_PRO_BRIGHTNESS_MIN || value > AJAZZ_AK820_PRO_BRIGHTNESS_MAX) {
+    if (!isIntIn(value, AJAZZ_AK820_PRO_BRIGHTNESS_MIN, AJAZZ_AK820_PRO_BRIGHTNESS_MAX)) {
       throw new RangeError(`AJAZZ AK820 Pro brightness must be ${AJAZZ_AK820_PRO_BRIGHTNESS_MIN}-${AJAZZ_AK820_PRO_BRIGHTNESS_MAX}.`);
     }
-    return (await this.setLighting({ ...this.lighting, brightness: value })).brightness;
+    return (await this.updateLighting({ brightness: value })).brightness;
   }
 
   async setLightingEffect(id: string): Promise<void> {
     if (!AJAZZ_LIGHTING_EFFECTS.some((effect) => effect.id === id)) {
       throw new RangeError(`Unknown AJAZZ AK820 Pro lighting effect "${id}".`);
     }
-    await this.setLighting({ ...this.lighting, effect: Number(id) });
+    await this.updateLighting({ effect: Number(id) });
+  }
+
+  private async writeSystem(next: AjazzSystemSettings): Promise<void> {
+    await this.open();
+    if (this.transport === "legacy") {
+      await this.legacyUpload(
+        () => [ajazzLegacyBeginPacket(0), ajazzLegacySleepCmdPacket()],
+        ajazzSystemDataPacket(next),
+        "system settings",
+      );
+    } else if (this.transport === "wireless") {
+      await this.wirelessCommand(AJAZZ_WIRELESS_CMD.SET_SLEEP, ajazzWirelessSystemPayload(next));
+    } else {
+      throw new Error("System settings are not supported on the 0xFF68 vendor interface.");
+    }
+    this.system = next;
   }
 
   async setSleepTimer(timer: number): Promise<number> {
-    if (!Number.isInteger(timer) || timer < 0 || timer > 3) {
+    if (!isIntIn(timer, 0, 3)) {
       throw new RangeError("AJAZZ AK820 Pro sleep timer must be 0..3.");
     }
-    await this.enqueue(async () => {
-      await this.open();
-      if (this.transport === "legacy") {
-        await this.sendLegacyCommand(ajazzLegacyBeginPacket(0));
-        await this.sendLegacyCommand(ajazzLegacySleepCmdPacket());
-        await this.sendLegacyCommand(ajazzLegacySleepDataPacket(timer), false);
-        await this.sendLegacyCommand(ajazzLegacyCommitPacket());
-      } else if (this.transport === "wireless") {
-        await this.sendWirelessAndWait(AJAZZ_WIRELESS_CMD.SET_SLEEP, ajazzWirelessSleepPayload(timer));
-      } else {
-        throw new Error("Sleep timer is not supported on the 0xFF68 vendor interface.");
-      }
-      this.sleepTimer = timer;
-      this.system = { ...this.system, sleep: timer };
+    return this.enqueue(async () => {
+      await this.writeSystem({ ...this.system, sleep: timer });
+      return this.system.sleep;
     });
-    return this.sleepTimer;
   }
 
   async setSystemSettings(settings: AjazzSystemSettings): Promise<AjazzSystemSettings> {
     const next: AjazzSystemSettings = { ...settings };
-    await this.enqueue(async () => {
-      await this.open();
-      if (this.transport === "legacy") {
-        await this.sendLegacyCommand(ajazzLegacyBeginPacket(0));
-        await this.sendLegacyCommand(ajazzLegacySleepCmdPacket());
-        await this.sendLegacyCommand(ajazzSystemDataPacket(next), false);
-        await this.sendLegacyCommand(ajazzLegacyCommitPacket());
-      } else if (this.transport === "wireless") {
-        await this.sendWirelessAndWait(AJAZZ_WIRELESS_CMD.SET_SLEEP, ajazzWirelessSystemPayload(next));
-      } else {
-        throw new Error("System settings are not supported on the 0xFF68 vendor interface.");
-      }
-      this.system = next;
-      this.sleepTimer = next.sleep;
+    validateSystem(next);
+    return this.enqueue(async () => {
+      await this.writeSystem(next);
+      return { ...this.system };
     });
-    return { ...this.system };
   }
 
   /**
@@ -380,27 +450,15 @@ export class AjazzAk820ProHidClient {
     }
     const nextColors: Record<number, string> = { ...colors };
     const table = ajazzColorTable(nextColors);
-    const packets = ajazzSplitPackets(table);
-    await this.enqueue(async () => {
+    return this.enqueue(async () => {
       await this.open();
       const customLighting: AjazzAk820ProLighting = { ...this.lighting, effect: 0x80 };
-      await this.sendLegacyCommand(ajazzLegacyBeginPacket(1));
-      await this.sendLegacyCommand(ajazzLegacyLightingCmdPacket());
-      await this.sendLegacyCommand(ajazzLegacyLightingDataPacket(customLighting), false);
-      await this.sendLegacyCommand(ajazzLegacyCommitPacket());
-
-      await this.sendLegacyCommand(ajazzLegacyBeginPacket(0));
-      await this.sendLegacyCommand(ajazzLegacyControlPacket(AJAZZ_LEGACY_CMD.PER_KEY_RGB, 0, packets.length));
-      for (const packet of packets) {
-        await this.sendLegacyCommand(packet, false);
-      }
-      await this.sendLegacyCommand(ajazzLegacyCommitPacket());
-      await this.sendLegacyCommand(ajazzLegacySavePacket());
-
+      await this.legacyLighting(customLighting);
       this.lighting = customLighting;
+      await this.legacyTable(AJAZZ_LEGACY_CMD.PER_KEY_RGB, table, "key colours");
       this.perKeyColors = nextColors;
+      return { ...nextColors };
     });
-    return { ...this.perKeyColors };
   }
 
   /**
@@ -412,87 +470,42 @@ export class AjazzAk820ProHidClient {
     fnBindings: Readonly<Record<number, AjazzKeyBinding>>,
     macros: readonly AjazzMacroDef[],
   ): Promise<void> {
-    const nextNormal = { ...normalBindings };
-    const nextFn = { ...fnBindings };
-    const nextMacros = macros.map((m) => ({ ...m, events: [...m.events] }));
+    if (this.transport === "vendor") {
+      throw new Error("Keymap and macros are not supported on the 0xFF68 vendor interface.");
+    }
+    const nextNormal = structuredClone(normalBindings) as Record<number, AjazzKeyBinding>;
+    const nextFn = structuredClone(fnBindings) as Record<number, AjazzKeyBinding>;
+    const nextMacros = structuredClone(macros) as AjazzMacroDef[];
     const normalTable = ajazzKeyTable(nextNormal);
     const fnTable = ajazzKeyTable(nextFn);
+    const macroBlock = ajazzEncodeMacroBlock(
+      nextMacros,
+      this.transport === "legacy" ? AJAZZ_AK820_PRO_LEGACY_PACKET_LENGTH : MACRO_CHUNK,
+    );
 
     await this.enqueue(async () => {
       await this.open();
       if (this.transport === "legacy") {
-        if (nextMacros.length > 0) {
-          const macroBlock = ajazzEncodeMacroBlock(nextMacros, 64);
-          const macroPackets = ajazzSplitPackets(macroBlock);
-          await this.sendLegacyCommand(ajazzLegacyControlPacket(AJAZZ_LEGACY_CMD.MACRO_ERASE, 0, 0));
-          await this.sendLegacyCommand(ajazzLegacyControlPacket(AJAZZ_LEGACY_CMD.MACRO_WRITE, 0, macroPackets.length));
-          for (const packet of macroPackets) {
-            await this.sendLegacyCommand(packet, false);
-          }
-          await this.sendLegacyCommand(ajazzLegacyCommitPacket());
-        }
-        const normalPackets = ajazzSplitPackets(normalTable);
-        await this.sendLegacyCommand(ajazzLegacyBeginPacket(0));
-        await this.sendLegacyCommand(ajazzLegacyControlPacket(AJAZZ_LEGACY_CMD.KEYMAP, 0, normalPackets.length));
-        for (const packet of normalPackets) {
-          await this.sendLegacyCommand(packet, false);
-        }
-        await this.sendLegacyCommand(ajazzLegacyCommitPacket());
-
-        const fnPackets = ajazzSplitPackets(fnTable);
-        await this.sendLegacyCommand(ajazzLegacyBeginPacket(0));
-        await this.sendLegacyCommand(ajazzLegacyControlPacket(AJAZZ_LEGACY_CMD.KEYMAP_FN, 0, fnPackets.length));
-        for (const packet of fnPackets) {
-          await this.sendLegacyCommand(packet, false);
-        }
-        await this.sendLegacyCommand(ajazzLegacyCommitPacket());
-        await this.sendLegacyCommand(ajazzLegacySavePacket());
-      } else if (this.transport === "wireless") {
-        if (nextMacros.length > 0) {
-          const macroBlock = ajazzEncodeMacroBlock(nextMacros, 28);
-          const lastLen = macroBlock.length % 28 || 28;
-          for (const frame of ajazzWirelessFrames(AJAZZ_WIRELESS_CMD.MACROS, macroBlock, lastLen)) {
-            await this.sendWirelessFrameRaw(frame, AJAZZ_WIRELESS_CMD.MACROS);
-          }
-        }
-        for (const frame of ajazzWirelessFrames(AJAZZ_WIRELESS_CMD.KEYMAP, normalTable)) {
-          await this.sendWirelessFrameRaw(frame, AJAZZ_WIRELESS_CMD.KEYMAP);
-        }
-        for (const frame of ajazzWirelessFrames(AJAZZ_WIRELESS_CMD.KEYMAP_FN, fnTable)) {
-          await this.sendWirelessFrameRaw(frame, AJAZZ_WIRELESS_CMD.KEYMAP_FN);
-        }
+        await this.legacyUpload(
+          (count) => [
+            ajazzLegacyControlPacket(AJAZZ_LEGACY_CMD.MACRO_ERASE, 0, 0),
+            ajazzLegacyControlPacket(AJAZZ_LEGACY_CMD.MACRO_WRITE, 0, count),
+          ],
+          macroBlock,
+          "macros",
+        );
+        await this.legacyTable(AJAZZ_LEGACY_CMD.KEYMAP, normalTable, "key table");
+        await this.legacyTable(AJAZZ_LEGACY_CMD.KEYMAP_FN, fnTable, "Fn key table");
       } else {
-        throw new Error("Keymap and macros are not supported on the 0xFF68 vendor interface.");
+        await this.wirelessSend([
+          ...ajazzWirelessFrames(AJAZZ_WIRELESS_CMD.MACROS, macroBlock, ajazzMacroDataLength(nextMacros) % MACRO_CHUNK),
+          ...ajazzWirelessFrames(AJAZZ_WIRELESS_CMD.KEYMAP, normalTable),
+          ...ajazzWirelessFrames(AJAZZ_WIRELESS_CMD.KEYMAP_FN, fnTable),
+        ]);
       }
       this.keymapNormal = nextNormal;
       this.keymapFn = nextFn;
       this.macros = nextMacros;
-    });
-  }
-
-  private async sendWirelessFrameRaw(frame: Uint8Array<ArrayBuffer>, cmd: number): Promise<void> {
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const finish = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        this.device.removeEventListener("inputreport", onReport);
-        resolve();
-      };
-      const onReport = (event: HIDInputReportEvent) => {
-        const data = new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength);
-        if (isAjazzWirelessReply(data, cmd)) finish();
-      };
-      const timer = setTimeout(() => finish(), WIRELESS_REPLY_TIMEOUT_MS);
-      this.device.addEventListener("inputreport", onReport);
-      this.device.sendReport(AJAZZ_AK820_PRO_REPORT_ID, frame as BufferSource).catch((error) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        this.device.removeEventListener("inputreport", onReport);
-        reject(error);
-      });
     });
   }
 
@@ -508,45 +521,41 @@ export class AjazzAk820ProHidClient {
     if (this.transport !== "legacy") {
       throw new Error("TFT screen upload is only supported over the wired USB connection (0xFF13 + 0xFF68).");
     }
+    if (screenDevice === this.device
+      || screenDevice.vendorId !== this.device.vendorId
+      || screenDevice.productId !== this.device.productId
+      || maxOutputReportLength(screenDevice.collections, AJAZZ_AK820_PRO_VENDOR_USAGE_PAGE) !== AJAZZ_SCREEN_BLOCK_BYTES) {
+      throw new Error("The screen upload needs the keyboard's 4096-byte 0xFF68 data interface.");
+    }
     const blocks = ajazzScreenBlocks(frames);
     await this.enqueue(async () => {
       await this.open();
-      if (!screenDevice.opened) await screenDevice.open();
+      const openedHere = !screenDevice.opened;
+      if (openedHere) await screenDevice.open();
+      try {
+        await this.sendLegacyCommand(ajazzLegacyBeginPacket(0));
+        await this.sendLegacyCommand(ajazzLegacyControlPacket(AJAZZ_LEGACY_CMD.SCREEN, 1, blocks.length));
 
-      await this.sendLegacyCommand(ajazzLegacyBeginPacket(0));
-      await this.sendLegacyCommand(ajazzLegacyControlPacket(AJAZZ_LEGACY_CMD.SCREEN, 1, blocks.length));
-
-      for (let i = 0; i < blocks.length; i += 1) {
-        const block = blocks[i]!;
-        await new Promise<void>((resolve, reject) => {
-          let settled = false;
-          const finish = () => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            screenDevice.removeEventListener("inputreport", onAck);
-            resolve();
-          };
-          const onAck = (event: HIDInputReportEvent) => {
-            const data = new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength);
-            if (data.length >= 3 && data[0] === 0x01 && data[1] === 0x5a && data[2] === 0x02) {
-              finish();
-            }
-          };
-          const timer = setTimeout(() => finish(), 1500);
-          screenDevice.addEventListener("inputreport", onAck);
-          screenDevice.sendReport(AJAZZ_AK820_PRO_REPORT_ID, block as BufferSource).catch((error) => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            screenDevice.removeEventListener("inputreport", onAck);
-            reject(error);
+        for (let i = 0; i < blocks.length; i += 1) {
+          let onAck: () => void = () => {};
+          const ack = new Promise<true>((resolve) => {
+            onAck = () => resolve(true);
           });
-        });
-        onProgress?.(i + 1, blocks.length);
-      }
+          screenDevice.addEventListener("inputreport", onAck);
+          try {
+            await screenDevice.sendReport(AJAZZ_AK820_PRO_REPORT_ID, blocks[i]! as BufferSource);
+            const acked = await Promise.race([ack, this.wait(SCREEN_ACK_TIMEOUT_MS).then(() => false)]);
+            if (!acked) throw new Error(`No acknowledgement for screen block ${i + 1}/${blocks.length}.`);
+          } finally {
+            screenDevice.removeEventListener("inputreport", onAck);
+          }
+          onProgress?.(i + 1, blocks.length);
+        }
 
-      await this.sendLegacyCommand(ajazzLegacyCommitPacket());
+        await this.sendLegacyCommand(ajazzLegacyCommitPacket());
+      } finally {
+        if (openedHere && screenDevice.opened) await screenDevice.close();
+      }
     });
   }
 
@@ -559,7 +568,7 @@ export class AjazzAk820ProHidClient {
         await this.sendLegacyCommand(ajazzLegacyClockDataPacket(date), false);
         await this.sendLegacyCommand(ajazzLegacyCommitPacket());
       } else if (this.transport === "wireless") {
-        await this.sendWirelessAndWait(AJAZZ_WIRELESS_CMD.SYNC_TIME, ajazzWirelessClockPayload(date));
+        await this.wirelessCommand(AJAZZ_WIRELESS_CMD.SYNC_TIME, ajazzWirelessClockPayload(date));
       } else {
         throw new Error("Clock sync is not supported on the 0xFF68 vendor interface.");
       }

@@ -1,5 +1,5 @@
 /**
- * Physical 80-key layout of the AJAZZ AK820 Pro (extracted from official
+ * Physical 81-key layout of the AJAZZ AK820 Pro (extracted from official
  * `layouts/rgb-keyboard.xml`). Coordinates are in the original 800×300 canvas
  * (`rect_left`, `rect_top`, `rect_width`, `rect_height`).
  */
