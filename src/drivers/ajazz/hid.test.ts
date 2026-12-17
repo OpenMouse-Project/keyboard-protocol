@@ -85,10 +85,23 @@ function fakeDongleDevice(outputBytes = 32): HIDDevice & { outputWrites: Uint8Ar
   } as unknown as HIDDevice & { outputWrites: Uint8Array[] };
 }
 
-test("AjazzAk820ProHidClient matches wired 0xFF13 and 32-byte 2.4G dongle, rejects 64-byte dongle node", () => {
+test("AjazzAk820ProHidClient matches wired 0xFF13 and 32-byte 2.4G dongle, rejects 64-byte dongle and 4096-byte screen nodes", () => {
   assert.equal(AjazzAk820ProHidClient.isSupported(fakeWiredDevice()), true);
   assert.equal(AjazzAk820ProHidClient.isSupported(fakeDongleDevice(32)), true);
   assert.equal(AjazzAk820ProHidClient.isSupported(fakeDongleDevice(64)), false);
+  const screenOnlyNode = {
+    vendorId: AJAZZ_AK820_PRO_VENDOR_ID,
+    productId: AJAZZ_AK820_PRO_WIRED_PID,
+    collections: [{
+      usagePage: 0xff68,
+      usage: 0x01,
+      featureReports: [],
+      outputReports: [{ reportId: 0, items: [{ reportCount: 4096, reportSize: 8 }] }],
+      inputReports: [],
+      children: [],
+    }],
+  } as unknown as HIDDevice;
+  assert.equal(AjazzAk820ProHidClient.isSupported(screenOnlyNode), false);
 });
 
 test("AjazzAk820ProHidClient sends BEGIN -> LIGHTING -> DATA -> COMMIT -> SAVE on wired legacy", async () => {

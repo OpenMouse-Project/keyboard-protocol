@@ -147,7 +147,9 @@ export class AjazzAk820ProHidClient {
 
     if (hasUsagePage(device.collections, AJAZZ_AK820_PRO_VENDOR_USAGE_PAGE)) {
       const len = maxOutputReportLength(device.collections, AJAZZ_AK820_PRO_VENDOR_USAGE_PAGE);
-      if (len >= 64) {
+      // Stock 0xFF13 firmware exposes a 4096-byte 0xFF68 interface for TFT screen
+      // block uploads — never claim that as the 64-byte 0xAA vendor control channel.
+      if (len === 64) {
         return { product, transport: "vendor", outputLen: len };
       }
     }
