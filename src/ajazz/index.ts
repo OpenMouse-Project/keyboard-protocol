@@ -407,7 +407,7 @@ export function ajazzWirelessClockPayload(date: Date = new Date()): Uint8Array<A
   p[6] = date.getHours() & 0xff;
   p[7] = date.getMinutes() & 0xff;
   p[8] = date.getSeconds() & 0xff;
-  p[10] = (((date.getDay() + 6) % 7) + 1) & 0xff;
+  p[10] = date.getDay();
   p[14] = 0xaa;
   p[15] = 0x55;
   return p;

@@ -4,6 +4,7 @@ import {
   AJAZZ_AK820_PRO_BRIGHTNESS_MIN,
   AJAZZ_AK820_PRO_DEFAULT_LIGHTING,
   AJAZZ_AK820_PRO_DEFAULT_SYSTEM,
+  AJAZZ_AK820_PRO_DIRECTIONS,
   AJAZZ_AK820_PRO_DONGLE_ALT_PID,
   AJAZZ_AK820_PRO_DONGLE_PID,
   AJAZZ_AK820_PRO_EFFECTS,
@@ -85,7 +86,9 @@ function validateLighting(lighting: AjazzAk820ProLighting): void {
   if (!isIntIn(lighting.speed, AJAZZ_AK820_PRO_SPEED_MIN, AJAZZ_AK820_PRO_SPEED_MAX)) {
     throw new RangeError(`AJAZZ AK820 Pro speed must be ${AJAZZ_AK820_PRO_SPEED_MIN}-${AJAZZ_AK820_PRO_SPEED_MAX}.`);
   }
-  if (!isIntIn(lighting.direction, 0, 3)) throw new RangeError("AJAZZ AK820 Pro direction must be 0..3.");
+  if (!AJAZZ_AK820_PRO_DIRECTIONS.some((direction) => direction.id === lighting.direction)) {
+    throw new RangeError("AJAZZ AK820 Pro direction must be 0 (right / down) or 1 (left / up).");
+  }
 }
 
 function validateSystem(settings: AjazzSystemSettings): void {
@@ -148,6 +151,7 @@ export class AjazzAk820ProHidClient {
   private keymapFn: Record<number, AjazzKeyBinding> = {};
   private macros: AjazzMacroDef[] = [];
   private system: AjazzSystemSettings = { ...AJAZZ_AK820_PRO_DEFAULT_SYSTEM };
+  private systemKnown = false;
   private batteryPercent: number | null = null;
 
   constructor(device: HIDDevice, wait: (ms: number) => Promise<void> = sleep) {
@@ -425,6 +429,9 @@ export class AjazzAk820ProHidClient {
       throw new RangeError("AJAZZ AK820 Pro sleep timer must be 0..3.");
     }
     return this.enqueue(async () => {
+      if (!this.systemKnown) {
+        throw new Error("The AJAZZ AK820 Pro cannot report its system settings. Send all of them with setSystemSettings before changing only the sleep timer.");
+      }
       await this.writeSystem({ ...this.system, sleep: timer });
       return this.system.sleep;
     });
@@ -435,6 +442,7 @@ export class AjazzAk820ProHidClient {
     validateSystem(next);
     return this.enqueue(async () => {
       await this.writeSystem(next);
+      this.systemKnown = true;
       return { ...this.system };
     });
   }
@@ -476,6 +484,12 @@ export class AjazzAk820ProHidClient {
     const nextNormal = structuredClone(normalBindings) as Record<number, AjazzKeyBinding>;
     const nextFn = structuredClone(fnBindings) as Record<number, AjazzKeyBinding>;
     const nextMacros = structuredClone(macros) as AjazzMacroDef[];
+    const macroIds = new Set(nextMacros.map((macro) => macro.id));
+    for (const binding of [...Object.values(nextNormal), ...Object.values(nextFn)]) {
+      if (binding.kind === "macro" && !macroIds.has(binding.macroId)) {
+        throw new RangeError(`AJAZZ AK820 Pro key binding uses macro ${binding.macroId}, which is not in the macro list.`);
+      }
+    }
     const normalTable = ajazzKeyTable(nextNormal);
     const fnTable = ajazzKeyTable(nextFn);
     const macroBlock = ajazzEncodeMacroBlock(
@@ -494,18 +508,21 @@ export class AjazzAk820ProHidClient {
           macroBlock,
           "macros",
         );
+        this.macros = nextMacros;
         await this.legacyTable(AJAZZ_LEGACY_CMD.KEYMAP, normalTable, "key table");
+        this.keymapNormal = nextNormal;
         await this.legacyTable(AJAZZ_LEGACY_CMD.KEYMAP_FN, fnTable, "Fn key table");
+        this.keymapFn = nextFn;
       } else {
-        await this.wirelessSend([
-          ...ajazzWirelessFrames(AJAZZ_WIRELESS_CMD.MACROS, macroBlock, ajazzMacroDataLength(nextMacros) % MACRO_CHUNK),
-          ...ajazzWirelessFrames(AJAZZ_WIRELESS_CMD.KEYMAP, normalTable),
-          ...ajazzWirelessFrames(AJAZZ_WIRELESS_CMD.KEYMAP_FN, fnTable),
-        ]);
+        await this.wirelessSend(
+          ajazzWirelessFrames(AJAZZ_WIRELESS_CMD.MACROS, macroBlock, ajazzMacroDataLength(nextMacros) % MACRO_CHUNK),
+        );
+        this.macros = nextMacros;
+        await this.wirelessSend(ajazzWirelessFrames(AJAZZ_WIRELESS_CMD.KEYMAP, normalTable));
+        this.keymapNormal = nextNormal;
+        await this.wirelessSend(ajazzWirelessFrames(AJAZZ_WIRELESS_CMD.KEYMAP_FN, fnTable));
+        this.keymapFn = nextFn;
       }
-      this.keymapNormal = nextNormal;
-      this.keymapFn = nextFn;
-      this.macros = nextMacros;
     });
   }
 
@@ -537,9 +554,12 @@ export class AjazzAk820ProHidClient {
         await this.sendLegacyCommand(ajazzLegacyControlPacket(AJAZZ_LEGACY_CMD.SCREEN, 1, blocks.length));
 
         for (let i = 0; i < blocks.length; i += 1) {
-          let onAck: () => void = () => {};
+          let onAck: (event: HIDInputReportEvent) => void = () => {};
           const ack = new Promise<true>((resolve) => {
-            onAck = () => resolve(true);
+            onAck = (event) => {
+              const data = reportBytes(event);
+              if (data[0] === 0x01 && data[1] === 0x5a && data[2] === 0x02) resolve(true);
+            };
           });
           screenDevice.addEventListener("inputreport", onAck);
           try {

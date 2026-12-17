@@ -119,6 +119,7 @@ test("encodes 2.4 GHz wireless 32-byte frames and validates replies + battery", 
   const clock = ajazzWirelessClockPayload(new Date(2026, 10, 2, 21, 45, 23));
   assert.deepEqual([...clock.slice(1, 9)], [0x01, 0x5a, 26, 11, 2, 21, 45, 23]);
   assert.equal(clock[10], 1); // Monday
+  assert.equal(ajazzWirelessClockPayload(new Date(2026, 11, 20, 9, 0, 0))[10], 0);
 
   const pingReply = new Uint8Array(32);
   pingReply[0] = AJAZZ_WIRELESS_CMD.PING;

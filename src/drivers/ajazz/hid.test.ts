@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  AJAZZ_AK820_PRO_DEFAULT_SYSTEM,
   AJAZZ_AK820_PRO_DONGLE_PID,
   AJAZZ_AK820_PRO_LEGACY_USAGE_PAGE,
   AJAZZ_AK820_PRO_VENDOR_ID,
@@ -23,9 +24,10 @@ const bytesOf = (data: BufferSource) => ArrayBuffer.isView(data)
 
 const isCommand = (packet: Uint8Array, cmd: number) => packet[0] === 0x04 && packet[1] === cmd;
 
-function fakeWiredDevice(badCommits = 0): HIDDevice & { featureWrites: Uint8Array[] } {
+function fakeWiredDevice(badCommits = 0, failFrom = Infinity): HIDDevice & { featureWrites: Uint8Array[] } {
   const featureWrites: Uint8Array[] = [];
   let pending: Uint8Array[] = [];
+  let commits = 0;
   return {
     vendorId: AJAZZ_AK820_PRO_VENDOR_ID,
     productId: AJAZZ_AK820_PRO_WIRED_PID,
@@ -53,10 +55,8 @@ function fakeWiredDevice(badCommits = 0): HIDDevice & { featureWrites: Uint8Arra
       const last = pending.at(-1);
       if (last && isCommand(last, AJAZZ_LEGACY_CMD.COMMIT)) {
         let sum = pending.slice(0, -1).reduce((acc, packet) => (acc + ajazzSum16(packet)) & 0xffff, 0);
-        if (badCommits > 0) {
-          badCommits -= 1;
-          sum = (sum + 1) & 0xffff;
-        }
+        if (commits < badCommits || commits >= failFrom) sum = (sum + 1) & 0xffff;
+        commits += 1;
         reply[4] = sum & 0xff;
         reply[5] = sum >> 8;
       }
@@ -109,7 +109,7 @@ function fakeDongleDevice(outputBytes = 32, mode: DongleMode = "echo"): HIDDevic
   } as unknown as HIDDevice & { outputWrites: Uint8Array[] };
 }
 
-function fakeScreenDevice(acks = true): HIDDevice & { blocks: number } {
+function fakeScreenDevice(ack: number[] | null = [0x01, 0x5a, 0x02]): HIDDevice & { blocks: number } {
   const listeners = new Set<(event: HIDInputReportEvent) => void>();
   const device = {
     vendorId: AJAZZ_AK820_PRO_VENDOR_ID,
@@ -130,9 +130,9 @@ function fakeScreenDevice(acks = true): HIDDevice & { blocks: number } {
     removeEventListener: (_type: string, fn: (event: HIDInputReportEvent) => void) => { listeners.delete(fn); },
     sendReport: async () => {
       device.blocks += 1;
-      if (!acks) return;
+      if (!ack) return;
       queueMicrotask(() => {
-        const event = { reportId: 0, data: new DataView(new Uint8Array([0x01, 0x5a, 0x02]).buffer) } as HIDInputReportEvent;
+        const event = { reportId: 0, data: new DataView(new Uint8Array(ack).buffer) } as HIDInputReportEvent;
         for (const fn of listeners) fn(event);
       });
     },
@@ -199,6 +199,7 @@ test("out-of-range lighting and system values are rejected before any write", as
   await assert.rejects(client.setLighting({ ...base, brightness: 6 }), RangeError);
   await assert.rejects(client.setLighting({ ...base, effect: 0x42 }), RangeError);
   await assert.rejects(client.setLighting({ ...base, color: "red" }), RangeError);
+  await assert.rejects(client.setLighting({ ...base, direction: 3 }), RangeError);
   await assert.rejects(client.setSystemSettings({ blockWin: false, blockAltF4: false, blockAltTab: false, fnToggle: false, sleep: 4, response: 2 }), RangeError);
   await assert.rejects(client.setSystemSettings({ blockWin: false, blockAltF4: false, blockAltTab: false, fnToggle: false, sleep: 1, response: 6 }), RangeError);
   assert.equal(device.featureWrites.length, 0);
@@ -227,6 +228,34 @@ test("changing the sleep timer keeps the other system settings", async () => {
   const state = await client.readState();
   assert.equal(state.sleepTimer, 1);
   assert.equal(state.system.blockWin, true);
+});
+
+test("a sleep-only change is refused until the full system settings were sent", async () => {
+  const device = fakeWiredDevice();
+  const client = new AjazzAk820ProHidClient(device, noWait);
+  await assert.rejects(client.setSleepTimer(1), /setSystemSettings/);
+  assert.equal(device.featureWrites.length, 0);
+});
+
+test("key bindings must point at a macro in the uploaded list", async () => {
+  const device = fakeWiredDevice();
+  const client = new AjazzAk820ProHidClient(device, noWait);
+  const toMacro7 = { 39: { kind: "macro" as const, macroId: 7, mode: "once" as const, count: 1 } };
+  await assert.rejects(client.setKeymapAndMacros(toMacro7, {}, []), /macro 7/);
+  await assert.rejects(client.setKeymapAndMacros({}, toMacro7, [macro(6)]), /macro 7/);
+  assert.equal(device.featureWrites.length, 0);
+  await client.setKeymapAndMacros(toMacro7, {}, [macro(7)]);
+});
+
+test("a failed keymap stage keeps the stages that were confirmed", async () => {
+  const client = new AjazzAk820ProHidClient(fakeWiredDevice(0, 1), noWait);
+  await assert.rejects(
+    client.setKeymapAndMacros({ 39: { kind: "key", mods: 0, code: 6 } }, {}, [macro(0)]),
+    /did not accept the key table/,
+  );
+  const state = await client.readState();
+  assert.equal(state.macros.length, 1);
+  assert.deepEqual(state.keymapNormal, {});
 });
 
 test("wired uploads retry when the COMMIT checksum does not match and fail after three tries", async () => {
@@ -281,8 +310,10 @@ test("AjazzAk820ProHidClient reads battery and writes lighting/sleep/clock over 
   });
   assert.equal(device.outputWrites.at(-1)![0], AJAZZ_WIRELESS_CMD.SET_LED_EFFECT);
 
+  await client.setSystemSettings({ ...AJAZZ_AK820_PRO_DEFAULT_SYSTEM, sleep: 3 });
   await client.setSleepTimer(1);
   assert.equal(device.outputWrites.at(-1)![0], AJAZZ_WIRELESS_CMD.SET_SLEEP);
+  assert.equal(device.outputWrites.at(-1)![9], 1);
 
   await client.syncClock(new Date(2026, 11, 17, 10, 30, 0));
   assert.equal(device.outputWrites.at(-1)![0], AJAZZ_WIRELESS_CMD.SYNC_TIME);
@@ -325,7 +356,10 @@ test("screen upload checks the data interface, waits for each ack and closes wha
   assert.equal(screen.opened, false);
   assert.equal(isCommand(wired.featureWrites.at(-1)!, AJAZZ_LEGACY_CMD.COMMIT), true);
 
-  const mute = fakeScreenDevice(false);
+  const wrongAck = fakeScreenDevice([0x01, 0x5a, 0x03]);
+  await assert.rejects(client.uploadScreen([{ rgb565, durationMs: 0 }], wrongAck), /No acknowledgement for screen block 1\/9/);
+
+  const mute = fakeScreenDevice(null);
   await assert.rejects(client.uploadScreen([{ rgb565, durationMs: 0 }], mute), /No acknowledgement for screen block 1\/9/);
   assert.equal(mute.opened, false);
 });
