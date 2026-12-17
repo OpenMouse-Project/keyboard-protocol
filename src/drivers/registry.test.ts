@@ -25,6 +25,7 @@ import {
   REDRAGON_HID_FILTERS,
   GLORIOUS_HID_FILTERS,
   HOLTEK_HID_FILTERS,
+  AJAZZ_AK820_PRO_HID_FILTERS,
   SUPPORTED_HID_FILTERS,
   KEYCHRON_HID_FILTERS,
   KOCHI_HID_FILTERS,
@@ -101,7 +102,7 @@ const LOGITECH_RECEIVER_DEVICE = (): HIDDevice =>
 test("DEVICE_DRIVERS lists one branded entry per supported protocol", () => {
   assert.deepEqual(
     DEVICE_DRIVERS.map((driver) => driver.brand),
-    ["Kochi", "Wooting", "Wuque Studio", "Razer", "Logitech", "SteelSeries", "Keychron", "Arbiter Studio", "ATK", "MCHOSE", "Redragon", "Attack Shark", "AULA", "AULA", "AULA", "Cosmic Byte", "Glorious", "VIA"],
+    ["Kochi", "Wooting", "Wuque Studio", "Razer", "Logitech", "SteelSeries", "Keychron", "Arbiter Studio", "ATK", "MCHOSE", "Redragon", "Attack Shark", "AULA", "AULA", "AULA", "Cosmic Byte", "AJAZZ", "Glorious", "VIA"],
   );
 });
 
@@ -300,6 +301,7 @@ test("SUPPORTED_HID_FILTERS concatenates the vendor filter sets with no duplicat
     ...AULA_HFD_HID_FILTERS,
     ...GLORIOUS_HID_FILTERS,
     ...HOLTEK_HID_FILTERS,
+    ...AJAZZ_AK820_PRO_HID_FILTERS,
     ...REDRAGON_HID_FILTERS,
     ...VIA_HID_FILTERS,
   ]);

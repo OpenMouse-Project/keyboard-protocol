@@ -228,6 +228,7 @@ export interface ViaStatus {
 }
 
 export interface KeyboardStatus {
+  ajazz?: import("../ajazz/index.js").AjazzAk820ProState;
   holtek?: import("../holtek/index.js").HoltekKeyboardState;
   m484?: M484Identification & { configuration: M484Configuration; writable: boolean };
   /** HB68 Windows/Mac mode, verified through both mode queries. */

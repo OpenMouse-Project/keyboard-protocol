@@ -16,6 +16,7 @@ import { AulaKeyboardHidClient } from "./aula/hid.ts";
 import { AulaF99ProHidClient } from "./aula/hid.ts";
 import { AulaHfdKeyboardHidClient } from "./aula/hid.ts";
 import { HoltekKeyboardHidClient } from "./holtek/hid.ts";
+import { AjazzAk820ProHidClient } from "./ajazz/hid.ts";
 
 import { RedragonM484HidClient } from "./redragon/hid.ts";
 
@@ -38,6 +39,7 @@ export type SupportedClient =
   | AulaHfdKeyboardHidClient
   | GloriousKeyboardHidClient
   | HoltekKeyboardHidClient
+  | AjazzAk820ProHidClient
   | ViaHidClient;
 
 export interface DeviceDriver {
@@ -71,6 +73,7 @@ export const DEVICE_DRIVERS: readonly DeviceDriver[] = [
   { brand: "AULA", supports: (device) => AulaF99ProHidClient.isSupported(device), create: (device) => new AulaF99ProHidClient(device), score: () => 6 },
   { brand: "AULA", supports: (device) => AulaHfdKeyboardHidClient.isSupported(device), create: (device) => new AulaHfdKeyboardHidClient(device), score: () => 6 },
   { brand: "Cosmic Byte", supports: (device) => HoltekKeyboardHidClient.isSupported(device), create: (device) => new HoltekKeyboardHidClient(device), score: () => 6 },
+  { brand: "AJAZZ", supports: (device) => AjazzAk820ProHidClient.isSupported(device), create: (device) => new AjazzAk820ProHidClient(device), score: () => 6 },
   // Ahead of VIA: the GMMK Eternal's stock firmware uses QMK's raw HID page.
   { brand: "Glorious", supports: (device) => GloriousKeyboardHidClient.isSupported(device), create: (device) => new GloriousKeyboardHidClient(device), score: () => 6 },
   // Last: VIA matches any board with a raw-HID collection, so brand drivers win.

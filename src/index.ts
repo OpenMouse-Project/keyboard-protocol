@@ -14,3 +14,4 @@ export * as attackshark from "./attackshark/index.js";
 export * as aula from "./aula/index.js";
 export * as aulaHfd from "./aula/index.js";
 export * as holtek from "./holtek/index.js";
+export * as ajazz from "./ajazz/index.js";

@@ -83,6 +83,16 @@ import {
   HOLTEK_PRODUCTS,
   HOLTEK_VENDOR_ID,
 } from "@openmouse/keyboard-protocol/holtek";
+import {
+  AJAZZ_AK820_PRO_DONGLE_ALT_PID,
+  AJAZZ_AK820_PRO_DONGLE_PID,
+  AJAZZ_AK820_PRO_LEGACY_USAGE_PAGE,
+  AJAZZ_AK820_PRO_VENDOR_ID,
+  AJAZZ_AK820_PRO_VENDOR_USAGE_PAGE,
+  AJAZZ_AK820_PRO_WIRED_ALT_PID,
+  AJAZZ_AK820_PRO_WIRED_PID,
+  AJAZZ_AK820_PRO_WIRELESS_USAGE_PAGE,
+} from "@openmouse/keyboard-protocol/ajazz";
 
 export const VENDOR_ID = {
   kochi: KOCHI_VENDOR_ID,
@@ -99,6 +109,7 @@ export const VENDOR_ID = {
   aula: AULA_VENDOR_ID,
   aulaHfd: AULA_HFD_VENDOR_ID,
   holtek: HOLTEK_VENDOR_ID,
+  ajazz: AJAZZ_AK820_PRO_VENDOR_ID,
 } as const;
 
 // Match the two command-capable collections rather than enumerating every
@@ -287,6 +298,16 @@ export const HOLTEK_HID_FILTERS: HIDDeviceFilter[] = HOLTEK_PRODUCTS.map(({ vend
   usage: HOLTEK_CONFIG_USAGE,
 }));
 
+/** AJAZZ AK820 Pro wired (0x8009/0x800A on 0xFF13/0xFF68) and 2.4 GHz dongle (0xFDFD/0xFEFE on 0xFF60). */
+export const AJAZZ_AK820_PRO_HID_FILTERS: HIDDeviceFilter[] = [
+  { vendorId: AJAZZ_AK820_PRO_VENDOR_ID, productId: AJAZZ_AK820_PRO_WIRED_PID, usagePage: AJAZZ_AK820_PRO_LEGACY_USAGE_PAGE },
+  { vendorId: AJAZZ_AK820_PRO_VENDOR_ID, productId: AJAZZ_AK820_PRO_WIRED_PID, usagePage: AJAZZ_AK820_PRO_VENDOR_USAGE_PAGE },
+  { vendorId: AJAZZ_AK820_PRO_VENDOR_ID, productId: AJAZZ_AK820_PRO_WIRED_ALT_PID, usagePage: AJAZZ_AK820_PRO_LEGACY_USAGE_PAGE },
+  { vendorId: AJAZZ_AK820_PRO_VENDOR_ID, productId: AJAZZ_AK820_PRO_WIRED_ALT_PID, usagePage: AJAZZ_AK820_PRO_VENDOR_USAGE_PAGE },
+  { vendorId: AJAZZ_AK820_PRO_VENDOR_ID, productId: AJAZZ_AK820_PRO_DONGLE_PID, usagePage: AJAZZ_AK820_PRO_WIRELESS_USAGE_PAGE },
+  { vendorId: AJAZZ_AK820_PRO_VENDOR_ID, productId: AJAZZ_AK820_PRO_DONGLE_ALT_PID, usagePage: AJAZZ_AK820_PRO_WIRELESS_USAGE_PAGE },
+];
+
 /** Redragon M484 candidate interface. The open handshake selects the supported product. */
 export const REDRAGON_HID_FILTERS: HIDDeviceFilter[] = [{
   vendorId: M484_VENDOR_ID, productId: M484_USB_PRODUCT_ID, usagePage: M484_USAGE_PAGE, usage: M484_USAGE,
@@ -309,6 +330,7 @@ export const SUPPORTED_HID_FILTERS: HIDDeviceFilter[] = [
   ...AULA_HFD_HID_FILTERS,
   ...GLORIOUS_HID_FILTERS,
   ...HOLTEK_HID_FILTERS,
+  ...AJAZZ_AK820_PRO_HID_FILTERS,
   ...REDRAGON_HID_FILTERS,
   ...VIA_HID_FILTERS,
 ];

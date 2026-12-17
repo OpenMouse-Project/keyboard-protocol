@@ -117,6 +117,10 @@
     "./holtek": {
       "types": "./dist/holtek/index.d.ts",
       "import": "./dist/holtek/index.js"
+    },
+    "./ajazz": {
+      "types": "./dist/ajazz/index.d.ts",
+      "import": "./dist/ajazz/index.js"
     }
   },
   "scripts": {
