@@ -48,10 +48,14 @@ firmware behavior.
 
 ## Transport
 
-Razer keyboards carry the control channel on the interface whose HID protocol
-is Generic Desktop / Mouse. `isSupported` therefore requires the vendor id,
-a catalogued keyboard product id, and a `0x0001:0x0002` collection. A Razer
-mouse has the same collection and is rejected by the product-id catalog.
+For Huntsman V2 TKL (026B) and V3 Pro TKL (02A7), discovery filters by
+vendor and keyboard product ID, then checks for a 90-byte feature report
+with ID 0. When Bridge supplies only usages, the fallback is a standalone
+Consumer Control collection (000C:0001). Other models retain the Generic
+Desktop / Mouse check (0001:0002).
+
+On Windows, a V3 Pro TKL returned firmware 1.4 on MI_03 (Consumer Control).
+MI_02 (Mouse) had no feature report. V2 TKL hardware remains unverified.
 
 Requests are 90-byte feature reports on report id 0, sent with
 `sendFeatureReport(0, frame)`. Replies are read with `receiveFeatureReport(0)`.
