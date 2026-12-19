@@ -187,6 +187,23 @@ test("Keychron claims only catalogued HE boards on the raw-HID collection", () =
   assert.ok(KEYCHRON_HID_FILTERS.every((filter) => filter.vendorId === VENDOR_ID.keychron));
 });
 
+test("Huntsman TKL discovery selects the control report or the standalone Bridge consumer interface", () => {
+  for (const productId of [0x026b, 0x02a7]) {
+    const client = (...collections: HIDCollectionInfo[]) =>
+      createSupportedClient(fakeDevice({ vendorId: RAZER_VENDOR_ID, productId, collections }));
+    const consumer = collection(0x0c, 1);
+    const feature = (reportId: number, reportCount: number) => ({
+      ...consumer, featureReports: [{ reportId, items: [{ reportSize: 8, reportCount }] }],
+    });
+    assert.equal(client(collection(1, 2)), null);
+    assert.equal(client(collection(1, 6), consumer), null);
+    assert.equal(client(feature(0, 50)), null);
+    assert.equal(client(feature(1, 90)), null);
+    assert.ok(client(consumer) instanceof RazerKeyboardHidClient);
+    assert.ok(client(feature(0, 90)) instanceof RazerKeyboardHidClient);
+  }
+});
+
 test("createSupportedClient returns null for a device no driver claims", () => {
   assert.equal(createSupportedClient(fakeDevice({ vendorId: 0x1234, productId: 0x9999 })), null);
   // A Wuque product id under the Wooting vendor belongs to neither driver.
@@ -260,9 +277,10 @@ test("new vendor filters name each catalogued product and the control collection
   assert.equal(RAZER_HID_FILTERS.length, RAZER_KEYBOARD_PRODUCT_IDS.length);
   for (const filter of RAZER_HID_FILTERS) {
     assert.equal(filter.vendorId, RAZER_VENDOR_ID);
-    assert.equal(filter.usagePage, 0x0001);
-    assert.equal(filter.usage, 0x0002);
     assert.ok(filter.productId !== undefined);
+    const tkl = filter.productId === 0x026b || filter.productId === 0x02a7;
+    assert.equal(filter.usagePage, tkl ? undefined : 0x0001);
+    assert.equal(filter.usage, tkl ? undefined : 0x0002);
   }
 
   assert.equal(LOGITECH_HID_FILTERS.length, (LOGITECH_KEYBOARD_PRODUCT_IDS.length + LOGITECH_RECEIVER_PRODUCT_IDS.length) * 2);
