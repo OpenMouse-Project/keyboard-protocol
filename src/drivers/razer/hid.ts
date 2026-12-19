@@ -95,7 +95,14 @@ export class RazerKeyboardHidClient {
       this.device.addEventListener("inputreport", this.onInputReport);
       this.listening = true;
     }
-    if (this.transactionId === null) await this.resolveTransactionId();
+    if (this.transactionId === null) {
+      try {
+        await this.resolveTransactionId();
+      } catch (error) {
+        if (usesHuntsmanTklControl(this.device.productId)) await this.close();
+        throw error;
+      }
+    }
   }
 
   async close(): Promise<void> {
@@ -119,7 +126,11 @@ export class RazerKeyboardHidClient {
   private async exchange(command: RazerCommand, transactionId?: RazerTransactionId): Promise<Uint8Array> {
     if (this.transactionId === null) throw new Error("The Razer keyboard has not answered yet.");
     await this.open();
-    const request = encodeRazerRequest(command, transactionId ?? this.transactionId);
+    return this.transact(command, transactionId ?? this.transactionId);
+  }
+
+  private async transact(command: RazerCommand, transactionId: RazerTransactionId): Promise<Uint8Array> {
+    const request = encodeRazerRequest(command, transactionId);
     await this.device.sendFeatureReport(RAZER_REPORT_ID, request);
     const deadline = Date.now() + RESPONSE_TIMEOUT_MS;
     let lastError: Error | null = null;
@@ -128,6 +139,12 @@ export class RazerKeyboardHidClient {
         const reply = await this.device.receiveFeatureReport(RAZER_REPORT_ID);
         const response = decodeRazerResponse(new Uint8Array(reply.buffer, reply.byteOffset, reply.byteLength));
         if (!response) throw new Error("The Razer keyboard returned a malformed reply.");
+        // A stale reply from another command must not validate a usage-only candidate.
+        if (usesHuntsmanTklControl(this.device.productId) && command === RAZER_KEYBOARD_READ.firmware
+          && (response.commandClass !== command.commandClass || response.commandId !== command.commandId
+            || response.transactionId !== transactionId)) {
+          throw new Error("The Huntsman TKL reply does not match the firmware request.");
+        }
         if (response.status === RAZER_STATUS.ok) return response.args;
         if (response.status === RAZER_STATUS.busy) {
           await RazerKeyboardHidClient.delay(20);
@@ -148,10 +165,12 @@ export class RazerKeyboardHidClient {
 
   private async resolveTransactionId(): Promise<void> {
     for (const transactionId of RAZER_TRANSACTION_IDS) {
-      this.transactionId = transactionId;
       try {
-        const args = await this.exchange(RAZER_KEYBOARD_READ.firmware);
-        if (decodeRazerFirmware(args) !== null) return;
+        const args = await this.transact(RAZER_KEYBOARD_READ.firmware, transactionId);
+        if (decodeRazerFirmware(args) !== null) {
+          this.transactionId = transactionId;
+          return;
+        }
       } catch (error) {
         // A permission denial (Chrome blocking the Mouse-collection feature
         // report) is terminal: rethrow instead of probing the next id.

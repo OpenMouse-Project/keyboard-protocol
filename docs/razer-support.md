@@ -50,11 +50,16 @@ firmware behavior.
 
 For Huntsman V2 TKL (026B) and V3 Pro TKL (02A7), discovery filters by
 vendor and keyboard product ID, then checks for a 90-byte feature report
-with ID 0. When Bridge supplies only usages, the fallback is a standalone
-Consumer Control collection (000C:0001). Other models retain the Generic
+with ID 0. [Bridge skips Razer descriptors](https://github.com/OpenMouse-Project/OpenMouse-Bridge/blob/ff4cdadc78f5da89d712632e521fbc8ddecbc82c/src/hid.rs#L1590-L1665)
+and supplies only usages, so empty report lists do not establish whether
+the interface supports feature reports. A standalone Consumer Control
+collection (000C:0001) is a candidate. Before configuration, the driver
+requires a firmware reply (00:81) matching the transaction ID and closes
+the interface if probing fails. Other models retain the Generic
 Desktop / Mouse check (0001:0002).
 
 On Windows, a V3 Pro TKL returned firmware 1.4 on MI_03 (Consumer Control).
+The same read succeeded with report metadata omitted to simulate Bridge.
 MI_02 (Mouse) had no feature report. V2 TKL hardware remains unverified.
 
 Requests are 90-byte feature reports on report id 0, sent with

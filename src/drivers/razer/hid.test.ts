@@ -312,6 +312,29 @@ test("a non-keyboard Razer product id is rejected", () => {
   assert.equal(RazerKeyboardHidClient.isSupported(device as unknown as HIDDevice), false);
 });
 
+test("a usage-only Huntsman TKL must answer the firmware probe before configuration", async () => {
+  for (const productId of [0x026b, 0x02a7]) {
+    const device = new FakeRazerKeyboard();
+    device.productId = productId;
+    device.collections = [{ ...device.collections[0]!, usagePage: 0x0c, usage: 1 }];
+    const client = new RazerKeyboardHidClient(device as unknown as HIDDevice);
+    assert.equal(await client.readFirmware(), "2.11");
+    await client.close();
+  }
+});
+
+test("a stale polling reply cannot authorize writes on a usage-only Huntsman TKL", async () => {
+  const device = new FakeRazerKeyboard();
+  device.productId = 0x026b;
+  device.collections = [{ ...device.collections[0]!, usagePage: 0x0c, usage: 1 }];
+  device.receiveFeatureReport = async () => new DataView(reply(RAZER_STATUS.ok, 0, 0xc0, [0, 8]).buffer);
+  const client = new RazerKeyboardHidClient(device as unknown as HIDDevice);
+  await assert.rejects(client.setBrightness(128), /did not answer/);
+  assert.equal(device.opened, false);
+  assert.ok(device.writes.length > 0);
+  assert.ok(device.writes.every(({ commandClass, commandId }) => commandClass === 0 && commandId === 0x81));
+});
+
 test("a permission denial during discovery is rethrown and faults the client", async () => {
   const device = new FakeRazerKeyboard();
   device.denyFeatureReads = new DOMException("The requested operation was blocked.", "NotAllowedError");
