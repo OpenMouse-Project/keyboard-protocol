@@ -277,7 +277,6 @@ export class ViaHidClient {
           family: "via",
           settingsReady: false,
           defaultDisplayName: name,
-          statusNote: "VIA support is written from the public protocol; this board has not been tested through OpenMouse.",
         },
         via,
       };

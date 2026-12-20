@@ -124,6 +124,7 @@ test("readStatus reports identity and leaves unsupported values null", async () 
   });
   assert.deepEqual(status.firmware, ["VIA protocol 9", "Firmware 258"]);
   assert.equal(status.connectionType, "Wired");
+  assert.equal(status.ui?.statusNote, undefined);
 });
 
 test("a receiver is reported as wireless from its product name", async () => {
