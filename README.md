@@ -42,7 +42,7 @@ filters, the driver registry, and shared status types live under
 | --- | --- |
 | Arbiter Studio | `@openmouse/keyboard-protocol/arbiter` |
 | ATK (Hall-effect and RS series) | `@openmouse/keyboard-protocol/atk` |
-| Attack Shark (R82 HE, K85) | `@openmouse/keyboard-protocol/attackshark` |
+| Attack Shark (R82 HE, X68 HE, K85) | `@openmouse/keyboard-protocol/attackshark` |
 | AULA (HERO 68 XS, F99 Pro, MINI60HE MAX) | `@openmouse/keyboard-protocol/aula` |
 | Glorious (stock firmware) | `@openmouse/keyboard-protocol/glorious` |
 | Holtek (Cosmic Byte Artemis) | `@openmouse/keyboard-protocol/holtek` |
@@ -78,7 +78,8 @@ exercised on hardware. See [the ATK ledger](docs/atk-support.md).
 
 ### Attack Shark
 
-R82 HE: per-key actuation and release point. K85: keymap, actuation, release
+R82 HE: per-key actuation and release point. X68 HE: recognized only, no
+settings yet. K85: keymap, actuation, release
 point, rapid trigger, lighting, macros and calibration.
 See [the Attack Shark ledger](docs/attackshark-support.md).
 

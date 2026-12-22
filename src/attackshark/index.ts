@@ -4,6 +4,7 @@ export * from "./yc3121.js";
 export const ATTACK_SHARK_VENDOR_ID = 0x3151;
 export const ATTACK_SHARK_R82_HE_PRODUCT_ID = 0x502d;
 export const ATTACK_SHARK_R82_HE_DEVICE_ID = 2844;
+export const ATTACK_SHARK_X68_HE_DEVICE_ID = 2902;
 export const ATTACK_SHARK_R82_HE_CONFIG_USAGE_PAGE = 0xffff;
 export const ATTACK_SHARK_R82_HE_CONFIG_USAGE = 0x0002;
 /** @deprecated Use ATTACK_SHARK_VENDOR_ID. */

@@ -23,14 +23,25 @@ import {
   ATTACK_SHARK_R82_HE_DEVICE_ID,
   ATTACK_SHARK_R82_HE_PRODUCT_ID,
   ATTACK_SHARK_VENDOR_ID,
+  ATTACK_SHARK_X68_HE_DEVICE_ID,
   type AttackSharkKeymapEntry,
   ry5088BuildGetInfo,
   ry5088DecodeDeviceInfo,
 } from "../../attackshark/index.ts";
 
+interface Ry5088Model {
+  name: string;
+  settingsReady: boolean;
+}
+
+const RY5088_MODELS = new Map<number, Ry5088Model>([
+  [ATTACK_SHARK_R82_HE_DEVICE_ID, { name: "Attack Shark R82 HE", settingsReady: true }],
+  [ATTACK_SHARK_X68_HE_DEVICE_ID, { name: "Attack Shark X68 HE", settingsReady: false }],
+]);
+
 export class AttackSharkR82HEKeyboardHidClient {
   readonly device: HIDDevice;
-  private identityVerified = false;
+  private model: Ry5088Model | undefined;
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(device: HIDDevice) { this.device = device; }
@@ -72,14 +83,20 @@ export class AttackSharkR82HEKeyboardHidClient {
     const view = await this.device.receiveFeatureReport(RY5088_FEATURE_REPORT_ID);
     const response = new Uint8Array(view.buffer, view.byteOffset, view.byteLength).slice();
     const identity = ry5088DecodeDeviceInfo(response);
-    if (identity.deviceId !== ATTACK_SHARK_R82_HE_DEVICE_ID) {
+    const model = RY5088_MODELS.get(identity.deviceId);
+    this.model = model;
+    if (!model) {
       throw new Error(`The R82 HE USB ID answered as an unexpected keyboard model (${identity.deviceId}).`);
     }
-    this.identityVerified = true;
     return {
       brand: "Attack Shark",
-      name: "Attack Shark R82 HE",
-      ui: { family: "ry5088", defaultDisplayName: "Attack Shark R82 HE", settingsReady: true },
+      name: model.name,
+      ui: {
+        family: "ry5088",
+        defaultDisplayName: model.name,
+        settingsReady: model.settingsReady,
+        statusNote: model.settingsReady ? undefined : "OpenMouse recognizes this keyboard, but can't change its settings yet.",
+      },
       connectionType: "Wired",
       connectionDetail: "USB",
       firmware: [],
@@ -90,6 +107,11 @@ export class AttackSharkR82HEKeyboardHidClient {
       profileCount: null,
       profileNames: [],
     };
+  }
+
+  private async requireSettings(): Promise<void> {
+    if (!this.model) await this.readStatusInternal();
+    if (!this.model?.settingsReady) throw new Error(`OpenMouse can't read or change the settings of the ${this.model?.name} yet.`);
   }
 
   /** Reads the R82 HE's 128 per-key actuation values as raw firmware counts. */
@@ -103,7 +125,7 @@ export class AttackSharkR82HEKeyboardHidClient {
   }
 
   private async readMagneticTravel(subop: number): Promise<number[]> {
-    if (!this.identityVerified) await this.readStatusInternal();
+    await this.requireSettings();
     await this.open();
     const values: number[] = [];
     for (let page = 0; page < RY5088_MAGNETIC_READ_PAGE_COUNT; page += 1) {
@@ -117,7 +139,7 @@ export class AttackSharkR82HEKeyboardHidClient {
   /** Reads the active profile's base keymap. No keyboard settings are written. */
   async readKeymap(osLayer = 0): Promise<AttackSharkKeymapEntry[]> {
     return this.serialized(async () => {
-      if (!this.identityVerified) await this.readStatusInternal();
+      await this.requireSettings();
       await this.open();
       await this.device.sendFeatureReport(RY5088_FEATURE_REPORT_ID, ry5088BuildGetProfile());
       const profileView = await this.device.receiveFeatureReport(RY5088_FEATURE_REPORT_ID);
@@ -145,7 +167,7 @@ export class AttackSharkR82HEKeyboardHidClient {
   private async writeMagneticSlot(subop: number, slot: number, count: number): Promise<number[]> {
     if (!Number.isInteger(slot) || slot < 0 || slot >= RY5088_MAGNETIC_SLOT_COUNT) throw new RangeError("R82 HE actuation slot must be 0–127.");
     if (!Number.isInteger(count) || count < RY5088_MAGNETIC_MIN_COUNT || count > RY5088_MAGNETIC_MAX_COUNT) throw new RangeError("R82 HE actuation must be between 0.100 and 3.300 mm in 0.005 mm steps.");
-    if (!this.identityVerified) await this.readStatusInternal();
+    await this.requireSettings();
     await this.open();
     const before = await this.readMagneticTravel(subop);
     await this.device.sendFeatureReport(RY5088_FEATURE_REPORT_ID, ry5088BuildMagneticWriteSlot(subop, slot, count));
@@ -169,6 +191,7 @@ export class AttackSharkR82HEKeyboardHidClient {
     }
     return this.serialized(async () => {
       await this.readStatusInternal();
+      await this.requireSettings();
       await this.open();
       for (let page = 0; page < RY5088_MAGNETIC_WRITE_PAGE_COUNT; page += 1) {
         const frame = ry5088BuildMagneticWritePage(RY5088_MAGNETIC_ACTUATION_SUBOP, page, snapshot, page === RY5088_MAGNETIC_WRITE_PAGE_COUNT - 1);

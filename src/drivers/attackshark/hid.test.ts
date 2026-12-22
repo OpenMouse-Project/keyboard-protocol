@@ -73,6 +73,31 @@ test("the shared vendor ID or a mismatched internal model ID is not enough", asy
   await assert.rejects(client.readStatus(), /unexpected keyboard model/);
 });
 
+test("the X68 HE on the same USB ID is named, and none of its settings are read or written", async () => {
+  const fake = new FakeR82();
+  fake.deviceId = 2902;
+  const status = await new AttackSharkR82HEKeyboardHidClient(fake.hid).readStatus();
+  assert.equal(status.brand, "Attack Shark");
+  assert.equal(status.name, "Attack Shark X68 HE");
+  assert.equal(status.ui.settingsReady, false);
+  assert.match(status.ui.statusNote ?? "", /can't change its settings yet/);
+
+  const operations: ((client: AttackSharkR82HEKeyboardHidClient) => Promise<unknown>)[] = [
+    (client) => client.readActuationTravel(),
+    (client) => client.readReleaseTravel(),
+    (client) => client.readKeymap(),
+    (client) => client.writeActuationSlot(10, 200),
+    (client) => client.writeReleaseSlot(10, 200),
+    (client) => client.writeActuationTravel(Array.from({ length: 128 }, () => 280)),
+  ];
+  for (const operation of operations) {
+    const client = new AttackSharkR82HEKeyboardHidClient(fake.hid);
+    await assert.rejects(operation(client), /settings of the Attack Shark X68 HE yet/);
+    await assert.rejects(operation(client), /settings of the Attack Shark X68 HE yet/);
+  }
+  assert.ok(fake.sent.every((frame) => frame[0] === 0x8f));
+});
+
 test("actuation columns read and write through 0xE5/0x65 with a final commit", async () => {
   const fake = new FakeR82();
   const client = new AttackSharkR82HEKeyboardHidClient(fake.hid);
