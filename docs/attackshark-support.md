@@ -50,6 +50,15 @@ additional magnetic columns (including sub-ops 2–7 and 9) but no `0xE5` reads
 for them. Rapid Trigger, lighting, remapping, profiles, macros, and wireless
 remain out of scope until their commands are implemented and confirmed.
 
+## Attack Shark X68 HE
+
+The X68 HE uses the same USB identity as the R82 HE, `3151:502D`. A user's
+OpenMouse Desktop log shows product string `X68HE` and internal model ID 2902
+from GET_INFOR. The family registry linked above also lists 2902 / PID 502D as
+X68HE. OpenMouse only names this keyboard. Its keymap and travel values are
+neither read nor written, because the travel scale depends on the firmware and
+has not been confirmed on an X68 HE.
+
 ## Attack Shark K85 (YC3121/YC500)
 
 The K85 is a second Attack Shark protocol family in this package. On the
