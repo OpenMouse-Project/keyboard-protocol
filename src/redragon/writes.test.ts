@@ -543,8 +543,10 @@ const w75Identity = {
   board: "M484", hardwareCode: "22", deviceClass: "KB", makerCode: "ML",
   product: "GM081XHERGB", firmware: "V1.13.12", build: "Apr  9 2025 14:22:32",
 };
+/** Capabilities that passed a hardware trial on the owner's W75 V1.13.12. */
+const W75_VERIFIED: readonly string[] = ["travel", "rawHall"];
 
-test("the W75 is identified, readable and not writable", async () => {
+test("the W75 is identified, readable and can use only its verified capabilities", async () => {
   const session = new M484Session(new OtherProductTransport("M484,22,KB,ML,GM081XHERGB,V1.13.12", "Apr  9 2025,14:22:32"));
   const { identity, model } = await session.identify();
   assert.deepEqual(identity, w75Identity);
@@ -556,27 +558,28 @@ test("the W75 is identified, readable and not writable", async () => {
   assert.equal(configuration.pollingRateHz, 8000);
   assert.equal(await session.readAntiShake(), 3);
   assert.equal(isM484CataloguedBuild(w75Identity), true);
-  for (const capability of allCapabilities) assert.equal(canUseM484(w75Identity, capability), false, capability);
-  assert.deepEqual(m484WritablePollingRates(w75Identity), []);
-  assert.deepEqual(m484WritableLighting(w75Identity, 2), { fields: [], effects: [] });
+  for (const capability of allCapabilities) assert.equal(canUseM484(w75Identity, capability), W75_VERIFIED.includes(capability), capability);
+  if (!W75_VERIFIED.includes("pollingRate")) assert.deepEqual(m484WritablePollingRates(w75Identity), []);
+  if (!W75_VERIFIED.includes("lighting")) assert.deepEqual(m484WritableLighting(w75Identity, 2), { fields: [], effects: [] });
   assert.equal(isM484KeymapReferenceBuild(w75Identity), false);
   assert.equal(m484FactoryKeymap(w75Identity), undefined);
   const signal = new AbortController().signal;
   const backup = createM484SettingsBackup(w75Identity, configuration);
   const k721Image = createM484ManagedKeymap(k721Identity, m484FactoryKeymap(k721Identity)!.base);
-  for (const [name, attempt] of [
-    ["updateKeySettings", () => session.updateKeySettings(2, { actuationSteps: 6 })],
-    ["updateKeysSettings", () => session.updateKeysSettings([2, 3], { actuationSteps: 6 })],
-    ["updateLighting", () => session.updateLighting({ brightness: 1 })],
-    ["setPollingRate", () => session.setPollingRate(1000)],
-    ["setAntiShake", () => session.setAntiShake(4)],
-    ["monitorTravel", () => session.monitorTravel(2, signal, () => undefined)],
-    ["monitorRawHall", () => session.monitorRawHall(signal, () => undefined)],
-    ["calibrateAll", () => session.calibrateAll("experimental-all-key-calibration", signal, () => undefined)],
-    ["restoreSettings", () => session.restoreSettings(backup)],
-    ["applyManagedKeymap", () => session.applyManagedKeymap(k721Image, "replace-both-maps-and-banks")],
+  for (const [capability, name, attempt] of [
+    ["keySettings", "updateKeySettings", () => session.updateKeySettings(2, { actuationSteps: 6 })],
+    ["keySettings", "updateKeysSettings", () => session.updateKeysSettings([2, 3], { actuationSteps: 6 })],
+    ["lighting", "updateLighting", () => session.updateLighting({ brightness: 1 })],
+    ["pollingRate", "setPollingRate", () => session.setPollingRate(1000)],
+    ["antiShake", "setAntiShake", () => session.setAntiShake(4)],
+    ["travel", "monitorTravel", () => session.monitorTravel(2, signal, () => undefined)],
+    ["rawHall", "monitorRawHall", () => session.monitorRawHall(signal, () => undefined)],
+    ["calibration", "calibrateAll", () => session.calibrateAll("experimental-all-key-calibration", signal, () => undefined)],
+    ["restore", "restoreSettings", () => session.restoreSettings(backup)],
+    ["keymap", "applyManagedKeymap", () => session.applyManagedKeymap(k721Image, "replace-both-maps-and-banks")],
   ] as const) {
-    // Each attempt must stop at a capability gate, not at the fake keyboard.
+    if (W75_VERIFIED.includes(capability)) continue;
+    // Each unverified attempt must stop at a capability gate, not at the fake keyboard.
     await assert.rejects(attempt(), /verified firmware|not been verified|same M484 board, firmware and build|exact reference firmware/, name);
   }
 });
@@ -615,5 +618,47 @@ test("every model that may restore can write everything a backup holds", () => {
 test("usable capabilities follow the catalogued build", () => {
   assert.deepEqual([...m484UsableCapabilities(k721Identity)], [...allCapabilities]);
   assert.deepEqual(m484UsableCapabilities({ ...k721Identity, firmware: "V1_14_00" }), []);
-  assert.deepEqual(m484UsableCapabilities(w75Identity), []);
+  assert.deepEqual([...m484UsableCapabilities(w75Identity)], [...W75_VERIFIED]);
+});
+
+/** A W75 that acknowledges stream arm/disarm and emits one sample or row after arming. */
+function w75StreamSession() {
+  let report: Parameters<M484ReportTransport["onInputReport"]>[0] | undefined;
+  const commands: number[][] = [];
+  const emit = (bytes: number[]) => report?.(1, frame(bytes));
+  const session = new M484Session({
+    onInputReport(listener) { report = listener; return () => { report = undefined; }; },
+    async sendReport(_id, payload) {
+      if (payload[0] === 13) {
+        emit([13, 0, 0, 0, 50, ...Buffer.from("M484,22,KB,ML,GM081XHERGB,V1.13.12")]);
+        emit([13, 0, 0, 1, 50, ...Buffer.from("Apr  9 2025,14:22:32")]);
+        return;
+      }
+      commands.push([...payload.subarray(0, 7)]);
+      if (payload[0] === 0x21) {
+        emit([0x21, 0, 0, 0, 1, 0]);
+        if (payload[5] === 2) setImmediate(() => emit([0x21, 0, 0, 0, 3, 1, 0, 2, 25, 0]));
+      } else if (payload[0] === 0x23 && payload[5] === 1) {
+        setImmediate(() => emit([0x23, 0, 0, 1, 44, ...Array(44).fill(1)]));
+      }
+    },
+  });
+  return { session, commands };
+}
+
+test("the W75 may monitor travel and raw Hall on its catalogued build", async () => {
+  assert.equal(canUseM484(w75Identity, "travel"), true);
+  assert.equal(canUseM484(w75Identity, "rawHall"), true);
+  const { session, commands } = w75StreamSession();
+  const travel = new AbortController();
+  const samples: [number, number][] = [];
+  await session.monitorTravel([2], travel.signal, sample => { samples.push([sample.index, sample.steps]); travel.abort(); });
+  assert.deepEqual(samples, [[2, 25]]);
+  const raw = new AbortController();
+  const rows: number[] = [];
+  await session.monitorRawHall(raw.signal, row => { rows.push(row.row); raw.abort(); });
+  assert.deepEqual(rows, [0]);
+  assert.deepEqual(commands.map(c => c.slice(0, 6)), [
+    [0x21, 0, 0, 0, 0x18, 2], [0x21, 0, 0, 0, 0x18, 3], [0x23, 0, 0, 0, 1, 1], [0x23, 0, 0, 0, 1, 0]]);
+  assert.equal(session.faulted, false);
 });
