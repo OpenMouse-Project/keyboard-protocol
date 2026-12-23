@@ -588,7 +588,7 @@ test("status names each catalogued M484 model's own brand and the W75's verified
   assert.equal(status.name, "Wraith W75 V1");
   // `writable` means per-key settings, verified on the W75 by a hardware trial.
   assert.equal(status.m484?.writable, true);
-  assert.deepEqual(status.supportedPollingRates, []);
+  assert.deepEqual(status.supportedPollingRates, [1000, 2000, 4000, 8000]);
   assert.equal(status.brightness, null);
   assert.equal(status.pollingRateHz, 8000);
   await w75.close();
@@ -605,7 +605,7 @@ test("status lists usable M484 capabilities and the catalogued build", async () 
   await w75.open();
   const status = await w75.readStatus();
   // The W75 lists only what passed a hardware trial; per-key writes stay off until verified.
-  assert.deepEqual([...status.m484!.capabilities], ["keySettings", "travel", "rawHall"]);
+  assert.deepEqual([...status.m484!.capabilities], ["keySettings", "pollingRate", "travel", "rawHall"]);
   assert.equal(status.m484?.catalogued, true);
   await w75.close();
   const k721 = new RedragonM484HidClient(statusDevice("M484,22,KB,FR,7272USZAXNHJHERGB,V1_13_00", "Aug 19 2024,13:42:28").asHid());
