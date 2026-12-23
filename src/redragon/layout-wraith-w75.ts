@@ -1,4 +1,4 @@
-import type { M484PhysicalKey } from "./layout.ts";
+import type { M484Layout, M484PhysicalKey } from "./layout.ts";
 
 type KeyGeometry = readonly [index: number, code: string, label: string, usage: number | null,
   x: number, y: number, width?: number, height?: number];
@@ -90,7 +90,7 @@ const geometry: readonly KeyGeometry[] = [
   [125, "ArrowRight", "Right", 0x4f, 592, 219],
 ];
 
-export const WRAITH_W75_LAYOUT = Object.freeze({
+export const WRAITH_W75_LAYOUT: M484Layout = Object.freeze({
   width: 650,
   height: 269,
   keys: Object.freeze(geometry.map(([index, code, label, factoryUsage, x, y, width = 35, height = 35]): Readonly<M484PhysicalKey> => Object.freeze({
