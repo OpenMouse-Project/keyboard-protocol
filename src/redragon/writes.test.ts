@@ -589,7 +589,14 @@ test("a W75 on another firmware build is recognised but stays read-only", async 
   const configuration = await session.readConfiguration();
   assert.equal(configuration.keys.length, 81);
   assert.equal(configuration.pollingRateHz, null);
-  await assert.rejects(session.readAntiShake());
+  await assert.rejects(session.readAntiShake(), /verified firmware/);
+  // Even once the W75 has verified capabilities, an uncatalogued build gets none.
+  for (const capability of allCapabilities) assert.equal(canUseM484(identity, capability), false, capability);
+  assert.deepEqual(m484WritablePollingRates(identity), []);
+  assert.deepEqual(m484WritableLighting(identity, 2), { fields: [], effects: [] });
+  await assert.rejects(session.updateKeySettings(2, { actuationSteps: 6 }), /verified firmware/);
+  await assert.rejects(session.setPollingRate(1000), /not been verified/);
+  await assert.rejects(session.updateLighting({ brightness: 1 }), /verified firmware/);
 });
 
 test("another 0416:7372 product with dotted firmware is still unsupported", async () => {
