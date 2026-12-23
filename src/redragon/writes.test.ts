@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  encodeM484Request as frame, M484Session, m484LightingEffectControls, m484WritableLighting, M484_MODELS, createM484SettingsBackup, canUseM484, isM484CataloguedBuild, m484WritablePollingRates, isM484KeymapReferenceBuild, m484FactoryKeymap, createM484ManagedKeymap, type M484ReportTransport,
+  encodeM484Request as frame, M484Session, m484LightingEffectControls, m484WritableLighting, M484_MODELS, createM484SettingsBackup, canUseM484, isM484CataloguedBuild, m484WritablePollingRates, isM484KeymapReferenceBuild, m484FactoryKeymap, createM484ManagedKeymap, m484UsableCapabilities, type M484ReportTransport,
 } from "./index.ts";
 import { encodeM484KeyWrite, encodeM484LightingWrite, patchM484LightingRegister } from "./writes.ts";
 
@@ -602,4 +602,18 @@ test("a W75 on another firmware build is recognised but stays read-only", async 
 test("another 0416:7372 product with dotted firmware is still unsupported", async () => {
   const session = new M484Session(new OtherProductTransport("M484,22,KB,ML,ABC123HERGB,V1.13.12", "Apr  9 2025,14:22:32"));
   await assert.rejects(session.identify(), /Unsupported M484 keyboard product/);
+});
+
+test("every model that may restore can write everything a backup holds", () => {
+  for (const model of M484_MODELS) {
+    const capabilities: readonly string[] = model.capabilities;
+    if (!capabilities.includes("restore")) continue;
+    for (const needed of ["keySettings", "lighting", "pollingRate"]) assert.ok(capabilities.includes(needed), `${model.name} ${needed}`);
+  }
+});
+
+test("usable capabilities follow the catalogued build", () => {
+  assert.deepEqual([...m484UsableCapabilities(k721Identity)], [...allCapabilities]);
+  assert.deepEqual(m484UsableCapabilities({ ...k721Identity, firmware: "V1_14_00" }), []);
+  assert.deepEqual(m484UsableCapabilities(w75Identity), []);
 });

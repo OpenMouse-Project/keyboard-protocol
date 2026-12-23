@@ -598,3 +598,19 @@ test("status names each catalogued M484 model's own brand and leaves the W75 rea
   assert.equal(k721Status.m484?.writable, true);
   await k721.close();
 });
+
+test("status lists usable M484 capabilities and the catalogued build", async () => {
+  const w75 = new RedragonM484HidClient(statusDevice("M484,22,KB,ML,GM081XHERGB,V1.13.12", "Apr  9 2025,14:22:32").asHid());
+  await w75.open();
+  const status = await w75.readStatus();
+  assert.deepEqual(status.m484?.capabilities, []);
+  assert.equal(status.m484?.catalogued, true);
+  await w75.close();
+  const k721 = new RedragonM484HidClient(statusDevice("M484,22,KB,FR,7272USZAXNHJHERGB,V1_13_00", "Aug 19 2024,13:42:28").asHid());
+  await k721.open();
+  const k721Status = await k721.readStatus();
+  assert.deepEqual([...k721Status.m484!.capabilities],
+    ["keySettings", "lighting", "pollingRate", "antiShake", "travel", "rawHall", "calibration", "restore", "keymap"]);
+  assert.equal(k721Status.m484?.catalogued, true);
+  await k721.close();
+});

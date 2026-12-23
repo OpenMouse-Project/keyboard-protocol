@@ -5,6 +5,9 @@ import { REDRAGON_K721WRB_LAYOUT } from "./layout.ts";
 import { WRAITH_W75_LAYOUT } from "./layout-wraith-w75.ts";
 
 /** Features that may be used on a model's catalogued firmware build once verified on hardware. */
+/** A feature verified on a model's catalogued build. A backup holds per-key
+ * settings, polling and the lighting register, so `restore` may be listed only
+ * together with `keySettings`, `lighting` and `pollingRate`. */
 export type M484Capability = "keySettings" | "lighting" | "pollingRate" | "antiShake"
   | "travel" | "rawHall" | "calibration" | "restore" | "keymap";
 
@@ -70,6 +73,12 @@ export function canUseM484(identity: M484Identity, capability: M484Capability): 
   const model = identifyM484Model(identity);
   return !!model && isWritableBuild(model, identity)
     && (model.capabilities as readonly M484Capability[]).includes(capability);
+}
+
+/** The verified features this exact build may use; empty for an uncatalogued build. */
+export function m484UsableCapabilities(identity: M484Identity): readonly M484Capability[] {
+  const model = identifyM484Model(identity);
+  return model && isWritableBuild(model, identity) ? model.capabilities : [];
 }
 
 /** Per-key Hall settings may be written. Kept for existing callers. */
