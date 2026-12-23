@@ -544,7 +544,7 @@ const w75Identity = {
   product: "GM081XHERGB", firmware: "V1.13.12", build: "Apr  9 2025 14:22:32",
 };
 /** Capabilities that passed a hardware trial on the owner's W75 V1.13.12. */
-const W75_VERIFIED: readonly string[] = ["keySettings", "pollingRate", "travel", "rawHall"];
+const W75_VERIFIED: readonly string[] = ["keySettings", "lighting", "pollingRate", "travel", "rawHall"];
 
 test("the W75 is identified, readable and can use only its verified capabilities", async () => {
   const session = new M484Session(new OtherProductTransport("M484,22,KB,ML,GM081XHERGB,V1.13.12", "Apr  9 2025,14:22:32"));
@@ -677,4 +677,12 @@ test("the W75 may set each polling rate it confirmed on its catalogued build", a
   assert.deepEqual([...m484WritablePollingRates(w75Identity)], [1000, 2000, 4000, 8000]);
   const session = new M484Session(new OtherProductTransport("M484,22,KB,ML,GM081XHERGB,V1.13.12", "Apr  9 2025,14:22:32"));
   assert.equal(await session.setPollingRate(1000), 1000);
+});
+
+test("the W75 may write each lighting effect it confirmed on its catalogued build", async () => {
+  assert.equal(canUseM484(w75Identity, "lighting"), true);
+  assert.deepEqual([...m484WritableLighting(w75Identity, 2).effects].sort((a, b) => a - b), [0, 1, 2, 3, 4, 6, 7, 8, 9, 11, 12, 14, 15, 16]);
+  const session = new M484Session(new OtherProductTransport("M484,22,KB,ML,GM081XHERGB,V1.13.12", "Apr  9 2025,14:22:32"));
+  const lighting = await session.updateLighting({ effect: 2, brightness: 4, speed: 1, direction: 1 });
+  assert.deepEqual([lighting.effect, lighting.brightness, lighting.speed, lighting.direction], [2, 4, 1, 1]);
 });
