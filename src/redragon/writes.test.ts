@@ -546,7 +546,7 @@ const w75Identity = {
   product: "GM081XHERGB", firmware: "V1.13.12", build: "Apr  9 2025 14:22:32",
 };
 /** Capabilities that passed a hardware trial on the owner's W75 V1.13.12. */
-const W75_VERIFIED: readonly string[] = ["keySettings", "lighting", "pollingRate", "antiShake", "travel", "rawHall"];
+const W75_VERIFIED: readonly string[] = ["keySettings", "lighting", "pollingRate", "antiShake", "travel", "rawHall", "restore"];
 
 test("the W75 is identified, readable and can use only its verified capabilities", async () => {
   const session = new M484Session(new OtherProductTransport("M484,22,KB,ML,GM081XHERGB,V1.13.12", "Apr  9 2025,14:22:32"));
@@ -693,4 +693,16 @@ test("the W75 may set anti-shake on its catalogued build", async () => {
   assert.equal(canUseM484(w75Identity, "antiShake"), true);
   const session = new M484Session(new OtherProductTransport("M484,22,KB,ML,GM081XHERGB,V1.13.12", "Apr  9 2025,14:22:32"));
   assert.equal(await session.setAntiShake(5), 5);
+});
+
+test("the W75 may restore a settings backup on its catalogued build", async () => {
+  assert.equal(canUseM484(w75Identity, "restore"), true);
+  const session = new M484Session(new OtherProductTransport("M484,22,KB,ML,GM081XHERGB,V1.13.12", "Apr  9 2025,14:22:32"));
+  const before = await session.readConfiguration();
+  const backup = createM484SettingsBackup(w75Identity, before);
+  const target = { ...backup, pollingRateHz: 4000,
+    keys: backup.keys.map(key => key.index === 2 ? { ...key, actuationSteps: 12, secondaryActuationSteps: 12 } : key) };
+  const after = await session.restoreSettings(target);
+  assert.equal(after.pollingRateHz, 4000);
+  assert.equal(after.keys.find(key => key.index === 2)?.actuationSteps, 12);
 });

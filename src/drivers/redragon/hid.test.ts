@@ -605,7 +605,7 @@ test("status lists usable M484 capabilities and the catalogued build", async () 
   await w75.open();
   const status = await w75.readStatus();
   // The W75 lists only what passed a hardware trial; per-key writes stay off until verified.
-  assert.deepEqual([...status.m484!.capabilities], ["keySettings", "lighting", "pollingRate", "antiShake", "travel", "rawHall"]);
+  assert.deepEqual([...status.m484!.capabilities], ["keySettings", "lighting", "pollingRate", "antiShake", "travel", "rawHall", "restore"]);
   assert.equal(status.m484?.catalogued, true);
   await w75.close();
   const k721 = new RedragonM484HidClient(statusDevice("M484,22,KB,FR,7272USZAXNHJHERGB,V1_13_00", "Aug 19 2024,13:42:28").asHid());

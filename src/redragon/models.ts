@@ -45,7 +45,7 @@ export const M484_MODELS = Object.freeze([Object.freeze({
   // Read-only until each feature is verified on this model's hardware.
   verifiedPollingRates: Object.freeze([1000, 2000, 4000, 8000] as const),
   verifiedLightingEffects: Object.freeze([0, 1, 2, 3, 4, 6, 7, 8, 9, 11, 12, 14, 15, 16] as const),
-  capabilities: Object.freeze(["keySettings", "lighting", "pollingRate", "antiShake", "travel", "rawHall"] as const satisfies readonly M484Capability[]),
+  capabilities: Object.freeze(["keySettings", "lighting", "pollingRate", "antiShake", "travel", "rawHall", "restore"] as const satisfies readonly M484Capability[]),
   layout: WRAITH_W75_LAYOUT,
 } as const)] as const);
 
