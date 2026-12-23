@@ -557,3 +557,44 @@ test("verified Fn macro, MT, DKS and toggle assignments upload through the live 
   assert.equal(client.faulted, false);
   await client.close();
 });
+
+function statusDevice(page0: string, page1: string) {
+  return new Device([collection], (device, request) => {
+    switch (request[0]) {
+      case 13:
+        device.emit(frame([13, 0, 0, 0, 50, ...Buffer.from(page0)]));
+        device.emit(frame([13, 0, 0, 1, 50, ...Buffer.from(page1)]));
+        return;
+      case 1: device.emit(HEARTBEAT); return;
+      case 0x0e: device.emit(frame([0x0e, 0, 0, 0, 22, 1])); return;
+      case 0x0a: device.emit(frame([0x0a, 0, 0, 0, 5, 2, 0xa5, 0x5a, 4, 4])); return;
+      case 2: device.emit(frame([2, 0, 0, 0, 4, 0xa5, 0x5a, 4, 4])); return;
+      case 7: device.emit(frame([7, 0, 0, 0, 12, 2, 0, 3, 255, 0, 0, 0, 0, 0, 0, 1, 0])); return;
+      case 0x21:
+        if (request[5] === 4) device.emit(frame([0x21, 0, 0, 0, 2, 4, 40]));
+        else if (request[5] === 9) device.emit(frame([0x21, 0, 0, 0, 2, 9, 8]));
+        else device.emit(frame([0x21, 0, 0, 0, 4, 5, 13, 5, 5, 1, 2]));
+        return;
+    }
+    assert.fail(`unexpected command ${request[0]}`);
+  });
+}
+
+test("status names each catalogued M484 model's own brand and leaves the W75 read-only", async () => {
+  const w75 = new RedragonM484HidClient(statusDevice("M484,22,KB,ML,GM081XHERGB,V1.13.12", "Apr  9 2025,14:22:32").asHid());
+  await w75.open();
+  const status = await w75.readStatus();
+  assert.equal(status.brand, "Wraith");
+  assert.equal(status.name, "Wraith W75 V1");
+  assert.equal(status.m484?.writable, false);
+  assert.deepEqual(status.supportedPollingRates, []);
+  assert.equal(status.brightness, null);
+  assert.equal(status.pollingRateHz, 8000);
+  await w75.close();
+  const k721 = new RedragonM484HidClient(statusDevice("M484,22,KB,FR,7272USZAXNHJHERGB,V1_13_00", "Aug 19 2024,13:42:28").asHid());
+  await k721.open();
+  const k721Status = await k721.readStatus();
+  assert.equal(k721Status.brand, "Redragon");
+  assert.equal(k721Status.m484?.writable, true);
+  await k721.close();
+});

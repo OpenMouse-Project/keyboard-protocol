@@ -203,7 +203,7 @@ export class RedragonM484HidClient {
     const { canUseM484, m484WritableLighting, m484WritablePollingRates } = await import("../../redragon/models.ts");
     const brightnessWritable = m484WritableLighting(identity, configuration.lighting.effect).fields.includes("brightness");
     return {
-      brand: "Redragon", name: model.name, connectionType: "Wired", connectionDetail: "USB",
+      brand: model.brand, name: model.name, connectionType: "Wired", connectionDetail: "USB",
       firmware: [identity.firmware, identity.build], firmwareVersion: identity.firmware, serial: null, layout: "ANSI",
       activeProfile: null, profileCount: null, profileNames: [], ui: { family: "redragon" },
       m484: { identity, model, configuration, writable: canUseM484(identity, "keySettings") },

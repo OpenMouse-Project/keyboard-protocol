@@ -2,6 +2,7 @@ import { m484LightingEffectControls } from "./configuration.ts";
 import type { M484LightingPatch } from "./writes.ts";
 import type { M484Identity } from "./identity.ts";
 import { REDRAGON_K721WRB_LAYOUT } from "./layout.ts";
+import { WRAITH_W75_LAYOUT } from "./layout-wraith-w75.ts";
 
 /** Features that may be used on a model's catalogued firmware build once verified on hardware. */
 export type M484Capability = "keySettings" | "lighting" | "pollingRate" | "antiShake"
@@ -9,6 +10,7 @@ export type M484Capability = "keySettings" | "lighting" | "pollingRate" | "antiS
 
 export const M484_MODELS = Object.freeze([Object.freeze({
   name: "Redragon K721WRB",
+  brand: "Redragon",
   databaseName: "M82",
   oem: "fengrun_redragon",
   board: "M484",
@@ -24,6 +26,24 @@ export const M484_MODELS = Object.freeze([Object.freeze({
   capabilities: Object.freeze(["keySettings", "lighting", "pollingRate", "antiShake",
     "travel", "rawHall", "calibration", "restore", "keymap"] as const satisfies readonly M484Capability[]),
   layout: REDRAGON_K721WRB_LAYOUT,
+} as const), Object.freeze({
+  name: "Wraith W75 V1",
+  brand: "Wraith",
+  // Not in the Redragon web database; the vendor's own app names the product GM081XHERGB.
+  databaseName: null,
+  oem: null,
+  board: "M484",
+  hardwareCode: "22",
+  deviceClass: "KB",
+  makerCode: "ML",
+  product: "GM081XHERGB",
+  writeFirmware: "V1.13.12",
+  writeBuild: "Apr  9 2025 14:22:32",
+  // Read-only until each feature is verified on this model's hardware.
+  verifiedPollingRates: Object.freeze([] as const),
+  verifiedLightingEffects: Object.freeze([] as const),
+  capabilities: Object.freeze([] as const satisfies readonly M484Capability[]),
+  layout: WRAITH_W75_LAYOUT,
 } as const)] as const);
 
 export type M484Model = (typeof M484_MODELS)[number];

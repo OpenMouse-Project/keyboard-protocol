@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  encodeM484Request as frame, M484Session, m484LightingEffectControls, m484WritableLighting, M484_MODELS, createM484SettingsBackup, canUseM484, isM484CataloguedBuild, type M484ReportTransport,
+  encodeM484Request as frame, M484Session, m484LightingEffectControls, m484WritableLighting, M484_MODELS, createM484SettingsBackup, canUseM484, isM484CataloguedBuild, m484WritablePollingRates, isM484KeymapReferenceBuild, m484FactoryKeymap, createM484ManagedKeymap, type M484ReportTransport,
 } from "./index.ts";
 import { encodeM484KeyWrite, encodeM484LightingWrite, patchM484LightingRegister } from "./writes.ts";
 
@@ -527,4 +527,72 @@ test("another K721WRB build has no capabilities", () => {
   const other = { ...k721Identity, firmware: "V1_14_00" };
   assert.equal(isM484CataloguedBuild(other), false);
   for (const capability of allCapabilities) assert.equal(canUseM484(other, capability), false, capability);
+});
+
+/** The K721WRB fake keyboard, answering identification as another M484 product. */
+class OtherProductTransport extends Transport {
+  constructor(private readonly page0: string, private readonly page1: string) { super(); }
+  override async sendReport(id: number, request: Uint8Array) {
+    if (request[0] !== 13) return super.sendReport(id, request);
+    const send = (bytes: number[]) => (this as unknown as { listener?: (id: number, payload: Uint8Array) => void }).listener?.(id, frame(bytes));
+    send([13, 0, 0, 0, 50, ...Buffer.from(this.page0)]);
+    send([13, 0, 0, 1, 50, ...Buffer.from(this.page1)]);
+  }
+}
+const w75Identity = {
+  board: "M484", hardwareCode: "22", deviceClass: "KB", makerCode: "ML",
+  product: "GM081XHERGB", firmware: "V1.13.12", build: "Apr  9 2025 14:22:32",
+};
+
+test("the W75 is identified, readable and not writable", async () => {
+  const session = new M484Session(new OtherProductTransport("M484,22,KB,ML,GM081XHERGB,V1.13.12", "Apr  9 2025,14:22:32"));
+  const { identity, model } = await session.identify();
+  assert.deepEqual(identity, w75Identity);
+  assert.equal(model.name, "Wraith W75 V1");
+  assert.equal(model.brand, "Wraith");
+  const configuration = await session.readConfiguration();
+  assert.equal(configuration.capabilities.pollingRate, false);
+  assert.equal(configuration.keys.length, 81);
+  assert.equal(configuration.pollingRateHz, 8000);
+  assert.equal(await session.readAntiShake(), 3);
+  assert.equal(isM484CataloguedBuild(w75Identity), true);
+  for (const capability of allCapabilities) assert.equal(canUseM484(w75Identity, capability), false, capability);
+  assert.deepEqual(m484WritablePollingRates(w75Identity), []);
+  assert.deepEqual(m484WritableLighting(w75Identity, 2), { fields: [], effects: [] });
+  assert.equal(isM484KeymapReferenceBuild(w75Identity), false);
+  assert.equal(m484FactoryKeymap(w75Identity), undefined);
+  const signal = new AbortController().signal;
+  const backup = createM484SettingsBackup(w75Identity, configuration);
+  const k721Image = createM484ManagedKeymap(k721Identity, m484FactoryKeymap(k721Identity)!.base);
+  for (const [name, attempt] of [
+    ["updateKeySettings", () => session.updateKeySettings(2, { actuationSteps: 6 })],
+    ["updateKeysSettings", () => session.updateKeysSettings([2, 3], { actuationSteps: 6 })],
+    ["updateLighting", () => session.updateLighting({ brightness: 1 })],
+    ["setPollingRate", () => session.setPollingRate(1000)],
+    ["setAntiShake", () => session.setAntiShake(4)],
+    ["monitorTravel", () => session.monitorTravel(2, signal, () => undefined)],
+    ["monitorRawHall", () => session.monitorRawHall(signal, () => undefined)],
+    ["calibrateAll", () => session.calibrateAll("experimental-all-key-calibration", signal, () => undefined)],
+    ["restoreSettings", () => session.restoreSettings(backup)],
+    ["applyManagedKeymap", () => session.applyManagedKeymap(k721Image, "replace-both-maps-and-banks")],
+  ] as const) {
+    // Each attempt must stop at a capability gate, not at the fake keyboard.
+    await assert.rejects(attempt(), /verified firmware|not been verified|same M484 board, firmware and build|exact reference firmware/, name);
+  }
+});
+
+test("a W75 on another firmware build is recognised but stays read-only", async () => {
+  const session = new M484Session(new OtherProductTransport("M484,22,KB,ML,GM081XHERGB,V1.13.13", "Jun  1 2025,10:00:00"));
+  const { identity, model } = await session.identify();
+  assert.equal(model.name, "Wraith W75 V1");
+  assert.equal(isM484CataloguedBuild(identity), false);
+  const configuration = await session.readConfiguration();
+  assert.equal(configuration.keys.length, 81);
+  assert.equal(configuration.pollingRateHz, null);
+  await assert.rejects(session.readAntiShake());
+});
+
+test("another 0416:7372 product with dotted firmware is still unsupported", async () => {
+  const session = new M484Session(new OtherProductTransport("M484,22,KB,ML,ABC123HERGB,V1.13.12", "Apr  9 2025,14:22:32"));
+  await assert.rejects(session.identify(), /Unsupported M484 keyboard product/);
 });
