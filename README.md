@@ -158,9 +158,11 @@ See [the Wooting ledger](docs/wooting-support.md).
 
 ### Wraith W75 V1 (M484)
 
-Recognised and read on hardware through the Redragon M484 driver: identity,
-layout, per-key Hall settings, polling and lighting. Writes stay off until each
-is verified on the W75. See [the W75 notes](docs/wraith-w75-support.md).
+Supported through the Redragon M484 driver on firmware V1.13.12. Per-key
+actuation and rapid trigger, polling, lighting, anti-shake, live travel, raw
+Hall telemetry and backup restore each passed a write trial on W75 hardware.
+Calibration, keymaps and per-key RGB are not offered. See
+[the W75 notes](docs/wraith-w75-support.md).
 
 ### Wuque Studio
 
