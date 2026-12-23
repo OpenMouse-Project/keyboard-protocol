@@ -533,6 +533,8 @@ test("another K721WRB build has no capabilities", () => {
 class OtherProductTransport extends Transport {
   constructor(private readonly page0: string, private readonly page1: string) { super(); }
   override async sendReport(id: number, request: Uint8Array) {
+    // Anti-shake writes carry no reply; the session reads the value back.
+    if (request[0] === 0x21 && request[4] === 0x18 && request[5] === 0x0a && request[6] === 1) { this.antiShake = request[7]!; return; }
     if (request[0] !== 13) return super.sendReport(id, request);
     const send = (bytes: number[]) => (this as unknown as { listener?: (id: number, payload: Uint8Array) => void }).listener?.(id, frame(bytes));
     send([13, 0, 0, 0, 50, ...Buffer.from(this.page0)]);
@@ -544,7 +546,7 @@ const w75Identity = {
   product: "GM081XHERGB", firmware: "V1.13.12", build: "Apr  9 2025 14:22:32",
 };
 /** Capabilities that passed a hardware trial on the owner's W75 V1.13.12. */
-const W75_VERIFIED: readonly string[] = ["keySettings", "lighting", "pollingRate", "travel", "rawHall"];
+const W75_VERIFIED: readonly string[] = ["keySettings", "lighting", "pollingRate", "antiShake", "travel", "rawHall"];
 
 test("the W75 is identified, readable and can use only its verified capabilities", async () => {
   const session = new M484Session(new OtherProductTransport("M484,22,KB,ML,GM081XHERGB,V1.13.12", "Apr  9 2025,14:22:32"));
@@ -685,4 +687,10 @@ test("the W75 may write each lighting effect it confirmed on its catalogued buil
   const session = new M484Session(new OtherProductTransport("M484,22,KB,ML,GM081XHERGB,V1.13.12", "Apr  9 2025,14:22:32"));
   const lighting = await session.updateLighting({ effect: 2, brightness: 4, speed: 1, direction: 1 });
   assert.deepEqual([lighting.effect, lighting.brightness, lighting.speed, lighting.direction], [2, 4, 1, 1]);
+});
+
+test("the W75 may set anti-shake on its catalogued build", async () => {
+  assert.equal(canUseM484(w75Identity, "antiShake"), true);
+  const session = new M484Session(new OtherProductTransport("M484,22,KB,ML,GM081XHERGB,V1.13.12", "Apr  9 2025,14:22:32"));
+  assert.equal(await session.setAntiShake(5), 5);
 });
