@@ -544,7 +544,7 @@ const w75Identity = {
   product: "GM081XHERGB", firmware: "V1.13.12", build: "Apr  9 2025 14:22:32",
 };
 /** Capabilities that passed a hardware trial on the owner's W75 V1.13.12. */
-const W75_VERIFIED: readonly string[] = ["travel", "rawHall"];
+const W75_VERIFIED: readonly string[] = ["keySettings", "travel", "rawHall"];
 
 test("the W75 is identified, readable and can use only its verified capabilities", async () => {
   const session = new M484Session(new OtherProductTransport("M484,22,KB,ML,GM081XHERGB,V1.13.12", "Apr  9 2025,14:22:32"));
@@ -661,4 +661,13 @@ test("the W75 may monitor travel and raw Hall on its catalogued build", async ()
   assert.deepEqual(commands.map(c => c.slice(0, 6)), [
     [0x21, 0, 0, 0, 0x18, 2], [0x21, 0, 0, 0, 0x18, 3], [0x23, 0, 0, 0, 1, 1], [0x23, 0, 0, 0, 1, 0]]);
   assert.equal(session.faulted, false);
+});
+
+test("the W75 may write per-key settings on its catalogued build", async () => {
+  assert.equal(canUseM484(w75Identity, "keySettings"), true);
+  const session = new M484Session(new OtherProductTransport("M484,22,KB,ML,GM081XHERGB,V1.13.12", "Apr  9 2025,14:22:32"));
+  const settings = await session.updateKeySettings(2, { actuationSteps: 10 });
+  assert.equal(settings.actuationSteps, 10);
+  const both = await session.updateKeysSettings([2, 3], { rapidTrigger: true, rapidLinked: false, rapidPressSteps: 1, rapidReleaseSteps: 2 });
+  assert.deepEqual(both.map(key => [key.index, key.mode, key.rapidPressSteps, key.rapidReleaseSteps]), [[2, 0x0d, 1, 2], [3, 0x0d, 1, 2]]);
 });
