@@ -21,7 +21,8 @@ export function decodeM484IdentityPage(frame: Uint8Array): IdentityPage | undefi
   const text = new TextDecoder().decode(end < 0 ? body : body.subarray(0, end));
   if (frame[3] === 0) {
     const values = text.split(",");
-    if (values.length !== 6 || values.some(value => !/^[A-Za-z0-9_]+$/.test(value))) return;
+    // Some products report dotted firmware versions, such as V1.13.12.
+    if (values.length !== 6 || values.some((value, field) => !(field === 5 ? /^[A-Za-z0-9_.]+$/ : /^[A-Za-z0-9_]+$/).test(value))) return;
     const [board, hardwareCode, deviceClass, makerCode, product, firmware] = values as [string, string, string, string, string, string];
     return { page: 0, fields: { board, hardwareCode, deviceClass, makerCode, product, firmware } };
   }

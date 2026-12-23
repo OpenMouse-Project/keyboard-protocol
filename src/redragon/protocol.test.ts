@@ -110,3 +110,27 @@ test("status and lighting respect lengths, capture flags and the empty side-effe
     lighting[0] = 7;
   }
 });
+
+const identityPage = (page: 0 | 1, text: string) =>
+  encodeM484Request([0x0d, 0, 0, page, 0x32, ...new TextEncoder().encode(text)]);
+
+test("the W75 identity pages decode, including its dotted firmware", () => {
+  assert.deepEqual(decodeM484IdentityPage(identityPage(0, "M484,22,KB,ML,GM081XHERGB,V1.13.12")), {
+    page: 0, fields: {
+      board: "M484", hardwareCode: "22", deviceClass: "KB", makerCode: "ML",
+      product: "GM081XHERGB", firmware: "V1.13.12",
+    },
+  });
+  assert.deepEqual(decodeM484IdentityPage(identityPage(1, "Apr  9 2025,14:22:32")),
+    { page: 1, build: "Apr  9 2025 14:22:32" });
+});
+
+test("dots are rejected outside the firmware field", () => {
+  for (const text of [
+    "M4.84,22,KB,ML,GM081XHERGB,V1.13.12",
+    "M484,22,KB,M.L,GM081XHERGB,V1.13.12",
+    "M484,22,KB,ML,GM081.XHERGB,V1.13.12",
+    "M484,22,KB,ML,GM081XHERGB,V1 13",
+    "M484,22,KB,ML,GM081XHERGB,",
+  ]) assert.equal(decodeM484IdentityPage(identityPage(0, text)), undefined, text);
+});
