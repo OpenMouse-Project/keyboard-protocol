@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  encodeM484Request as frame, M484Session, m484LightingEffectControls, m484WritableLighting, M484_MODELS, createM484SettingsBackup, type M484ReportTransport,
+  encodeM484Request as frame, M484Session, m484LightingEffectControls, m484WritableLighting, M484_MODELS, createM484SettingsBackup, canUseM484, isM484CataloguedBuild, type M484ReportTransport,
 } from "./index.ts";
 import { encodeM484KeyWrite, encodeM484LightingWrite, patchM484LightingRegister } from "./writes.ts";
 
@@ -510,4 +510,21 @@ test("missing backup write acknowledgement faults without speculative rollback",
   assert.equal(session.faulted, true);
   assert.equal(transport.keyWrites.length, 2);
   assert.equal(transport.lightingWrites.length, 0);
+});
+
+const k721Identity = {
+  board: "M484", hardwareCode: "22", deviceClass: "KB", makerCode: "FR",
+  product: "7272USZAXNHJHERGB", firmware: "V1_13_00", build: "Aug 19 2024 13:42:28",
+};
+const allCapabilities = ["keySettings", "lighting", "pollingRate", "antiShake", "travel", "rawHall", "calibration", "restore", "keymap"] as const;
+
+test("the K721WRB keeps every capability", () => {
+  assert.equal(isM484CataloguedBuild(k721Identity), true);
+  for (const capability of allCapabilities) assert.equal(canUseM484(k721Identity, capability), true, capability);
+});
+
+test("another K721WRB build has no capabilities", () => {
+  const other = { ...k721Identity, firmware: "V1_14_00" };
+  assert.equal(isM484CataloguedBuild(other), false);
+  for (const capability of allCapabilities) assert.equal(canUseM484(other, capability), false, capability);
 });
