@@ -9,6 +9,25 @@ the owner's keyboard confirmed it (below); the rest stay read-only or off.
 The W75 V2 and the W75 under `2e3c:c365` are different hardware and have no
 catalog entry.
 
+## Feature status
+
+| Feature | Read | Change |
+| --- | --- | --- |
+| Identity and layout | Yes | – |
+| Per-key actuation | Yes | Yes, verified |
+| Rapid trigger (independent and linked) | Yes | Yes, verified |
+| Polling rate (1, 2, 4 and 8 kHz) | Yes | Yes, verified |
+| Main lighting (all 14 effects and their controls) | Yes | Yes, verified |
+| Anti-shake | Yes | Yes, verified |
+| Live travel, raw Hall telemetry | Yes, verified | – |
+| Settings backup and restore | Yes | Yes, verified |
+| Calibration | – | Not offered yet: calibration coefficients cannot be read back, so a trial cannot be undone |
+| Keymaps, macros, advanced keys | – | Not offered yet: the keymap code is specific to the K721WRB layout. Planned |
+| Per-key RGB | – | Not implemented yet. Planned |
+
+Each "verified" entry passed a trial on the owner's keyboard; see
+[Write trials](#write-trials).
+
 ## Identity
 
 | | W75 V1 | K721WRB, for comparison |
@@ -33,7 +52,7 @@ Down at 103).
 
 The W75's per-key RGB uses a different matrix from its switches on the bottom
 row: Fn has a switch slot (5, 11) but no LED, so the LEDs for Right Ctrl, Left,
-Down and Right sit at (5, 11)–(5, 14). Per-key RGB is not implemented here; the
+Down and Right sit at (5, 11)–(5, 14). Per-key RGB is not implemented yet; the
 offset matters only for future work.
 
 ## Knob
@@ -43,21 +62,22 @@ down. The vendor app has no setting for it and its layout gives it no matrix
 slot, so the W75 layout has no knob entry and no rotary actions. The K721WRB's
 rotary slots (15–21) must not be written on the W75: slot 15 is Delete.
 
-## Read on hardware
+## First read on hardware
 
-A read-only session through this driver on the owner's keyboard (Linux hidraw,
-firmware and build above) sent 90 requests, all reads: identification, status,
-Fn mask, both effect lists, the main lighting register, travel limits, the 81
-per-key records, polling rate and anti-shake. No write was sent.
+Before any write trial, a read-only session through this driver on the owner's
+keyboard (Linux hidraw, firmware and build above) sent 90 requests, all reads:
+identification, status, Fn mask, both effect lists, the main lighting register,
+travel limits, the 81 per-key records, polling rate and anti-shake. The values
+below are what the keyboard held at that time.
 
 | Item | Read-back |
 | --- | --- |
 | Status | Flags at offsets 17 and 18 both clear. Offset 14 is 1, so `advertisedPrcs` is set (clear on the K721WRB). Snap Tap is not implemented or tested. |
 | Main effect list | `02 01 03 09 04 00 0E 0F 06 07 0B 0C 10 08`, maximum speed 4, maximum brightness 4: the same 14 effects as the K721WRB |
 | Side effect list | Empty, so side lighting is not offered |
-| Main lighting register | Decoded normally (Static, white, brightness 1 at the time) |
+| Main lighting register | Decoded normally (Static, white, brightness 1) |
 | Travel limits | 40 steps of 0.1 mm |
-| Per-key records | 81 records; all keys at 20 steps (2.0 mm) actuation with rapid trigger off at the time |
+| Per-key records | 81 records; all keys at 20 steps (2.0 mm) actuation with rapid trigger off |
 | Polling rate | 8 kHz configured, answered with the status polling flag clear (as on the K721WRB). The owner reports that the keyboard scans its keys at 1 kHz internally, so rates above 1 kHz only change USB reporting (not measured here). |
 | Anti-shake | 2 |
 | Fn mask | Decoded; 28 protected positions |
@@ -82,27 +102,3 @@ below ended with the keyboard exactly as found.
 
 Turning rapid trigger off keeps the key's rapid thresholds (as on the K721WRB);
 they have no effect while it is off.
-
-## Feature status
-
-| Feature | W75 status |
-| --- | --- |
-| Identity, layout, reading settings | Read on hardware (above) |
-| Per-key actuation and rapid trigger | Verified (write trial) |
-| Polling rate | Verified: 1, 2, 4 and 8 kHz |
-| Main lighting | Verified: all 14 effects |
-| Anti-shake | Verified |
-| Live travel, raw Hall telemetry | Verified |
-| Backup and restore | Verified |
-| Calibration | Not verified: calibration coefficients cannot be read back, so it cannot be undone |
-| Keymaps, macros, advanced keys | Not offered: the keymap code is specific to the K721WRB layout |
-| Per-key RGB | Not implemented |
-
-## Provenance
-
-Layout slots, sizes and factory usages come from the W75's key layout file in
-the vendor configurator (Wraith app V2.05.01). Identity and read-back come from
-the owner's keyboard. No vendor binaries, images, configuration files or raw
-captures are distributed. Analysis and code were written with AI assistance
-(Claude); every hardware result above, read and write, was run on the owner's
-keyboard.
