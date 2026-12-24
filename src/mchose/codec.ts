@@ -521,21 +521,21 @@ export function decodeMchoseProfileNames(bytes: ArrayLike<number>): (string | nu
  * `lang<...>` holds a name in several languages, of which English is shown.
  */
 /** Built-in M HUB preset names stored in the custom area as `i18n<key>`. */
-const MCHOSE_I18N_PROFILE_NAMES: Readonly<Record<string, string>> = {
-  "382": "Beginner Configuration",
-  "384": "FPS Configuration",
-  "386": "Extreme Configuration",
-  "preset4.title": "Office Work",
-  "preset5.title": "MOBA Game",
-  "preset6.title": "FPS Game",
-  "word.default": "Default",
-};
+const MCHOSE_I18N_PROFILE_NAMES: ReadonlyMap<string, string> = /* @__PURE__ */ new Map([
+  ["382", "Beginner Configuration"],
+  ["384", "FPS Configuration"],
+  ["386", "Extreme Configuration"],
+  ["preset4.title", "Office Work"],
+  ["preset5.title", "MOBA Game"],
+  ["preset6.title", "FPS Game"],
+  ["word.default", "Default"],
+]);
 
 export function mchoseDisplayProfileName(name: string | null): string | null {
   if (name === null || /^EQ<.*>QE$/.test(name) || /^i18n<defaultOnboard>\d*$/.test(name)) return null;
   const i18n = /^i18n<([^>]+)>(\d*)$/.exec(name);
   if (i18n) {
-    const label = MCHOSE_I18N_PROFILE_NAMES[i18n[1]!];
+    const label = MCHOSE_I18N_PROFILE_NAMES.get(i18n[1]!);
     return label ? `${label}${i18n[2] ? ` ${i18n[2]}` : ""}` : null;
   }
   const multi = /^lang<([\s\S]*)>$/.exec(name);

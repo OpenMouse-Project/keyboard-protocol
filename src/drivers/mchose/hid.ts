@@ -105,6 +105,8 @@ export const MCHOSE_PROFILE_FORMAT = "openmouse-mchose-profile-1";
 
 export interface MchoseProfileSnapshot {
   format: string;
+  /** Product id of the board that produced this snapshot; checked on import when present. */
+  productId?: number;
   config: string;
   colours: string;
   travel: string;
@@ -667,10 +669,12 @@ export class MchoseKeyboardHidClient {
   exportProfile(profile: number): Promise<MchoseProfileSnapshot> {
     return this.serialized(async () => {
       MchoseKeyboardHidClient.assertProfile(profile);
+      const product = this.requireProduct();
       const hex = (bytes: ArrayLike<number>) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
       const block = async (command: MchoseCommand, offset: number, size: number) => hex(await this.read(command, offset, size));
       return {
         format: MCHOSE_PROFILE_FORMAT,
+        productId: product.productId,
         config: hex(await this.readFuncConfig(profile)),
         colours: await block(MCHOSE_COMMAND.getKeyColors, MCHOSE_LIGHT_PROFILE_SIZE * profile, MCHOSE_LIGHT_PROFILE_SIZE),
         travel: await block(MCHOSE_COMMAND.getKeyTravel, MCHOSE_KEY_TRAVEL_SIZE * profile, MCHOSE_KEY_TRAVEL_SIZE),
@@ -696,6 +700,8 @@ export class MchoseKeyboardHidClient {
   importProfile(profile: number, snapshot: MchoseProfileSnapshot): Promise<void> {
     return this.serialized(async () => {
       MchoseKeyboardHidClient.assertProfile(profile);
+      const product = this.requireProduct();
+      const precisions = mchoseModel(product.productId)!.precisions;
       const bytes = (text: string, size: number): number[] => {
         if (typeof text !== "string" || !/^([0-9a-f]{2})*$/i.test(text) || text.length !== size * 2) throw new RangeError("That profile file is damaged.");
         return Array.from({ length: size }, (_, i) => Number.parseInt(text.slice(2 * i, 2 * i + 2), 16));
@@ -703,19 +709,31 @@ export class MchoseKeyboardHidClient {
       if (!snapshot || snapshot.format !== MCHOSE_PROFILE_FORMAT || !Array.isArray(snapshot.keymap) || snapshot.keymap.length !== MCHOSE_LAYER_COUNT) {
         throw new RangeError("That is not a profile saved by this app.");
       }
+      if (snapshot.productId !== undefined && snapshot.productId !== product.productId) {
+        throw new RangeError("That profile file is for another MCHOSE keyboard.");
+      }
       const config = bytes(snapshot.config, MCHOSE_FUNC_CONFIG_SIZE);
+      const colours = bytes(snapshot.colours, MCHOSE_LIGHT_PROFILE_SIZE);
+      const travel = bytes(snapshot.travel, MCHOSE_KEY_TRAVEL_SIZE);
+      for (const key of decodeMchoseKeyTravelTable(travel)) {
+        if (!precisions.includes(key.pressPrecision) || !precisions.includes(key.releasePrecision)) {
+          throw new RangeError(`Rapid-trigger precision is not supported on ${product.name}.`);
+        }
+      }
       const layers = Array.from(snapshot.keymap, (layer) => bytes(layer, MCHOSE_KEYMAP_LAYER_SIZE));
+      const dks = bytes(snapshot.dks, MCHOSE_ADVANCED_TABLE.dks.stride);
+      const modTap = bytes(snapshot.modTap, MCHOSE_ADVANCED_TABLE.modTap.stride);
+      const toggle = bytes(snapshot.toggle, MCHOSE_ADVANCED_TABLE.toggle.stride);
       const own = Array.from(await this.readFuncConfig(profile));
       config[1] = (config[1]! & 0xf0) | (own[1]! & 0x0f);
       const blocks: [MchoseCommand, MchoseCommand, number, number[]][] = [
-        [MCHOSE_COMMAND.setKeyColors, MCHOSE_COMMAND.getKeyColors, MCHOSE_LIGHT_PROFILE_SIZE * profile, bytes(snapshot.colours, MCHOSE_LIGHT_PROFILE_SIZE)],
-        [MCHOSE_COMMAND.setKeyTravel, MCHOSE_COMMAND.getKeyTravel, MCHOSE_KEY_TRAVEL_SIZE * profile, bytes(snapshot.travel, MCHOSE_KEY_TRAVEL_SIZE)],
+        [MCHOSE_COMMAND.setKeyColors, MCHOSE_COMMAND.getKeyColors, MCHOSE_LIGHT_PROFILE_SIZE * profile, colours],
+        [MCHOSE_COMMAND.setKeyTravel, MCHOSE_COMMAND.getKeyTravel, MCHOSE_KEY_TRAVEL_SIZE * profile, travel],
         ...layers.map((layer, index): [MchoseCommand, MchoseCommand, number, number[]] =>
           [MCHOSE_COMMAND.setKeymap, MCHOSE_COMMAND.getKeymap, mchoseKeymapOffset(profile, index), layer]),
-        ...(["dks", "modTap", "toggle"] as const).map((table): [MchoseCommand, MchoseCommand, number, number[]] => {
-          const spec = MCHOSE_ADVANCED_TABLE[table];
-          return [spec.write as MchoseCommand, spec.read as MchoseCommand, spec.stride * profile, bytes(snapshot[table], spec.stride)];
-        }),
+        [MCHOSE_COMMAND.setDks, MCHOSE_COMMAND.getDks, MCHOSE_ADVANCED_TABLE.dks.stride * profile, dks],
+        [MCHOSE_COMMAND.setModTap, MCHOSE_COMMAND.getModTap, MCHOSE_ADVANCED_TABLE.modTap.stride * profile, modTap],
+        [MCHOSE_COMMAND.setToggle, MCHOSE_COMMAND.getToggle, MCHOSE_ADVANCED_TABLE.toggle.stride * profile, toggle],
       ];
       await this.writeChecked(MCHOSE_COMMAND.setFuncConfig, MCHOSE_COMMAND.getFuncConfig, MCHOSE_FUNC_CONFIG_SIZE * profile, config);
       for (const [write, read, offset, data] of blocks) await this.writeChecked(write, read, offset, data);
@@ -805,13 +823,22 @@ export class MchoseKeyboardHidClient {
   setKeyTravel(profile: number, updates: readonly MchoseKeyTravelUpdate[]): Promise<MchoseKeyTravel[]> {
     return this.serialized(async () => {
       MchoseKeyboardHidClient.assertProfile(profile);
+      const product = this.requireProduct();
+      const precisions = mchoseModel(product.productId)!.precisions;
       const offset = MCHOSE_KEY_TRAVEL_SIZE * profile;
       const current = Array.from(await this.readTravelTable(profile));
       const keys = decodeMchoseKeyTravelTable(current);
       for (const update of updates) {
         const key = keys[update.index];
         if (!key) throw new RangeError(`Key ${update.index} is outside the ${keys.length}-slot table.`);
-        keys[update.index] = applyMchoseKeyTravelUpdate(key, update);
+        const updated = applyMchoseKeyTravelUpdate(key, update);
+        // Validate the effective precision of each changed key (without blocking single-axis downgrades from a stored unsupported value).
+        const onlyRelease = update.releasePrecision !== undefined && update.pressPrecision === undefined && update.precision === undefined;
+        const onlyPress = update.pressPrecision !== undefined && update.releasePrecision === undefined && update.precision === undefined;
+        if ((!onlyRelease && !precisions.includes(updated.pressPrecision)) || (!onlyPress && !precisions.includes(updated.releasePrecision))) {
+          throw new RangeError(`Rapid-trigger precision is not supported on ${product.name}.`);
+        }
+        keys[update.index] = updated;
       }
       const next = keys.flatMap((key) => encodeMchoseKeyTravel(key));
       await this.write(mchoseChangedWriteFrames(MCHOSE_COMMAND.setKeyTravel, offset, current, next));
