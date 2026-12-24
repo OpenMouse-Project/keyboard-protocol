@@ -832,10 +832,10 @@ export class MchoseKeyboardHidClient {
         const key = keys[update.index];
         if (!key) throw new RangeError(`Key ${update.index} is outside the ${keys.length}-slot table.`);
         const updated = applyMchoseKeyTravelUpdate(key, update);
-        // Validate the effective precision of each changed key (without blocking single-axis downgrades from a stored unsupported value).
-        const onlyRelease = update.releasePrecision !== undefined && update.pressPrecision === undefined && update.precision === undefined;
-        const onlyPress = update.pressPrecision !== undefined && update.releasePrecision === undefined && update.precision === undefined;
-        if ((!onlyRelease && !precisions.includes(updated.pressPrecision)) || (!onlyPress && !precisions.includes(updated.releasePrecision))) {
+        // Validate any precision axis this update sets against the model's supported list.
+        const setPress = update.pressPrecision !== undefined || update.precision !== undefined;
+        const setRelease = update.releasePrecision !== undefined || update.precision !== undefined;
+        if ((setPress && !precisions.includes(updated.pressPrecision)) || (setRelease && !precisions.includes(updated.releasePrecision))) {
           throw new RangeError(`Rapid-trigger precision is not supported on ${product.name}.`);
         }
         keys[update.index] = updated;

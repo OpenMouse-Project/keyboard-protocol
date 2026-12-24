@@ -525,6 +525,11 @@ test("Ace 68 II rejects precision 2 on setKeyTravel and importProfile, allows do
   await assert.rejects(client.setKeyTravel(0, [{ index: 2, releasePrecision: 2 }]), RangeError);
   assert.equal(fake.sent.slice(beforeWrites).filter((frame) => frame[0] === 0x55 && frame[1] === MCHOSE_COMMAND.setKeyTravel).length, 0);
 
+  // Allow actuation-only updates on keys that already hold a stored unsupported precision.
+  const actOnly = await client.setKeyTravel(0, [{ index: 0, actuation: 200 }, { index: 2, actuation: 200 }]);
+  assert.equal(actOnly[0]!.actuation, 200);
+  assert.equal(actOnly[0]!.pressPrecision, 2);
+
   // Allow downgrading slot 0 to precision 0 or 1 even while slot 1 still holds stored precision 2.
   const downgraded = await client.setKeyTravel(0, [{ index: 0, precision: 1 }]);
   assert.equal(downgraded[0]!.pressPrecision, 1);
