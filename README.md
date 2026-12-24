@@ -160,7 +160,7 @@ See [the Wooting ledger](docs/wooting-support.md).
 
 Supported through the Redragon M484 driver on firmware V1.13.12. Per-key
 actuation and rapid trigger, polling, lighting, anti-shake, live travel, raw
-Hall telemetry and backup restore each passed a write trial on W75 hardware.
+Hall telemetry and backup restore each passed a trial on W75 hardware.
 Calibration, keymaps and per-key RGB are not offered. See
 [the W75 notes](docs/wraith-w75-support.md).
 
