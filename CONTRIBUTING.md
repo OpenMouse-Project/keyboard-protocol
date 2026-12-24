@@ -44,11 +44,6 @@ npm install --no-save --package-lock=false ../keyboard-protocol
 npm run check
 ```
 
-When trying the result in `npm run dev`, start it with `--force` after each
-install. Vite otherwise keeps serving its earlier pre-bundled copy of this
-package, and browsers cache those files as immutable, so also use a fresh tab
-or another port: a reload can keep running the old driver.
-
 ## Versioning and releases
 
 Use Conventional Commit subjects and PR titles. Squash-merged PR titles become
