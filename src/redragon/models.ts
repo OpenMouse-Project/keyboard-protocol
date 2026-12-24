@@ -4,7 +4,6 @@ import type { M484Identity } from "./identity.ts";
 import { REDRAGON_K721WRB_LAYOUT } from "./layout.ts";
 import { WRAITH_W75_LAYOUT } from "./layout-wraith-w75.ts";
 
-/** Features that may be used on a model's catalogued firmware build once verified on hardware. */
 /** A feature verified on a model's catalogued build. A backup holds per-key
  * settings, polling and the lighting register, so `restore` may be listed only
  * together with `keySettings`, `lighting` and `pollingRate`. */
@@ -42,7 +41,7 @@ export const M484_MODELS = Object.freeze([Object.freeze({
   product: "GM081XHERGB",
   writeFirmware: "V1.13.12",
   writeBuild: "Apr  9 2025 14:22:32",
-  // Read-only until each feature is verified on this model's hardware.
+  // Each list holds only what passed a write trial on this build (docs/wraith-w75-support.md).
   verifiedPollingRates: Object.freeze([1000, 2000, 4000, 8000] as const),
   verifiedLightingEffects: Object.freeze([0, 1, 2, 3, 4, 6, 7, 8, 9, 11, 12, 14, 15, 16] as const),
   capabilities: Object.freeze(["keySettings", "lighting", "pollingRate", "antiShake", "travel", "rawHall", "restore"] as const satisfies readonly M484Capability[]),

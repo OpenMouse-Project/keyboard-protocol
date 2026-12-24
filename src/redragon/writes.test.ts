@@ -561,8 +561,8 @@ test("the W75 is identified, readable and can use only its verified capabilities
   assert.equal(await session.readAntiShake(), 3);
   assert.equal(isM484CataloguedBuild(w75Identity), true);
   for (const capability of allCapabilities) assert.equal(canUseM484(w75Identity, capability), W75_VERIFIED.includes(capability), capability);
-  if (!W75_VERIFIED.includes("pollingRate")) assert.deepEqual(m484WritablePollingRates(w75Identity), []);
-  if (!W75_VERIFIED.includes("lighting")) assert.deepEqual(m484WritableLighting(w75Identity, 2), { fields: [], effects: [] });
+  assert.deepEqual([...m484WritablePollingRates(w75Identity)], W75_VERIFIED.includes("pollingRate") ? [1000, 2000, 4000, 8000] : []);
+  assert.equal(m484WritableLighting(w75Identity, 2).effects.length, W75_VERIFIED.includes("lighting") ? 14 : 0);
   assert.equal(isM484KeymapReferenceBuild(w75Identity), false);
   assert.equal(m484FactoryKeymap(w75Identity), undefined);
   const signal = new AbortController().signal;
