@@ -49,6 +49,7 @@ export const LOGITECH_FEATURE = {
   perKeyLightingV2: 0x8081,
   reportRate: 0x8060,
   extendedReportRate: 0x8061,
+  onboardProfiles: 0x8100,
 } as const;
 
 export const LOGITECH_HIDPP_ERRORS: Readonly<Record<number, string>> = {
@@ -83,9 +84,9 @@ export const LOGITECH_KEYBOARD_PRODUCTS: ReadonlyMap<number, LogitechKeyboardPro
   [0xc351, { name: "PRO X 60", wireless: true, verified: false }],
   [0xb37b, { name: "PRO X 60", wireless: true, verified: false }],
   [0x40af, { name: "PRO X 60", wireless: true, verified: false }],
-  [0xc352, { name: "PRO X TKL", wireless: true, verified: false }],
-  [0xb382, { name: "PRO X TKL", wireless: true, verified: false }],
-  [0x40b0, { name: "PRO X TKL", wireless: true, verified: false }],
+  [0xc352, { name: "PRO X TKL", wireless: true, verified: true }],
+  [0xb382, { name: "PRO X TKL", wireless: true, verified: true }],
+  [0x40b0, { name: "PRO X TKL", wireless: true, verified: true }],
   [0xc35b, { name: "PRO X TKL RAPID", wireless: false, verified: false }],
   [0xc366, { name: "G316", wireless: false, verified: false }],
   [0xc361, { name: "G316 X", wireless: false, verified: false }],
@@ -652,6 +653,32 @@ export function encodeLogitechReportRate(hz: number): number | null {
   return Number.isInteger(code) && code >= 0 && code <= 6 ? code : null;
 }
 
+/** Legacy report-rate bit mask: bit i means (i + 1) ms. */
+export function decodeLogitechLegacyReportRates(params: Uint8Array): number[] {
+  const mask = params[0] ?? 0;
+  const rates: number[] = [];
+  for (let bit = 0; bit < 8; bit += 1) {
+    if ((mask & (1 << bit)) === 0) continue;
+    const hz = Math.round(1000 / (bit + 1));
+    if (Number.isInteger(hz) && hz > 0) rates.push(hz);
+  }
+  return rates.sort((left, right) => left - right);
+}
+
+/** Legacy report interval in milliseconds, converted to Hz. */
+export function decodeLogitechLegacyReportRate(params: Uint8Array): number | null {
+  const intervalMs = params[0] ?? 0;
+  if (!intervalMs) return null;
+  const hz = Math.round(1000 / intervalMs);
+  return Number.isInteger(hz) ? hz : null;
+}
+
+/** Inverse of `decodeLogitechLegacyReportRate`; `null` when it cannot be expressed. */
+export function encodeLogitechLegacyReportRate(hz: number): number | null {
+  const intervalMs = Math.round(1000 / hz);
+  return intervalMs >= 1 && intervalMs <= 8 && Math.round(1000 / intervalMs) === hz ? intervalMs : null;
+}
+
 export interface LogitechBrightnessInfo {
   value: number;
   min: number;
@@ -881,6 +908,16 @@ export function isLogitechG915XTkl(productId: number): boolean {
   return productId === 0x40b6 || productId === 0xc357 || productId === 0xb38b;
 }
 
+/** PRO X TKL LIGHTSPEED identifiers. */
+export function isLogitechProXTkl(productId: number): boolean {
+  return productId === 0xc352 || productId === 0xb382 || productId === 0x40b0;
+}
+
+/** Logitech TKL models that share the 128-control Game Mode layout. */
+export function supportsLogitechGameMode(productId: number): boolean {
+  return isLogitechG915XTkl(productId) || isLogitechProXTkl(productId);
+}
+
 export type LogitechRgbTarget = "active" | "idle";
 
 export interface LogitechLightingState {
@@ -896,6 +933,19 @@ export interface LogitechLightingState {
   timers?: LogitechRgbTimers | null;
   startup?: LogitechStartupLighting | null;
   idleBrightness?: number | null;
+}
+
+export interface LogitechLegacyOnboardProfile {
+  memoryModelId: number;
+  formatId: number;
+  macroFormatId: number;
+  profileCount: number;
+  buttonCount: number;
+  sectorCount: number;
+  sectorSize: number;
+  mode: "Onboard" | "Host" | "Unknown";
+  currentSector: number;
+  sector: Uint8Array;
 }
 
 export interface LogitechKeyboardState {
@@ -917,6 +967,8 @@ export interface LogitechKeyboardState {
   /** Game Mode button state. The firmware does not return the disabled-key bitmap. */
   gameMode?: import("./game-mode.js").LogitechGameModeState | null;
   onboardMemory?: boolean;
+  /** `0x8100` profile support (mouse-format profile, used by PRO X TKL). */
+  legacyProfile?: boolean;
   /**
    * Fn inversion (`0x40A0`, `0x40A2`, or `0x40A3`): true when the top row
    * sends its media or special functions without Fn; false when F1–F12
