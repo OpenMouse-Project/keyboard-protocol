@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   decodeM484AntiShake, decodeM484Capabilities, decodeM484IdentityPage, decodeM484KeySettings, decodeM484Lighting,
   decodeM484LightingModes, decodeM484TravelLimits, decodeM484TravelSample, encodeM484Request,
-  m484MatrixAddress, REDRAGON_K721WRB_LAYOUT,
+  m484MatrixAddress, REDRAGON_K721WRB_LAYOUT, WRAITH_W75_LAYOUT,
 } from "./index.ts";
 
 test("the captured global anti-shake reply returns an opaque value", () => {
@@ -108,5 +108,53 @@ test("status and lighting respect lengths, capture flags and the empty side-effe
     lighting[0] = 8;
     assert.equal(decodeM484Lighting(lighting, true), undefined);
     lighting[0] = 7;
+  }
+});
+
+const identityPage = (page: 0 | 1, text: string) =>
+  encodeM484Request([0x0d, 0, 0, page, 0x32, ...new TextEncoder().encode(text)]);
+
+test("the W75 identity pages decode, including its dotted firmware", () => {
+  assert.deepEqual(decodeM484IdentityPage(identityPage(0, "M484,22,KB,ML,GM081XHERGB,V1.13.12")), {
+    page: 0, fields: {
+      board: "M484", hardwareCode: "22", deviceClass: "KB", makerCode: "ML",
+      product: "GM081XHERGB", firmware: "V1.13.12",
+    },
+  });
+  assert.deepEqual(decodeM484IdentityPage(identityPage(1, "Apr  9 2025,14:22:32")),
+    { page: 1, build: "Apr  9 2025 14:22:32" });
+});
+
+test("dots are rejected outside the firmware field", () => {
+  for (const text of [
+    "M4.84,22,KB,ML,GM081XHERGB,V1.13.12",
+    "M484,22,KB,M.L,GM081XHERGB,V1.13.12",
+    "M484,22,KB,ML,GM081.XHERGB,V1.13.12",
+    "M484,22,KB,ML,GM081XHERGB,V1 13",
+    "M484,22,KB,ML,GM081XHERGB,",
+  ]) assert.equal(decodeM484IdentityPage(identityPage(0, text)), undefined, text);
+});
+
+test("the W75 layout has 81 switches at the vendor slots", () => {
+  const { keys, width, height } = WRAITH_W75_LAYOUT;
+  assert.equal(keys.length, 81);
+  assert.equal(new Set(keys.map(key => key.index)).size, 81);
+  for (const key of keys) {
+    assert.equal(key.shape, "key", key.code);
+    assert.ok(key.x >= 0 && key.y >= 0 && key.x + key.width <= width && key.y + key.height <= height, key.code);
+  }
+  const at = (index: number) => keys.find(key => key.index === index);
+  for (const [index, code, usage] of [
+    [0, "Escape", 0x29], [15, "Delete", 0x4c], [37, "Home", 0x4a], [59, "PageUp", 0x4b], [81, "PageDown", 0x4e],
+    [102, "ArrowUp", 0x52], [121, "KeyFn", null], [122, "ControlRight", 0xe4], [125, "ArrowRight", 0x4f],
+  ] as const) {
+    assert.equal(at(index)?.code, code, `slot ${index}`);
+    assert.equal(at(index)?.factoryUsage, usage, `usage at ${index}`);
+  }
+  for (const index of [16, 17, 18, 19, 20, 21, 103]) assert.equal(at(index), undefined, `slot ${index}`);
+  const differs = new Set([15, 37, 59, 81, 103]);
+  for (const key of REDRAGON_K721WRB_LAYOUT.keys) {
+    if (differs.has(key.index) || !at(key.index)) continue;
+    assert.equal(at(key.index)!.factoryUsage, key.factoryUsage, `shared slot ${key.index}`);
   }
 });

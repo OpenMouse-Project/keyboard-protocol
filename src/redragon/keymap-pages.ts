@@ -1,7 +1,7 @@
 import { REDRAGON_K721WRB_LAYOUT } from "./layout.ts";
 import type { M484Identity } from "./identity.ts";
 import { M484_MATRIX_COLUMNS, M484_MATRIX_ROWS, m484MatrixAddress } from "./matrix.ts";
-import { canWriteM484Configuration } from "./models.ts";
+import { canUseM484 } from "./models.ts";
 import { encodeM484Request, M484_COMMAND } from "./packets.ts";
 
 export type M484KeymapLayer = "base" | "fn";
@@ -27,7 +27,7 @@ const populatedBase = [
 ];
 
 export function isM484KeymapReferenceBuild(identity: M484Identity): boolean {
-  return canWriteM484Configuration(identity);
+  return canUseM484(identity, "keymap");
 }
 
 /**
