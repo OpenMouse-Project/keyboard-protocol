@@ -315,14 +315,26 @@ const BATTERY_STATUSES: Readonly<Record<number, NonNullable<LogitechBattery["sta
   6: "thermal-error",
   7: "charging-error",
 };
+/** Solaar's Logitech approximate charge for a coarse level. */
+const BATTERY_LEVEL_APPROXIMATIONS: Readonly<Record<NonNullable<LogitechBattery["level"]>, number>> = {
+  critical: 5,
+  low: 20,
+  good: 50,
+  full: 90,
+};
 
 /** UnifiedBattery `getBatteryInfo` reply, plus whether a percentage gauge exists. */
 export function decodeLogitechBattery(params: Uint8Array, hasGauge: boolean): LogitechBattery {
-  return {
-    percent: hasGauge ? params[0] ?? null : null,
-    level: BATTERY_LEVELS[params[1] ?? 0] ?? null,
-    status: BATTERY_STATUSES[params[2] ?? 0] ?? null,
-  };
+  const level = BATTERY_LEVELS[params[1] ?? 0] ?? null;
+  const status = BATTERY_STATUSES[params[2] ?? 0] ?? null;
+  const rawPercent = hasGauge ? params[0] ?? null : null;
+  // Some devices leave the exact percentage byte at 0 while still reporting
+  // a valid coarse level. Solaar treats a zero discharging percentage as
+  // unavailable and shows its coarse approximation instead.
+  const percent = rawPercent === 0 && status === "discharging" && level
+    ? BATTERY_LEVEL_APPROXIMATIONS[level]
+    : rawPercent;
+  return { percent, level, status };
 }
 
 /**

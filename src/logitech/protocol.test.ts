@@ -124,6 +124,20 @@ test("battery decodes gauge percentage, level and status", () => {
   assert.deepEqual(decodeLogitechBattery(bytes([0x00, 0x00, 0x09]), true), {
     percent: 0, level: null, status: null,
   });
+  // A zero percentage byte with a valid discharging level falls back to the
+  // coarse Logitech approximation instead of claiming the battery is empty.
+  assert.deepEqual(decodeLogitechBattery(bytes([0x00, 0x01, 0x00]), true), {
+    percent: 5, level: "critical", status: "discharging",
+  });
+  assert.deepEqual(decodeLogitechBattery(bytes([0x00, 0x02, 0x00]), true), {
+    percent: 20, level: "low", status: "discharging",
+  });
+  assert.deepEqual(decodeLogitechBattery(bytes([0x00, 0x04, 0x00]), true), {
+    percent: 50, level: "good", status: "discharging",
+  });
+  assert.deepEqual(decodeLogitechBattery(bytes([0x00, 0x08, 0x00]), true), {
+    percent: 90, level: "full", status: "discharging",
+  });
 });
 
 test("report-rate masks and discriminants decode in both directions", () => {

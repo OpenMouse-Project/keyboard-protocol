@@ -75,8 +75,11 @@ zones), `0x8060` legacy report rate (125/250/500/1000 Hz) and `0x8100` (one
 format-5 onboard profile in sector 1, 255-byte sector, 12 assignable F-key
 slots, mode Onboard). It does not advertise `0x8101`, `0x1B04`, `0x1B05`,
 `0x1B08`, `0x4521`, `0x6501`, `0x8061`, `0x8070` or `0x8102`. `0x8071`
-advertises no boot effect, and `0x1004` reported a 0% gauge on the test unit
-while it was in use.
+advertises no boot effect. On the test unit `0x1004` returned a zero
+percentage byte together with a valid coarse level of `critical`; the app
+only showed 0% because it trusted that byte. The decoder now treats a zero
+discharging percentage as unavailable and falls back to Solaar's coarse
+Logitech approximation (critical 5%, low 20%, good 50%, full 90%).
 
 The live `0x8060` setter answered `invalid argument` while the onboard profile
 was active, so the driver applies report-rate changes through the `0x8100`
@@ -212,7 +215,7 @@ cannot claim a Logitech mouse or headset, which speak the same transport.
 | Surface | Feature | Functions | Behavior |
 | --- | --- | --- | --- |
 | Identity | `0x0003` | `getDeviceInfo`, `getFwInfo`, `getSerialNumber` | Unit id, transport bits, model ids, firmware version, serial when advertised. |
-| Battery | `0x1004` | `getBatteryCapabilities`, `getBatteryInfo` | Percentage only when the gauge capability is set; otherwise the coarse level. |
+| Battery | `0x1004` | `getBatteryCapabilities`, `getBatteryInfo` | Percentage only when the gauge capability is set; otherwise the coarse level. A zero discharging percentage byte with a valid level uses Solaar's coarse approximation (5/20/50/90%). |
 | Battery (legacy) | `0x1001`, `0x1000` | `getBatteryVoltage`, `getBatteryLevelStatus` | Voltage curve for `0x1001`; reported percentage and charge status for `0x1000`. |
 | Fn inversion | `0x40A0`, `0x40A2`, `0x40A3` | `getFnInversion`, `setFnInversion` | Reads and toggles whether F1–F12 or the media keys are the default, with read-back. Multi-host devices target the current Easy-Switch host. |
 | Unifying pairing | Receiver register `0xB5` | HID++ 1.0 long register read | Names a paired keyboard by wpid when it lacks `0x0003`. |
