@@ -163,6 +163,24 @@ test("recognises the Ace 68 V2 III on MCHOSE's other vendor id", async () => {
   assert.ok(!MchoseKeyboardHidClient.isSupported(boot.hid));
 });
 
+test("recognises the Ace 68 II (Ace 68 Pro) on 0x41E4:0x2116", async () => {
+  const fake = new FakeMchoseKeyboard();
+  fake.vendorId = 0x41e4;
+  fake.productId = 0x2116;
+  assert.ok(MchoseKeyboardHidClient.isSupported(fake.hid));
+  assert.equal(deviceBrand(createSupportedClient(fake.hid)!), "MCHOSE");
+  assert.ok(MCHOSE_HID_FILTERS.some((filter) =>
+    filter.vendorId === 0x41e4 && filter.productId === 0x2116 && filter.usagePage === 1 && filter.usage === 0));
+  const status = await new MchoseKeyboardHidClient(fake.hid).readStatus();
+  assert.equal(status.name, "Ace 68 II");
+  assert.equal(status.mchose?.layout?.length, 68);
+  // The bootloader enumerates as 0x2117 and is not a configuration interface.
+  const boot = new FakeMchoseKeyboard();
+  boot.vendorId = 0x41e4;
+  boot.productId = 0x2117;
+  assert.ok(!MchoseKeyboardHidClient.isSupported(boot.hid));
+});
+
 test("readStatus reads identity, the active profile, performance and key travel", async () => {
   const fake = new FakeMchoseKeyboard();
   const status = await new MchoseKeyboardHidClient(fake.hid).readStatus();

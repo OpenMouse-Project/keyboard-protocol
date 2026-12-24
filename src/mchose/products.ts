@@ -20,6 +20,9 @@ export const MCHOSE_PRODUCTS: readonly MchoseProduct[] = [
   { vendorId: MCHOSE_KEYBOARD_VENDOR_ID, name: "Ace 68 Air III", productId: 0x2132, pollingRatesHz: [1000, 2000, 4000, 8000], verified: true },
   // Same layout, keymap and "glw" command set in the vendor bundle; not tested.
   { vendorId: MCHOSE_KEYBOARD_VENDOR_ID, name: "Ace 68 Air II", productId: 0x2120, pollingRatesHz: [1000, 2000, 4000, 8000], verified: false },
+  // Same 55/AA "glw" command set, 68-key layout and lighting bytes with no light box;
+  // labeled Ace 68 Pro (type 112) / Ace68-II in the vendor bundle. Verified on firmware 121.
+  { vendorId: MCHOSE_KEYBOARD_VENDOR_ID, name: "Ace 68 II", productId: 0x2116, pollingRatesHz: [1000, 2000, 4000, 8000], verified: true },
   // M HUB ARM board on the same 55/AA command set (command 0x03 answers
   // firmware 1.22 on hardware); the vendor bundle calls it Mix 87 III.
   { vendorId: MCHOSE_MIX87_VENDOR_ID, name: "Mix 87 III", productId: 0x300d, pollingRatesHz: [1000, 2000, 4000, 8000], verified: false },
