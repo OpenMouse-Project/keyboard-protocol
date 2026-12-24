@@ -17,6 +17,7 @@ Ace 68 V2 III.
 | --- | --- | --- |
 | Ace 68 Air III | `0x41E4:0x2132` | Verified on hardware (firmware 116); "Hardware checks" lists what was exercised |
 | Ace 68 Air II | `0x41E4:0x2120` | Same layout, keymap and command set in the vendor bundle; not tested |
+| Ace 68 II (Ace 68 Pro) | `0x41E4:0x2116` | Verified on hardware (firmware 121); "Hardware checks" lists what was exercised |
 | Mix 87 III | `0x3837:0x300D` | Identity, profile table, function config, key travel, profile names and default keymap read on firmware 1.22; writes not exercised |
 | Ace 68 V2 III | `0x3837:0x3024` | Identity, profile table, function config, lighting, key travel, keymap and key colours read on firmware 116; a lighting and a key-colour write confirmed and restored; the rest not exercised |
 
@@ -179,7 +180,7 @@ actions `[type, code1, code2]`:
 | `0x20` / `0x21` | Mouse button mask / wheel (`code2` 1 up, 0xFF down) |
 | `0x30` | Consumer usage, little-endian in `code1, code2` |
 | `0x40` | System: 1 power, 2 sleep, 4 wake |
-| `0x70` | Macro, `code1` is the macro (0-15) |
+| `0x70` | Macro, `code1` is the macro (0-15), `code2` is its play mode (0 while held, 1 once, 255 toggle) |
 | `0x90` / `0x91` / `0x92` | DKS / toggle / mod-tap, `code1` is the slot; mod-tap's `code2` is the hold time in 10 ms |
 | `0x93` / `0x94` / `0x95` | Rapid snap / SOCD / layer tap pairs, `code2` the partner key; kept as read |
 | `0xF0` | Keyboard functions: Fn layers (`0xFF, n`), lighting and profile shortcuts |
@@ -302,3 +303,29 @@ On the Ace 68 V2 III (`0x3837:0x3024`, firmware 116), through
 Not exercised: polling rate (the supported list is copied from the Air),
 actuation and rapid-trigger writes, keymaps, macros, advanced keys, calibration
 and factory reset on this model.
+
+On the Ace 68 II / Ace 68 Pro (`0x41E4:0x2116`, firmware 121, build
+`Nov 8 2025,15:59:23`), through `MchoseKeyboardHidClient` over WebHID on
+Windows:
+
+- Info (`0x03`, 22 bytes — no controller string), profile table, function
+  config, lighting, key travel, keymap, macros, DKS, mod-tap, toggle, per-key
+  colours and custom-area profile names (including `i18n<384>` preset names)
+  decode and pass checksums.
+- All 68 keys resolve cleanly from the board's own factory keymap (`0x07`,
+  which uses different matrix slots from the Air III — e.g. `Esc` is slot 50).
+- Polling rate (8 kHz → 4 kHz → 8 kHz), settings (Alt+Tab lock, RT smart),
+  backlight brightness, immediate per-key colour write, key travel (0.01 mm
+  and 0.005 mm RT), Mac Fn keymap entry, DKS/mod-tap/toggle slots (slot 31),
+  SOCD and rapid-snap pairs (mod-tap slots 30-31 + travel priority), macro
+  write (slot 15), macro typing with play mode in keymap `code2`, profile name
+  write, and full profile export/import round-trip were all written, confirmed
+  by read-back and restored; the final profile, macro and name dumps were
+  byte-identical to the initial backup.
+- `precision = 2` (0.001 mm) is accepted in flash by firmware 121 but breaks
+  key actuation on hardware, matching the vendor bundle (`precisionConfig`
+  enables only 0.01 mm and 0.005 mm on Gen II models); gated via
+  `model.precisions`.
+
+Not exercised: calibration, profile create/delete, and factory reset on this
+model.

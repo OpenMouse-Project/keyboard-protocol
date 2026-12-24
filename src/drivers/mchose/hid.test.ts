@@ -163,6 +163,24 @@ test("recognises the Ace 68 V2 III on MCHOSE's other vendor id", async () => {
   assert.ok(!MchoseKeyboardHidClient.isSupported(boot.hid));
 });
 
+test("recognises the Ace 68 II (Ace 68 Pro) on 0x41E4:0x2116", async () => {
+  const fake = new FakeMchoseKeyboard();
+  fake.vendorId = 0x41e4;
+  fake.productId = 0x2116;
+  assert.ok(MchoseKeyboardHidClient.isSupported(fake.hid));
+  assert.equal(deviceBrand(createSupportedClient(fake.hid)!), "MCHOSE");
+  assert.ok(MCHOSE_HID_FILTERS.some((filter) =>
+    filter.vendorId === 0x41e4 && filter.productId === 0x2116 && filter.usagePage === 1 && filter.usage === 0));
+  const status = await new MchoseKeyboardHidClient(fake.hid).readStatus();
+  assert.equal(status.name, "Ace 68 II");
+  assert.equal(status.mchose?.layout?.length, 68);
+  // The bootloader enumerates as 0x2117 and is not a configuration interface.
+  const boot = new FakeMchoseKeyboard();
+  boot.vendorId = 0x41e4;
+  boot.productId = 0x2117;
+  assert.ok(!MchoseKeyboardHidClient.isSupported(boot.hid));
+});
+
 test("readStatus reads identity, the active profile, performance and key travel", async () => {
   const fake = new FakeMchoseKeyboard();
   const status = await new MchoseKeyboardHidClient(fake.hid).readStatus();
@@ -489,4 +507,54 @@ test("an import with a missing keymap layer is refused before anything is writte
   const sent = fake.sent.length;
   await assert.rejects(client.importProfile(1, { ...snapshot, keymap: new Array(4) }), RangeError);
   assert.equal(fake.sent.slice(sent).filter((frame) => frame[0] === 0x55 && frame[1] !== MCHOSE_COMMAND.getFuncConfig).length, 0);
+});
+
+test("Ace 68 II rejects precision 2 on setKeyTravel and importProfile, allows downgrades over stored 2, and rejects cross-model snapshots", async () => {
+  const fake = new FakeMchoseKeyboard();
+  fake.vendorId = 0x41e4;
+  fake.productId = 0x2116;
+  // Store precision 2 (byte 3 bits 1-2 = 2, bits 3-4 = 2 => 0x14) in profile 0 slots 0 and 1.
+  fake.travel[0]![3] = 0x14;
+  fake.travel[0]![8 + 3] = 0x14;
+  const client = new MchoseKeyboardHidClient(fake.hid);
+
+  // Reject precision 2 in setKeyTravel without sending any write frame.
+  const beforeWrites = fake.sent.length;
+  await assert.rejects(client.setKeyTravel(0, [{ index: 2, precision: 2 }]), RangeError);
+  await assert.rejects(client.setKeyTravel(0, [{ index: 2, pressPrecision: 2 }]), RangeError);
+  await assert.rejects(client.setKeyTravel(0, [{ index: 2, releasePrecision: 2 }]), RangeError);
+  assert.equal(fake.sent.slice(beforeWrites).filter((frame) => frame[0] === 0x55 && frame[1] === MCHOSE_COMMAND.setKeyTravel).length, 0);
+
+  // Allow actuation-only updates on keys that already hold a stored unsupported precision.
+  const actOnly = await client.setKeyTravel(0, [{ index: 0, actuation: 200 }, { index: 2, actuation: 200 }]);
+  assert.equal(actOnly[0]!.actuation, 200);
+  assert.equal(actOnly[0]!.pressPrecision, 2);
+
+  // Allow downgrading slot 0 to precision 0 or 1 even while slot 1 still holds stored precision 2.
+  const downgraded = await client.setKeyTravel(0, [{ index: 0, precision: 1 }]);
+  assert.equal(downgraded[0]!.pressPrecision, 1);
+  assert.equal(downgraded[0]!.releasePrecision, 1);
+  assert.equal(downgraded[1]!.pressPrecision, 2);
+
+  // Allow single-axis downgrade on slot 1 (press first, then release).
+  const half = await client.setKeyTravel(0, [{ index: 1, pressPrecision: 0 }]);
+  assert.equal(half[1]!.pressPrecision, 0);
+  const full = await client.setKeyTravel(0, [{ index: 1, releasePrecision: 0 }]);
+  assert.equal(full[1]!.releasePrecision, 0);
+
+  // Export clean Ace 68 II snapshot, then corrupt slot 0 with precision 2 and verify importProfile refuses before writing.
+  const snapshot = await client.exportProfile(0);
+  assert.equal(snapshot.productId, 0x2116);
+  const badTravel = snapshot.travel.slice(0, 6) + "14" + snapshot.travel.slice(8);
+  const beforeImport = fake.sent.length;
+  await assert.rejects(client.importProfile(0, { ...snapshot, travel: badTravel }), RangeError);
+  // Reject cross-model snapshot (e.g. Air III 0x2132 imported into Ace 68 II 0x2116).
+  await assert.rejects(client.importProfile(0, { ...snapshot, productId: 0x2132 }), RangeError);
+  assert.equal(fake.sent.slice(beforeImport).filter((frame) => frame[0] === 0x55).length, 0);
+
+  // Gen III (Ace 68 Air III) continues to accept precision 2.
+  const air = new FakeMchoseKeyboard();
+  const airClient = new MchoseKeyboardHidClient(air.hid);
+  const airUpdated = await airClient.setKeyTravel(0, [{ index: 0, precision: 2 }]);
+  assert.equal(airUpdated[0]!.pressPrecision, 2);
 });
