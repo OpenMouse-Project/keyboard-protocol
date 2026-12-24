@@ -103,6 +103,18 @@ const RGB_ACTIVITY_EVENTS = 6;
 const RGB_EDIT_PREVIEW_MS = 5000;
 const UNIFYING_RECEIVERS = new Set([0xc52b, 0xc532]);
 
+/** CRC-16/CCITT-FALSE over a `0x8100` profile sector, excluding its trailing checksum. */
+function profileCrc16(bytes: Uint8Array): number {
+  let crc = 0xffff;
+  for (let index = 0; index < bytes.length - 2; index += 1) {
+    crc ^= (bytes[index] ?? 0) << 8;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+    }
+  }
+  return crc;
+}
+
 function rgbChannels(color: LogitechRgbColor): number[] {
   const values = [color.red, color.green, color.blue];
   if (values.some(value => !Number.isInteger(value) || value < 0 || value > 255)) {
@@ -738,7 +750,22 @@ export class LogitechKeyboardHidClient {
       } else {
         const intervalMs = encodeLogitechLegacyReportRate(hz);
         if (intervalMs === null) throw new RangeError(`HID++ cannot express ${hz} Hz.`);
-        await this.requestMode(legacy, 0x02, [intervalMs, 0x00, 0x00], false);
+        try {
+          await this.requestMode(legacy, 0x02, [intervalMs, 0x00, 0x00], false);
+        } catch (error) {
+          // Onboard-mode format-5 profiles reject the live 0x8060 setter; the
+          // rate is stored in byte 0 of the active 0x8100 sector instead.
+          const profile = await this.readLegacyOnboardProfileUnlocked().catch(() => null);
+          if (!profile || profile.formatId !== 5 || profile.mode !== "Onboard"
+            || profile.sectorSize < 16 || profile.sector.length < profile.sectorSize) throw error;
+          const updated = profile.sector.slice();
+          updated[0] = intervalMs;
+          const crc = profileCrc16(updated);
+          updated[updated.length - 2] = (crc >> 8) & 0xff;
+          updated[updated.length - 1] = crc & 0xff;
+          await this.writeLegacyOnboardProfileUnlocked(profile.currentSector, updated);
+          await this.setLegacyOnboardProfileUnlocked(profile.currentSector);
+        }
       }
       const confirmed = await this.readPollingRate();
       if (confirmed.hz !== hz) throw new Error("The Logitech keyboard did not confirm the report-rate change.");
@@ -913,7 +940,7 @@ export class LogitechKeyboardHidClient {
       if (!Number.isInteger(value) || value < current.min || value > current.max) {
         throw new RangeError(`Brightness must be a whole number from ${current.min} to ${current.max}.`);
       }
-      await this.requestMode(index, 0x02, [(value >> 8) & 0xff, value & 0xff, 0x00], false);
+      await this.requestMode(index, 0x02, [(value >> 8) & 0xff, value & 0xff, 0x00]);
       const confirmed = await this.readBrightness();
       if (!confirmed) throw new Error("The Logitech keyboard did not report its brightness after writing.");
       return confirmed.value;
@@ -1750,73 +1777,86 @@ export class LogitechKeyboardHidClient {
       ], true);
       const takeStart = start - pos;
       const take = Math.min(16, sectorSize - start);
+      if (reply.length < takeStart + take) {
+        throw new Error("The Logitech keyboard returned an incomplete profile sector.");
+      }
       bytes.set(reply.subarray(takeStart, takeStart + take), start);
     }
     return bytes;
   }
 
+  private async readLegacyOnboardProfileUnlocked(): Promise<LogitechLegacyOnboardProfile | null> {
+    await this.open();
+    const index = await this.getFeature(LOGITECH_FEATURE.onboardProfiles);
+    if (!index) return null;
+    const info = await this.requestMode(index, 0, [], true);
+    const sectorSize = ((info[7] ?? 0) << 8) | (info[8] ?? 0) || 255;
+    if (sectorSize < 16 || sectorSize > 1024) return null;
+    const modeReply = await this.requestMode(index, 2, [], false);
+    const modeValue = modeReply[0] ?? 0;
+    const mode = modeValue === 1 ? "Onboard" : modeValue === 2 ? "Host" : "Unknown";
+    const currentReply = await this.requestMode(index, 4, [], true);
+    const currentSector = ((currentReply[0] ?? 0) << 8) | (currentReply[1] ?? 0);
+    if (!currentSector) return null;
+    const sector = await this.readLegacyProfileSector(index, currentSector, sectorSize);
+    return {
+      memoryModelId: info[0] ?? 0,
+      formatId: info[1] ?? 0,
+      macroFormatId: info[2] ?? 0,
+      profileCount: info[3] ?? 0,
+      buttonCount: info[5] ?? 0,
+      sectorCount: info[6] ?? 0,
+      sectorSize,
+      mode,
+      currentSector,
+      sector,
+    };
+  }
+
   /** Read the `0x8100` profile used by PRO X TKL (mouse-format profile layout). */
   readLegacyOnboardProfile(): Promise<LogitechLegacyOnboardProfile | null> {
-    return this.serialized(async () => {
-      await this.open();
-      const index = await this.getFeature(LOGITECH_FEATURE.onboardProfiles);
-      if (!index) return null;
-      const info = await this.requestMode(index, 0, [], true);
-      const sectorSize = ((info[7] ?? 0) << 8) | (info[8] ?? 0) || 255;
-      if (sectorSize < 16 || sectorSize > 1024) return null;
-      const modeReply = await this.requestMode(index, 2, [], false);
-      const modeValue = modeReply[0] ?? 0;
-      const mode = modeValue === 1 ? "Onboard" : modeValue === 2 ? "Host" : "Unknown";
-      const currentReply = await this.requestMode(index, 4, [], true);
-      const currentSector = ((currentReply[0] ?? 0) << 8) | (currentReply[1] ?? 0);
-      if (!currentSector) return null;
-      const sector = await this.readLegacyProfileSector(index, currentSector, sectorSize);
-      return {
-        memoryModelId: info[0] ?? 0,
-        formatId: info[1] ?? 0,
-        macroFormatId: info[2] ?? 0,
-        profileCount: info[3] ?? 0,
-        buttonCount: info[5] ?? 0,
-        sectorCount: info[6] ?? 0,
-        sectorSize,
-        mode,
-        currentSector,
-        sector,
-      };
-    });
+    return this.serialized(() => this.readLegacyOnboardProfileUnlocked());
+  }
+
+  private async writeLegacyOnboardProfileUnlocked(sector: number, bytes: Uint8Array): Promise<void> {
+    await this.open();
+    const index = await this.getFeature(LOGITECH_FEATURE.onboardProfiles);
+    if (!index) throw new Error("This Logitech keyboard does not expose 0x8100 onboard profiles.");
+    if (!Number.isInteger(sector) || sector < 1 || sector > 0xffff) throw new RangeError("Invalid profile sector.");
+    if (bytes.length < 16 || bytes.length > 1024) {
+      throw new RangeError("Profile sector size must be from 16 through 1024 bytes.");
+    }
+    await this.requestMode(index, 6, [
+      (sector >> 8) & 0xff, sector & 0xff, 0, 0, (bytes.length >> 8) & 0xff, bytes.length & 0xff,
+    ], true);
+    for (let offset = 0; offset < bytes.length; offset += 16) {
+      const chunk = new Uint8Array(16).fill(0xff);
+      chunk.set(bytes.subarray(offset, offset + 16));
+      await this.requestMode(index, 7, [...chunk], true);
+    }
+    await this.requestMode(index, 8, [], false);
+    const confirmed = await this.readLegacyProfileSector(index, sector, bytes.length);
+    if (!confirmed.every((byte, offset) => byte === bytes[offset])) {
+      throw new Error("The keyboard did not store the profile as written.");
+    }
   }
 
   /** Write one `0x8100` profile sector and verify it reads back byte-for-byte. */
   writeLegacyOnboardProfile(sector: number, bytes: Uint8Array): Promise<void> {
-    return this.serialized(async () => {
-      await this.open();
-      const index = await this.getFeature(LOGITECH_FEATURE.onboardProfiles);
-      if (!index) throw new Error("This Logitech keyboard does not expose 0x8100 onboard profiles.");
-      if (!Number.isInteger(sector) || sector < 1 || sector > 0xffff) throw new RangeError("Invalid profile sector.");
-      await this.requestMode(index, 6, [
-        (sector >> 8) & 0xff, sector & 0xff, 0, 0, (bytes.length >> 8) & 0xff, bytes.length & 0xff,
-      ], true);
-      for (let offset = 0; offset < bytes.length; offset += 16) {
-        const chunk = new Uint8Array(16).fill(0xff);
-        chunk.set(bytes.subarray(offset, offset + 16));
-        await this.requestMode(index, 7, [...chunk], true);
-      }
-      await this.requestMode(index, 8, [], false);
-      const confirmed = await this.readLegacyProfileSector(index, sector, bytes.length);
-      if (!confirmed.every((byte, offset) => byte === bytes[offset])) {
-        throw new Error("The keyboard did not store the profile as written.");
-      }
-    });
+    return this.serialized(() => this.writeLegacyOnboardProfileUnlocked(sector, bytes));
+  }
+
+  private async setLegacyOnboardProfileUnlocked(sector: number): Promise<void> {
+    await this.open();
+    const index = await this.getFeature(LOGITECH_FEATURE.onboardProfiles);
+    if (!index) throw new Error("This Logitech keyboard does not expose 0x8100 onboard profiles.");
+    if (!Number.isInteger(sector) || sector < 1 || sector > 0xffff) throw new RangeError("Invalid profile sector.");
+    await this.requestMode(index, 3, [(sector >> 8) & 0xff, sector & 0xff, 0x00], false);
   }
 
   /** Re-select a `0x8100` profile sector so its stored settings apply immediately. */
   setLegacyOnboardProfile(sector: number): Promise<void> {
-    return this.serialized(async () => {
-      await this.open();
-      const index = await this.getFeature(LOGITECH_FEATURE.onboardProfiles);
-      if (!index) throw new Error("This Logitech keyboard does not expose 0x8100 onboard profiles.");
-      await this.requestMode(index, 3, [(sector >> 8) & 0xff, sector & 0xff, 0x00], false);
-    });
+    return this.serialized(() => this.setLegacyOnboardProfileUnlocked(sector));
   }
 
   saveOnboardProfile(slot: number, revision: number, changes: LogitechOnboardProfileChanges): Promise<LogitechOnboardProfile> {
