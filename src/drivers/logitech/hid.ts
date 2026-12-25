@@ -762,6 +762,7 @@ export class LogitechKeyboardHidClient {
     return this.serialized(async () => {
       const session = this.session;
       const index = await this.getFeature(LOGITECH_FEATURE.extendedReportRate);
+      this.assertSession(session);
       const legacy = index ? 0 : await this.getFeature(LOGITECH_FEATURE.reportRate);
       if (!index && !legacy) throw new Error("This Logitech keyboard does not expose a report-rate feature.");
       const { supported } = await this.readPollingRate(session);
