@@ -144,7 +144,11 @@ Notes from the trials:
   early; not explained). The catalog records `measuredFullPressMm: 3.2`.
 - **Snap Tap.** The vendor app also sends two Snap Tap reports (`24`) to this
   product; OpenMouse does not, and Snap Tap is not offered.
-- **Recovery.** No keyboard shortcut is known to restore factory typing on this
-  model (Esc is not in its Fn mask), so no reset shortcut is suggested. After an
-  unconfirmed upload, reconnect and upload a saved map or the factory map again,
-  or use the Wraith app.
+- **Factory reset.** The user manual says holding Fn+Space for 3 seconds resets
+  the keyboard. Tested over a custom config (remaps, Fn+J, two macros, 1 kHz
+  polling, anti-shake 3, brightness 1, F1 at 1.0 mm with rapid trigger): the
+  keymap, Fn layer and macros returned to factory, and lighting, polling
+  (8 kHz) and anti-shake (2) read back as the factory values. F1's actuation and
+  rapid trigger were kept, also after a replug: the reset leaves per-key travel
+  settings alone. After an unconfirmed upload, reconnect and upload a saved map
+  or the factory map again, or use this reset.

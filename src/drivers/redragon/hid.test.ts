@@ -638,13 +638,14 @@ test("a K721WRB keymap sent to a W75 is refused before any keymap write", async 
   await client.close();
 });
 
-test("an unconfirmed upload names Fn+Esc only on a model that has that reset", async () => {
+test("an unconfirmed upload names each model's own reset shortcut", async () => {
   const w75 = managedUploadDevice({ identity: W75_PAGES, missingAckAt: 0 });
   const w75Client = new RedragonM484HidClient(w75.asHid());
   const { identity } = await w75Client.readIdentity();
   const image = createM484ManagedKeymap(identity, m484FactoryKeymap(identity)!.base);
   await assert.rejects(w75Client.applyManagedKeymap(image, "replace-both-maps-and-banks"),
-    (error: Error) => /could not be confirmed/.test(error.message) && !/Fn\+Esc/.test(error.message));
+    (error: Error) => /could not be confirmed/.test(error.message) && !/Fn\+Esc/.test(error.message)
+      && /hold Fn\+Space for 3 seconds \(this also resets lighting, polling and anti-shake\)/.test(error.message));
   const k721 = new RedragonM484HidClient(managedUploadDevice({ missingAckAt: 0 }).asHid());
   const { identity: k721Identity } = await k721.readIdentity();
   await assert.rejects(k721.applyManagedKeymap(createM484ManagedKeymap(k721Identity, m484FactoryKeymap(k721Identity)!.base),

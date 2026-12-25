@@ -515,8 +515,10 @@ export class M484Session {
       } catch (error) {
         // Unknown partial state: no blind replay or automatic rollback.
         this.failed = true;
-        const shortcut = this.identification?.model.keymapResetShortcut;
-        throw new Error(`M484 keymap upload could not be confirmed. Reconnect and use a known managed recovery image${shortcut ? ` or ${shortcut}` : ""}.`, { cause: error });
+        const reset = this.identification?.model.keymapReset;
+        const hint = !reset ? "" : ` or ${reset.holdSeconds ? `hold ${reset.shortcut} for ${reset.holdSeconds} seconds` : reset.shortcut}`
+          + (reset.resetsSettings ? " (this also resets lighting, polling and anti-shake)" : "");
+        throw new Error(`M484 keymap upload could not be confirmed. Reconnect and use a known managed recovery image${hint}.`, { cause: error });
       }
     });
   }

@@ -32,9 +32,10 @@ export const M484_MODELS = Object.freeze([Object.freeze({
   /** Deepest reading of a full press on test hardware, if measured. DKS points
    * deeper than this may never fire, although travel limits report more. */
   measuredFullPressMm: null,
-  /** Keyboard shortcut that restores factory typing after a bad upload, if the
-   * model has one. The K721WRB's comes from the upstream recovery text. */
-  keymapResetShortcut: "Fn+Esc",
+  /** Shortcut that restores factory typing after a bad upload, if known:
+   * held for holdSeconds (0: a press), and whether it resets settings too.
+   * The K721WRB's comes from the upstream recovery text. */
+  keymapReset: Object.freeze({ shortcut: "Fn+Esc", holdSeconds: 0, resetsSettings: false } as const) as M484KeymapReset | null,
 } as const), Object.freeze({
   name: "Wraith W75 V1",
   brand: "Wraith",
@@ -57,9 +58,19 @@ export const M484_MODELS = Object.freeze([Object.freeze({
   rotaryActions: Object.freeze([] as const satisfies readonly M484RotaryAction[]),
   // Home, 0 and F1 read 3.2-3.3 mm fully pressed, with keycaps and bare, of the 4.0 mm reported.
   measuredFullPressMm: 3.2,
-  // Esc is not in the W75's protected Fn set; no reset shortcut is known.
-  keymapResetShortcut: null,
+  // From the user manual; tested: restores the keymap, Fn layer, macros,
+  // lighting, polling and anti-shake, and keeps per-key travel settings.
+  keymapReset: Object.freeze({ shortcut: "Fn+Space", holdSeconds: 3, resetsSettings: true } as const) as M484KeymapReset | null,
 } as const)] as const);
+
+/** A keyboard shortcut that restores factory typing. */
+export interface M484KeymapReset {
+  readonly shortcut: string;
+  /** Seconds to hold the shortcut; 0 for a press. */
+  readonly holdSeconds: number;
+  /** Whether it also resets lighting, polling and anti-shake. */
+  readonly resetsSettings: boolean;
+}
 
 export type M484Model = (typeof M484_MODELS)[number];
 

@@ -466,7 +466,8 @@ test("the W75 Fn key cannot be remapped or disabled on the normal layer", () => 
   assert.throws(() => editM484ManagedAssignment(w75Image(), 121, { kind: "disabled" }), /reserved or protected/);
 });
 
-test("only the K721WRB names a keyboard shortcut that resets its keymap", () => {
-  assert.equal(M484_MODELS[0].keymapResetShortcut, "Fn+Esc");
-  assert.equal(M484_MODELS[1].keymapResetShortcut, null);
+test("each model records the keyboard shortcut that restores factory typing", () => {
+  assert.deepEqual(M484_MODELS[0].keymapReset, { shortcut: "Fn+Esc", holdSeconds: 0, resetsSettings: false });
+  // Tested on the W75: also resets lighting, polling and anti-shake, but keeps per-key travel.
+  assert.deepEqual(M484_MODELS[1].keymapReset, { shortcut: "Fn+Space", holdSeconds: 3, resetsSettings: true });
 });
