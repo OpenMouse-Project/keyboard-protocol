@@ -412,3 +412,15 @@ test("recovery removes unsupported RS while preserving verified base and Fn assi
   assert.equal(hasM484ManagedRapidSwitch(pair), true);
   assert.deepEqual(removeM484UnverifiedAssignments(verified), verified);
 });
+
+const w75Identity = { board: "M484", hardwareCode: "22", deviceClass: "KB", makerCode: "ML",
+  product: "GM081XHERGB", firmware: "V1.13.12", build: "Apr  9 2025 14:22:32" };
+
+test("a K721WRB image is refused for a W75 identity", () => {
+  assert.throws(() => parseM484ManagedKeymap(image(), w75Identity));
+});
+
+test("the Fn key cannot be remapped or disabled on the normal layer", () => {
+  assert.throws(() => editM484ManagedAssignment(image(), 121, { kind: "keyboard", usage: 0x04 }), /reserved or protected/);
+  assert.throws(() => editM484ManagedAssignment(image(), 121, { kind: "disabled" }), /reserved or protected/);
+});
