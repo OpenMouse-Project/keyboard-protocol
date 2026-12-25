@@ -515,7 +515,8 @@ export class M484Session {
       } catch (error) {
         // Unknown partial state: no blind replay or automatic rollback.
         this.failed = true;
-        throw new Error("M484 keymap upload could not be confirmed. Reconnect and use a known managed recovery image or Fn+Esc.", { cause: error });
+        const shortcut = this.identification?.model.keymapResetShortcut;
+        throw new Error(`M484 keymap upload could not be confirmed. Reconnect and use a known managed recovery image${shortcut ? ` or ${shortcut}` : ""}.`, { cause: error });
       }
     });
   }

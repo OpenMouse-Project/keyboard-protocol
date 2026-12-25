@@ -418,7 +418,7 @@ const w75Identity = { board: "M484", hardwareCode: "22", deviceClass: "KB", make
   product: "GM081XHERGB", firmware: "V1.13.12", build: "Apr  9 2025 14:22:32" };
 
 test("a K721WRB image is refused for a W75 identity", () => {
-  assert.throws(() => parseM484ManagedKeymap(image(), w75Identity));
+  assert.throws(() => parseM484ManagedKeymap(image(), w75Identity), /different M484 identity/);
 });
 
 test("the Fn key cannot be remapped or disabled on the normal layer", () => {
@@ -459,4 +459,14 @@ test("a whole W75 image encodes as 110 reports", () => {
 test("the W75 records the full press measured on hardware; the K721WRB has none", () => {
   assert.equal(M484_MODELS[1].measuredFullPressMm, 3.2);
   assert.equal(M484_MODELS[0].measuredFullPressMm, null);
+});
+
+test("the W75 Fn key cannot be remapped or disabled on the normal layer", () => {
+  assert.throws(() => editM484ManagedAssignment(w75Image(), 121, { kind: "keyboard", usage: 0x04 }), /reserved or protected/);
+  assert.throws(() => editM484ManagedAssignment(w75Image(), 121, { kind: "disabled" }), /reserved or protected/);
+});
+
+test("only the K721WRB names a keyboard shortcut that resets its keymap", () => {
+  assert.equal(M484_MODELS[0].keymapResetShortcut, "Fn+Esc");
+  assert.equal(M484_MODELS[1].keymapResetShortcut, null);
 });

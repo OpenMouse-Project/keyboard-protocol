@@ -603,6 +603,8 @@ test("a W75 on another firmware build is recognised but stays read-only", async 
   await assert.rejects(session.updateKeySettings(2, { actuationSteps: 6 }), /verified firmware/);
   await assert.rejects(session.setPollingRate(1000), /not been verified/);
   await assert.rejects(session.updateLighting({ brightness: 1 }), /verified firmware/);
+  const k721Image = createM484ManagedKeymap(k721Identity, m484FactoryKeymap(k721Identity)!.base);
+  await assert.rejects(session.applyManagedKeymap(k721Image, "replace-both-maps-and-banks"), /exact reference firmware/);
 });
 
 test("another 0416:7372 product with dotted firmware is still unsupported", async () => {

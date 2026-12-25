@@ -144,3 +144,7 @@ Notes from the trials:
   early; not explained). The catalog records `measuredFullPressMm: 3.2`.
 - **Snap Tap.** The vendor app also sends two Snap Tap reports (`24`) to this
   product; OpenMouse does not, and Snap Tap is not offered.
+- **Recovery.** No keyboard shortcut is known to restore factory typing on this
+  model (Esc is not in its Fn mask), so no reset shortcut is suggested. After an
+  unconfirmed upload, reconnect and upload a saved map or the factory map again,
+  or use the Wraith app.
