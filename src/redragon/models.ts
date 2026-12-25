@@ -1,7 +1,7 @@
 import { m484LightingEffectControls } from "./configuration.ts";
 import type { M484LightingPatch } from "./writes.ts";
 import type { M484Identity } from "./identity.ts";
-import { REDRAGON_K721WRB_LAYOUT } from "./layout.ts";
+import { K721WRB_ROTARY_ACTIONS, REDRAGON_K721WRB_LAYOUT, type M484RotaryAction } from "./layout.ts";
 import { WRAITH_W75_LAYOUT } from "./layout-wraith-w75.ts";
 
 /** A feature verified on a model's catalogued build. A backup holds per-key
@@ -28,6 +28,7 @@ export const M484_MODELS = Object.freeze([Object.freeze({
   capabilities: Object.freeze(["keySettings", "lighting", "pollingRate", "antiShake",
     "travel", "rawHall", "calibration", "restore", "keymap"] as const satisfies readonly M484Capability[]),
   layout: REDRAGON_K721WRB_LAYOUT,
+  rotaryActions: K721WRB_ROTARY_ACTIONS,
 } as const), Object.freeze({
   name: "Wraith W75 V1",
   brand: "Wraith",
@@ -46,6 +47,8 @@ export const M484_MODELS = Object.freeze([Object.freeze({
   verifiedLightingEffects: Object.freeze([0, 1, 2, 3, 4, 6, 7, 8, 9, 11, 12, 14, 15, 16] as const),
   capabilities: Object.freeze(["keySettings", "lighting", "pollingRate", "antiShake", "travel", "rawHall", "restore"] as const satisfies readonly M484Capability[]),
   layout: WRAITH_W75_LAYOUT,
+  // The knob is a fixed volume control: no keymap records.
+  rotaryActions: Object.freeze([] as const satisfies readonly M484RotaryAction[]),
 } as const)] as const);
 
 export type M484Model = (typeof M484_MODELS)[number];

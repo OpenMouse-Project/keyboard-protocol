@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { REDRAGON_K721WRB_LAYOUT } from "./layout.ts";
+import { WRAITH_W75_LAYOUT } from "./layout-wraith-w75.ts";
+import { M484_MODELS } from "./models.ts";
 import {
   encodeM484KeymapPage, encodeM484OrdinaryBinding, m484FactoryKeymap, m484KeymapBinding,
   M484_KEYMAP_PLANE_SIZE, withM484KeymapBinding,
+  K721WRB_ROTARY_ACTIONS, M484_KEYMAP_PAGE_COUNT, m484FactoryBase, m484KeymapSlots,
 } from "./keymap-pages.ts";
 
 const identity = {
@@ -61,4 +64,38 @@ test("explicit disabled base binding is allowed without accepting sparse vendor 
   assert.throws(() => encodeM484KeymapPage("base", 3, factory.base, [46]), /disabled/);
   const bad = withM484KeymapBinding(disabled, 121, new Uint8Array(4));
   assert.throws(() => encodeM484KeymapPage("base", 8, bad, [46, 121]), /disabled/);
+});
+
+test("the K721WRB factory base is unchanged when built from its catalog geometry", () => {
+  const k721 = M484_MODELS[0];
+  assert.deepEqual(m484FactoryBase(k721), factory.base);
+  assert.deepEqual(k721.rotaryActions, K721WRB_ROTARY_ACTIONS);
+});
+
+test("the W75 factory base has Delete at slot 15, the Fn record at 121 and nothing in 16-21", () => {
+  const base = m484FactoryBase(M484_MODELS[1]);
+  assert.deepEqual([...m484KeymapBinding(base, 15)], [0, 0x4c, 0, 0]);
+  assert.deepEqual([...m484KeymapBinding(base, 121)], [1, 0, 0, 0]);
+  for (let slot = 16; slot <= 21; slot++) assert.deepEqual([...m484KeymapBinding(base, slot)], [0, 0, 0, 0]);
+  for (const key of WRAITH_W75_LAYOUT.keys) if (key.factoryUsage !== null) assert.equal(base[key.index * 4 + 1], key.factoryUsage);
+});
+
+test("W75 keymap slots: Delete is editable, knob slots and Fn are not", () => {
+  const { editable, physical, populatedBase } = m484KeymapSlots(M484_MODELS[1]);
+  assert.ok(editable.has(15));
+  assert.ok(!editable.has(121));
+  for (let slot = 16; slot <= 21; slot++) {
+    assert.ok(!editable.has(slot));
+    assert.ok(!populatedBase.includes(slot));
+  }
+  assert.equal(physical.get(81), 0x4e);
+});
+
+test("a W75 factory plane encodes every page with W75 geometry", () => {
+  const base = m484FactoryBase(M484_MODELS[1]);
+  for (let page = 0; page < M484_KEYMAP_PAGE_COUNT; page++) {
+    assert.doesNotThrow(() => encodeM484KeymapPage("base", page, base, [], M484_MODELS[1]));
+  }
+  // Slots 14-27 are on page 1; the K721WRB default geometry expects its knob records there.
+  assert.throws(() => encodeM484KeymapPage("base", 1, base), /Missing explicit M484 base binding/);
 });

@@ -16,6 +16,25 @@ export interface M484PhysicalKey {
 /** Physical layout of one M484 model, in that model's own view box. */
 export type M484Layout = Readonly<{ width: number; height: number; keys: readonly Readonly<M484PhysicalKey>[] }>;
 
+/** One knob action record the vendor compiler places in a keymap slot. */
+export type M484RotaryAction = Readonly<{
+  index: number;
+  mode: "media" | "lighting";
+  action: "press" | "counterclockwise" | "clockwise";
+  tag: number;
+  code: number;
+}>;
+
+/** The six compiler-provided actions in sparse slots following the knob geometry. */
+export const K721WRB_ROTARY_ACTIONS = [
+  { index: 16, mode: "media", action: "press", tag: 0x07, code: 0x12 },
+  { index: 17, mode: "media", action: "counterclockwise", tag: 0x07, code: 0x11 },
+  { index: 18, mode: "media", action: "clockwise", tag: 0x07, code: 0x10 },
+  { index: 19, mode: "lighting", action: "press", tag: 0x02, code: 0x02 },
+  { index: 20, mode: "lighting", action: "counterclockwise", tag: 0x03, code: 0x01 },
+  { index: 21, mode: "lighting", action: "clockwise", tag: 0x03, code: 0x00 },
+] as const satisfies readonly M484RotaryAction[];
+
 /** Knob geometry placeholder plus the six entries reserved by both vendor compilers. */
 export const REDRAGON_K721WRB_ROTARY_SLOTS: readonly number[] = Object.freeze([15, 16, 17, 18, 19, 20, 21]);
 
