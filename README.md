@@ -78,9 +78,9 @@ exercised on hardware. See [the ATK ledger](docs/atk-support.md).
 
 ### Attack Shark
 
-R82 HE: per-key actuation and release point. X68 HE: recognized only, no
-settings yet. K85: keymap, actuation, release
-point, rapid trigger, lighting, macros and calibration.
+R82 HE and X68 HE: per-key actuation and release point on firmware 3.00 and
+newer. K85: keymap, actuation, release point, rapid trigger, lighting, macros
+and calibration.
 See [the Attack Shark ledger](docs/attackshark-support.md).
 
 ### AULA

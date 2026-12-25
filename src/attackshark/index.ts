@@ -46,8 +46,19 @@ export interface AttackSharkKeymapEntry {
 /** @deprecated Use AttackSharkKeymapEntry. */
 export type Ry5088KeymapEntry = AttackSharkKeymapEntry;
 
+export interface AttackSharkSlotChange {
+  slot: number;
+  count: number;
+}
+
 export interface Ry5088DeviceInfo {
   deviceId: number;
+  firmwareVersion: number | null;
+}
+
+export interface Ry5088CountRange {
+  minCount: number;
+  maxCount: number;
 }
 
 function ry5088Checksum(frame: Uint8Array): void {
@@ -71,10 +82,10 @@ export function ry5088BuildGetProfile(): Uint8Array<ArrayBuffer> {
 /** Decode the gen2 GET_PROFILE reply, rejecting profiles outside the R82 HE's four slots. */
 export function ry5088DecodeProfile(frame: Uint8Array): number {
   if (frame.length < 8 || frame[0] !== 0x84 || (frame.subarray(0, 8).reduce((sum, byte) => sum + byte, 0) & 0xff) !== 0xff) {
-    throw new Error("The Attack Shark R82 HE returned an invalid profile reply.");
+    throw new Error("The Attack Shark keyboard returned an invalid profile reply.");
   }
   const profile = frame[1] ?? 0xff;
-  if (profile >= RY5088_R82_HE_PROFILE_COUNT) throw new Error(`The R82 HE returned an unsupported profile (${profile}).`);
+  if (profile >= RY5088_R82_HE_PROFILE_COUNT) throw new Error(`The Attack Shark keyboard returned an unsupported profile (${profile}).`);
   return profile;
 }
 
@@ -82,7 +93,7 @@ export function ry5088DecodeProfile(frame: Uint8Array): number {
 export function ry5088BuildKeymapReadPage(profile: number, page: number, osLayer = 0): Uint8Array<ArrayBuffer> {
   if (!Number.isInteger(profile) || profile < 0 || profile >= ATTACK_SHARK_R82_HE_PROFILE_COUNT) throw new RangeError("Attack Shark R82 HE profile must be 0–3.");
   if (!Number.isInteger(page) || page < 0 || page >= RY5088_KEYMAP_PAGE_COUNT) throw new RangeError("Attack Shark R82 HE keymap page must be 0–7.");
-  if (!Number.isInteger(osLayer) || osLayer < 0 || osLayer > 3) throw new RangeError("Attack Shark R82 HE OS layer must be 0–3.");
+  if (!Number.isInteger(osLayer) || osLayer < 0 || osLayer > 3) throw new RangeError("Attack Shark OS layer must be 0-3.");
   const frame = new Uint8Array(RY5088_FEATURE_REPORT_SIZE);
   frame[0] = 0x8a;
   frame[1] = profile;
@@ -95,7 +106,7 @@ export function ry5088BuildKeymapReadPage(profile: number, page: number, osLayer
 
 /** Decode one raw 64-byte gen2 keymap page into 16 four-byte slot entries. */
 export function ry5088DecodeKeymapReadPage(frame: Uint8Array): AttackSharkKeymapEntry[] {
-  if (frame.length < RY5088_FEATURE_REPORT_SIZE) throw new Error("The Attack Shark R82 HE returned a short keymap page.");
+  if (frame.length < RY5088_FEATURE_REPORT_SIZE) throw new Error("The Attack Shark keyboard returned a short keymap page.");
   return Array.from({ length: RY5088_KEYMAP_ENTRIES_PER_PAGE }, (_, index) => {
     const offset = index * 4;
     return {
@@ -122,7 +133,7 @@ export function ry5088BuildMagneticReadPage(subop: number, page: number): Uint8A
 
 /** Decode a raw 64-byte magnetic read page into 32 little-endian u16 values. */
 export function ry5088DecodeMagneticReadPage(frame: Uint8Array): number[] {
-  if (frame.length < RY5088_FEATURE_REPORT_SIZE) throw new Error("The Attack Shark R82 HE returned a short magnetic page.");
+  if (frame.length < RY5088_FEATURE_REPORT_SIZE) throw new Error("The Attack Shark keyboard returned a short magnetic page.");
   return Array.from({ length: RY5088_MAGNETIC_VALUES_PER_READ_PAGE }, (_, index) => {
     const offset = index * 2;
     return (frame[offset] ?? 0) | ((frame[offset + 1] ?? 0) << 8);
@@ -152,15 +163,16 @@ export function ry5088BuildMagneticWritePage(
   page: number,
   values: readonly number[],
   commit = false,
+  range: Ry5088CountRange = { minCount: RY5088_MAGNETIC_MIN_COUNT, maxCount: RY5088_MAGNETIC_MAX_COUNT },
 ): Uint8Array<ArrayBuffer> {
   assertMagneticSubop(subop);
   if (!Number.isInteger(page) || page < 0 || page >= RY5088_MAGNETIC_WRITE_PAGE_COUNT) throw new RangeError("Attack Shark R82 HE magnetic write page must be 0–4.");
   if (values.length !== RY5088_MAGNETIC_SLOT_COUNT) throw new RangeError("Attack Shark R82 HE magnetic columns must contain exactly 128 values.");
   for (let index = 0; index < RY5088_MAGNETIC_SLOT_COUNT; index += 1) {
     const value = values[index];
-    // Zero is the firmware's observed value for unused keymap slots; configured keys use 20–660.
-    if (!Number.isInteger(value) || (value !== 0 && (value! < RY5088_MAGNETIC_MIN_COUNT || value! > RY5088_MAGNETIC_MAX_COUNT))) {
-      throw new RangeError("R82 HE magnetic values must be zero for unused slots or 0.100–3.300 mm in 0.005 mm steps.");
+    // Zero is the firmware's observed value for unused keymap slots; configured keys use the given range.
+    if (!Number.isInteger(value) || (value !== 0 && (value! < range.minCount || value! > range.maxCount))) {
+      throw new RangeError(`Attack Shark magnetic values must be zero for unused slots or ${range.minCount}-${range.maxCount} counts.`);
     }
   }
   const frame = new Uint8Array(RY5088_FEATURE_REPORT_SIZE);
@@ -189,11 +201,17 @@ export function ry5088BuildGetInfo(): Uint8Array<ArrayBuffer> {
   return frame;
 }
 
-/** Decode the R82 HE identity response; unknown device IDs stay unknown. */
+/** Decode the GET_INFOR identity response; unknown device IDs stay unknown. */
 export function ry5088DecodeDeviceInfo(frame: Uint8Array): Ry5088DeviceInfo {
-  if (frame.length < 8 || frame[0] !== 0x8f) throw new Error("The Attack Shark R82 HE returned an invalid identity reply.");
+  if (frame.length < 8 || frame[0] !== 0x8f) throw new Error("The Attack Shark keyboard returned an invalid identity reply.");
   return {
     deviceId: (frame[1] ?? 0) | ((frame[2] ?? 0) << 8),
+    firmwareVersion: frame.length < 9 ? null : (frame[7]! | (frame[8]! << 8)) || null,
   };
+}
+
+export function ry5088CountsPerMm(version: number): number {
+  if (version < 0x0300) return 10;
+  return version < 0x0500 ? 100 : 200;
 }
 

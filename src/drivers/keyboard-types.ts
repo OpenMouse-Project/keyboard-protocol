@@ -300,6 +300,7 @@ export interface KeyboardStatus {
   glorious?: { model: GloriousModel } | null;
   /** VIA/QMK board identity; keymap, macros and lighting are read on demand. */
   via?: ViaStatus | null;
+  attackshark?: { model: "r82he" | "x68he"; countsPerMm: number; minCount: number; maxCount: number } | null;
   /** AULA Bytech V3 / Wireless8K magnetic keyboard state (HERO 68 XS). */
   aula?: AulaKeyboardState | null;
   /** AULA F99 Pro status from its 2.4 GHz receiver. */
