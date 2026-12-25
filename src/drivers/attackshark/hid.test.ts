@@ -242,7 +242,7 @@ test("batched changes keep every other slot as read and commit only on the last 
 
 test("a late reply before a batched write stops it with nothing written", async () => {
   for (const write of ["writeActuationSlots", "writeReleaseSlots"] as const) {
-    for (let lateAt = 2; lateAt <= 11; lateAt += 1) {
+    for (let lateAt = 3; lateAt <= 12; lateAt += 1) {
       const { fake, client } = connect(2902, 0x0314);
       fake.actuation = Array.from({ length: 128 }, (_, slot) => 100 + slot);
       fake.release = Array.from({ length: 128 }, (_, slot) => 100 + slot);
@@ -320,7 +320,19 @@ test("bad batches are refused before any frame is sent", async () => {
     await assert.rejects(client.writeActuationSlots(changes), message);
     await assert.rejects(client.writeReleaseSlots(changes), message);
   }
-  assert.equal(fake.sent.length, 0);
+  assert.ok(fake.sent.every((frame) => frame[0] === 0x8f));
+});
+
+test("slot writes check travel limits against the firmware reported before each write", async () => {
+  const { fake, client } = connect(2902, 0x0500);
+  await client.readStatus();
+  fake.firmwareVersion = 0x0314;
+  const changes = [{ slot: 8, count: 200 }, { slot: 9, count: 600 }];
+  await assert.rejects(client.writeActuationSlot(9, 600), /0\.1 to 3\.3 mm/);
+  await assert.rejects(client.writeReleaseSlot(9, 600), /0\.1 to 3\.3 mm/);
+  await assert.rejects(client.writeActuationSlots(changes), /0\.1 to 3\.3 mm/);
+  await assert.rejects(client.writeReleaseSlots(changes), /0\.1 to 3\.3 mm/);
+  assert.equal(fake.framesOf(0x65).length, 0);
 });
 
 test("actuation columns read and write through 0xE5/0x65 with a final commit", async () => {

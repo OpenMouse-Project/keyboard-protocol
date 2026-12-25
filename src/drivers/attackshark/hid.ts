@@ -215,12 +215,17 @@ export class AttackSharkR82HEKeyboardHidClient {
       throw new RangeError("Each Attack Shark key slot can only be changed once per write.");
     }
     return this.serialized(async () => {
+      await this.readStatusInternal();
       const settings = await this.requireSettings();
       if (snapshot.some(({ count }) => !isCountInRange(count, settings))) {
         throw new RangeError(`${this.model?.name} travel must be ${travelRange(settings)}.`);
       }
       if (snapshot.length === 1) return this.writeMagneticSlot(subop, snapshot[0]!);
       const values = await this.readSettledColumn(subop);
+      const refreshed = await this.requireSettings();
+      if (snapshot.some(({ count }) => !isCountInRange(count, refreshed))) {
+        throw new RangeError(`${this.model?.name} travel must be ${travelRange(refreshed)}.`);
+      }
       for (const { slot, count } of snapshot) values[slot] = count;
       return this.writeMagneticColumn(subop, values, ANY_COUNT);
     });
