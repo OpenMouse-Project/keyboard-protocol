@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { removeM484UnverifiedAssignments, validateM484ManagedInstallation, createM484ManagedKeymap, encodeM484ManagedKeymap, parseM484ManagedKeymap, editM484ManagedAssignment, readM484ManagedSpecial, validateM484ManagedTravel, addM484ManagedRapidSwitch, readM484ManagedRapidSwitch, removeM484ManagedRapidSwitch, hasM484ManagedRapidSwitch, editM484ManagedFn, validateM484ManagedFn, inspectM484ManagedBinding } from "./managed-keymap.ts";
-import { encodeM484OrdinaryBinding, m484FactoryKeymap, withM484KeymapBinding } from "./keymap-pages.ts";
+import { encodeM484OrdinaryBinding, m484FactoryBase, m484FactoryKeymap, withM484KeymapBinding } from "./keymap-pages.ts";
+import { M484_MODELS } from "./models.ts";
 import { encodeM484ManagedMacro, decodeM484ManagedMacro } from "./managed-macro.ts";
 import { uploadM484ManagedReports } from "./managed-upload.ts";
 import type { M484ReportTransport } from "./session.ts";
@@ -423,4 +424,39 @@ test("a K721WRB image is refused for a W75 identity", () => {
 test("the Fn key cannot be remapped or disabled on the normal layer", () => {
   assert.throws(() => editM484ManagedAssignment(image(), 121, { kind: "keyboard", usage: 0x04 }), /reserved or protected/);
   assert.throws(() => editM484ManagedAssignment(image(), 121, { kind: "disabled" }), /reserved or protected/);
+});
+
+const W75_FN_MASK = [2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 33, 34, 36, 37, 58, 68, 69, 101, 102, 111, 116, 121, 123, 124, 125];
+const w75Image = () => createM484ManagedKeymap(w75Identity, m484FactoryKeymap(w75Identity)!.base);
+
+test("the W75 factory keymap is built from its own layout", () => {
+  assert.deepEqual(m484FactoryKeymap(w75Identity)!.base, m484FactoryBase(M484_MODELS[1]));
+});
+
+test("W75 Delete at slot 15 can be remapped, and knob slots cannot", () => {
+  const next = editM484ManagedAssignment(w75Image(), 15, { kind: "keyboard", usage: 0x46 });
+  assert.deepEqual(next.base.slice(60, 64), [0, 0x46, 0, 0]);
+  assert.throws(() => editM484ManagedAssignment(w75Image(), 17, { kind: "keyboard", usage: 0x04 }), /reserved or protected/);
+});
+
+test("a W75 image with a record in a knob slot is refused", () => {
+  const image = w75Image();
+  const base = [...image.base];
+  base.splice(16 * 4, 4, 0x07, 0x12, 0, 0);
+  assert.throws(() => parseM484ManagedKeymap({ ...image, base }, w75Identity), /reserved/);
+});
+
+test("protected W75 Fn positions are refused", () => {
+  for (const index of [15, 37]) {
+    assert.throws(() => editM484ManagedFn(w75Image(), index, { kind: "keyboard", usage: 0x04 }, W75_FN_MASK), /protected/);
+  }
+});
+
+test("a whole W75 image encodes as 110 reports", () => {
+  assert.equal(encodeM484ManagedKeymap(w75Image(), w75Identity).length, 110);
+});
+
+test("the W75 records the full press measured on hardware; the K721WRB has none", () => {
+  assert.equal(M484_MODELS[1].measuredFullPressMm, 3.2);
+  assert.equal(M484_MODELS[0].measuredFullPressMm, null);
 });

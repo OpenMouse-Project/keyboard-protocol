@@ -22,11 +22,11 @@ catalog entry.
 | Live travel, raw Hall telemetry | Yes, verified | – |
 | Settings backup and restore | Yes | Yes, verified |
 | Calibration | – | Not offered yet: calibration coefficients cannot be read back, so a trial cannot be undone |
-| Keymaps, macros, advanced keys | – | Not offered yet: the keymap code is specific to the K721WRB layout. Planned |
+| Keymaps (normal and Fn layer), macros, DKS, MT, TGL | – (the keyboard cannot send its keymap back) | Yes, verified: whole-map upload |
 | Per-key RGB | – | Not implemented yet. Planned |
 
 Each "verified" entry passed a trial on the owner's keyboard; see
-[Write trials](#write-trials).
+[Write trials](#write-trials) and [Keymap trials](#keymap-trials).
 
 ## Identity
 
@@ -60,7 +60,9 @@ offset matters only for future work.
 The volume knob is a fixed control: press is mute, rotation is volume up and
 down. The vendor app has no setting for it and its layout gives it no matrix
 slot, so the W75 layout has no knob entry and no rotary actions. The K721WRB's
-rotary slots (15–21) must not be written on the W75: slot 15 is Delete.
+rotary slots (15–21) must not be written on the W75: slot 15 is Delete. Keymap
+uploads leave slots 16–21 empty, and the knob kept working after every keymap
+trial below.
 
 ## First read on hardware
 
@@ -102,3 +104,43 @@ below ended with the keyboard exactly as found.
 
 Turning rapid trigger off keeps the key's rapid thresholds (as on the K721WRB);
 they have no effect while it is off.
+
+## Keymap trials
+
+The keyboard cannot send its keymap back (neither can the vendor app, which
+keeps the last map on the computer), so OpenMouse keeps a host-managed image and
+every upload replaces all of it: 20 keymap pages (`18`, bank 0 normal, bank 2
+Fn), 50 macro pages (`19`) and 40 advanced-key records (`22`). The W75
+acknowledges each of the 110 reports. The evidence below is the owner's key
+presses, each checked again after an unplug and replug; every upload also
+confirmed that polling, lighting, anti-shake and key settings were unchanged.
+
+| Upload | Result |
+| --- | --- |
+| Factory map | Every key typed its own label; Fn shortcuts, Caps Lock and the knob worked |
+| Normal-layer remaps | Delete (slot 15) gave Print Screen, Page Down gave Delete, a disabled Caps Lock gave nothing |
+| Fn remap | Fn+J typed `z`, J alone `j` |
+| Macros | Page Up typed `hi`, Fn+M typed `w75` |
+| MT, TGL | Right Ctrl: tap typed `t`, hold acted as Shift. Right Alt toggled Shift on and off |
+| DKS | On 0 and on Home, points at 1.0 and 3.0 mm typed `1` near 1 mm and added `2` near the bottom |
+
+Notes from the trials:
+
+- **Factory map.** The vendor app builds its default map from the same key
+  layout as this driver; its normal layer matches `m484FactoryKeymap` byte for
+  byte, with no knob, media or lighting records. It writes its Fn layer as a copy
+  of the normal layer, while this driver writes empty Fn records (as on the
+  K721WRB): the firmware's own Fn shortcuts keep working, and Fn plus an
+  unassigned key gives no output.
+- **Fn shortcuts.** The Fn mask protects 28 positions (F1–F12, Delete, `-`, `=`,
+  Backspace, Home, `\`, A, S, right Shift, Up, left Win, Space, Fn and the three
+  lower arrows); the firmware keeps those shortcuts and the editor refuses them.
+  Keys with an Fn-layer assignment light up white while Fn is held: firmware
+  behaviour.
+- **Full press depth.** The keyboard reports 40 steps of 0.1 mm, but a full press
+  of Home, 0 and F1 read 3.2–3.3 mm, with aftermarket keycaps and with bare
+  switches alike. DKS points deeper than that may never fire: with points at 1.5
+  and 3.6 mm on Home, the deep action never fired (the first one also felt
+  early; not explained). The catalog records `measuredFullPressMm: 3.2`.
+- **Snap Tap.** The vendor app also sends two Snap Tap reports (`24`) to this
+  product; OpenMouse does not, and Snap Tap is not offered.
