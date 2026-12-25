@@ -85,8 +85,10 @@ The live `0x8060` setter answered `invalid argument` while the onboard profile
 was active, so the driver checks the `0x8100` mode first: for an active format-5
 profile in Onboard mode it applies report-rate changes through the profile's
 report-rate byte, rewrites and reselects the sector, and verifies the live
-`0x8060` getter. A failed profile write restores the previous sector while the
-connection remains open, and closing cancels before any rewrite or reselect.
+`0x8060` getter. A failed profile write attempts to restore the previous sector
+while the connection remains open, though that restore is not read back and can
+fail. Closing prevents later steps, but cannot undo a rewrite that was already
+committed.
 Verified writes: polling 1000 -> 500 -> 1000 Hz applied, read
 back, and retained across a keyboard sleep/wake; brightness 0, 25, 50 and 100
 applied and read back (values 55, 60, 75 and 80 read back as 50 rather than
@@ -231,7 +233,7 @@ cannot claim a Logitech mouse or headset, which speak the same transport.
 | Legacy LED zones | `0x8070` | info, zone info, effect info, set zone effect, get zone effect | Enumerates per-zone ordinals; reads the active RAM effect, applies a fixed color or a caller-supplied ten-byte *raw* effect for any advertised zone-local effect ID, and verifies the ordinal and all ten RAM parameter bytes when fn 14 is advertised. No EEPROM writes or undocumented effect-specific parameter encoding. |
 | Key remapping | `0x1B04` | count, info, reporting, set-reporting | Reads controls, their groups and legal targets, and remaps a control with device read-back. |
 | Game Mode | `0x4523`, `0x1B10` | state and disabled-key bitmap, control count and pages | G915 X TKL and PRO X TKL. `0x4523` fn 1 bit 0 reports the physical button state. Fn 0 replaces the whole 16-byte bitmap, with an LSB-first bit per `0x1B10` index. Fn 1 of `0x1B10` returns eight big-endian control IDs per page. The driver preserves the five factory blocks and the keyboard acknowledges each write. The firmware does not return the current bitmap. |
-| Onboard memory | `0x8101`, `0x8100` | capabilities, slot selection, user directory and profile files; legacy sector read/write/select | G915 X TKL over LIGHTSPEED uses `0x8101`. PRO X TKL uses the legacy `0x8100` format-5 profile: the driver reads its single 255-byte sector, writes a verified copy, restores the previous sector if the write fails while still connected, and reselects it; the profile carries the 12 F-key assignments and the report rate. G915 X editing covers name, key and logo lighting in active and idle states, timers, base-layer shortcuts and optional Game Mode blocks. Native Ripple is available on active keys. |
+| Onboard memory | `0x8101`, `0x8100` | capabilities, slot selection, user directory and profile files; legacy sector read/write/select | G915 X TKL over LIGHTSPEED uses `0x8101`. PRO X TKL uses the legacy `0x8100` format-5 profile: the driver reads its single 255-byte sector, writes a verified copy, attempts to restore the previous sector if the write fails while still connected, and reselects it; the profile carries the 12 F-key assignments and the report rate. G915 X editing covers name, key and logo lighting in active and idle states, timers, base-layer shortcuts and optional Game Mode blocks. Native Ripple is available on active keys. |
 | Onboard lighting storage | `0x8071`, `0x00D0` | animation metadata, RGB frame upload | Stores user-generated key colors or timed lighting frames in either of the two animation slots. A profile can reference a stored animation. |
 
 For `0x8101`, fn 8 loads a sector and fn 12 reads sixteen buffer bytes at a

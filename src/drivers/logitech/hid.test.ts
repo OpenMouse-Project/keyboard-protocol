@@ -711,6 +711,18 @@ test("legacy profile writes snapshot caller bytes before the queued write starts
   await client.close();
 });
 
+test("legacy profile writes snapshot Buffer caller bytes before the queued write starts", async () => {
+  const device = new FakeLegacyProfileKeyboard();
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  const target = Buffer.from(legacyProfileWithCrc(new Uint8Array(255).fill(0x11)));
+  const expected = Uint8Array.from(target);
+  const pending = client.writeLegacyOnboardProfile(1, target);
+  target.fill(0x22);
+  await pending;
+  assert.deepEqual(device.legacyProfileSector, expected);
+  await client.close();
+});
+
 test("legacy profile validation and incomplete sector reads reject before writes", async () => {
   const device = new FakeLegacyProfileKeyboard();
   const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);

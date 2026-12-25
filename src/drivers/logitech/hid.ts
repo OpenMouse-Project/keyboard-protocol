@@ -1955,7 +1955,7 @@ export class LogitechKeyboardHidClient {
 
   /** Write one `0x8100` profile sector and verify it reads back byte-for-byte. */
   writeLegacyOnboardProfile(sector: number, sourceBytes: Uint8Array): Promise<void> {
-    const bytes = sourceBytes.slice();
+    const bytes = Uint8Array.from(sourceBytes);
     return this.serialized(() => this.writeLegacyOnboardProfileUnlocked(sector, bytes));
   }
 
