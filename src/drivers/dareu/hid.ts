@@ -1,3 +1,4 @@
+import type { KeyboardStatus } from "../keyboard-types.ts";
 import {
   DAREU_CMD_CLASS,
   DAREU_DATA_INDEX,
@@ -46,8 +47,9 @@ export interface DareuIdentity {
  *
  * Safety invariants:
  * - Never guesses an active profile when GET active profile fails; writes are refused until verified.
+ * - Clears verified active profile on close() and before profile switches.
  * - Never switches a 2.4 GHz dongle (`0x0042`) back to target `0x00`; dongle traffic always uses `0x10`.
- * - Preserves existing macro bytes and attempts rollback if a save fails after deleting the old slot.
+ * - Serializes macro multi-step sequences and backs up raw flash bytes before DELETE so rollback is lossless.
  */
 export class DareuKeyboardHidClient {
   readonly family = "dareu" as const;
@@ -59,6 +61,7 @@ export class DareuKeyboardHidClient {
   private identityConfirmed = false;
   private lastWorkspace: DareuWorkspace | null = null;
   private txChain: Promise<unknown> = Promise.resolve();
+  private macroOpChain: Promise<unknown> = Promise.resolve();
   private closed = false;
 
   constructor(device: HIDDevice) {
@@ -84,6 +87,7 @@ export class DareuKeyboardHidClient {
 
   async close(): Promise<void> {
     this.closed = true;
+    this.activeProfileId = null;
     if (this.device.opened) await this.device.close();
   }
 
@@ -92,6 +96,18 @@ export class DareuKeyboardHidClient {
       throw new Error("Dareu active profile could not be verified; refusing to access profile settings.");
     }
     return this.activeProfileId;
+  }
+
+  private withMacroLock<T>(op: () => Promise<T>): Promise<T> {
+    const next = this.macroOpChain.then(op, op);
+    this.macroOpChain = next.catch(() => undefined);
+    return next;
+  }
+
+  private markMacrosStale(): void {
+    if (this.lastWorkspace) {
+      this.lastWorkspace = { ...this.lastWorkspace, macrosStale: true };
+    }
   }
 
   private transact(
@@ -169,6 +185,48 @@ export class DareuKeyboardHidClient {
     };
   }
 
+  async readStatus(): Promise<KeyboardStatus> {
+    const identity = await this.readIdentity();
+    const ws = await this.readWorkspace();
+    const bat = ws.battery;
+    const batteryPercent = bat
+      ? Math.max(0, Math.min(100, Math.round(bat.maxLevel > 0 ? (bat.level / bat.maxLevel) * 100 : bat.level)))
+      : null;
+    const batteryState: KeyboardStatus["batteryState"] = !bat
+      ? "Unknown"
+      : bat.status === 2
+        ? "Charging"
+        : bat.status === 3
+          ? "Full"
+          : "Discharging";
+    const mainRegion = ws.regions.find((r) => r.regionId === 1) ?? null;
+    return {
+      brand: "Dareu",
+      name: identity.name,
+      ui: {
+        family: "dareu",
+        settingsReady: true,
+        defaultDisplayName: identity.name,
+      },
+      connectionType: this.isDongle ? "Wireless" : "Wired",
+      connectionDetail: this.isDongle ? "2.4 GHz receiver · 0x000C" : "USB · 0x000C feature reports",
+      firmware: identity.firmwareVersion ? [identity.firmwareVersion] : [],
+      firmwareVersion: identity.firmwareVersion,
+      layout: "75% (83-key)",
+      serial: identity.serial,
+      activeProfile: ws.profileId,
+      profileCount: 3,
+      profileNames: ["Profile 1", "Profile 2", "Profile 3"],
+      batteryPercent,
+      batteryState,
+      brightness: mainRegion
+        ? { value: Math.round((mainRegion.brightness / 255) * 100), min: 0, max: 100 }
+        : null,
+      lightingEffects: DAREU_LIGHT_EFFECTS.map(({ id, name }) => ({ id: String(id), label: name })),
+      lightingEffect: mainRegion ? String(mainRegion.effect) : null,
+    };
+  }
+
   private async readActiveProfile(): Promise<number> {
     this.activeProfileId = null;
     const profRaw = await this.transact(0, DAREU_CMD_CLASS.PROFILE, DAREU_PROFILE_CMD.ACTIVE | DAREU_GET_CMD);
@@ -207,8 +265,8 @@ export class DareuKeyboardHidClient {
   }
 
   async setActiveProfile(profileId: number): Promise<DareuWorkspace> {
+    this.activeProfileId = null;
     await this.transact(0, DAREU_CMD_CLASS.PROFILE, DAREU_PROFILE_CMD.ACTIVE | DAREU_SET_CMD, profileId);
-    this.activeProfileId = profileId;
     await wait(this.isDongle ? 600 : 150);
     if (this.lastWorkspace) {
       this.lastWorkspace = { ...this.lastWorkspace, keymapLayer0: {}, keymapLayer1: {} };
@@ -225,8 +283,8 @@ export class DareuKeyboardHidClient {
     return this.readWorkspace();
   }
 
-  async readRegion(regionId: number): Promise<DareuLedRegionState> {
-    const profileId = this.requireActiveProfile();
+  async readRegion(regionId: number, explicitProfileId?: number): Promise<DareuLedRegionState> {
+    const profileId = explicitProfileId ?? this.requireActiveProfile();
     const attrRaw = await this.transact(1, DAREU_CMD_CLASS.LIGHTING, DAREU_LED_CMD.ATTRIBUTE | DAREU_GET_CMD, 0, [regionId]).catch(() => null);
     const attrIds: number[] = [];
     if (attrRaw) {
@@ -286,8 +344,8 @@ export class DareuKeyboardHidClient {
     ]);
   }
 
-  async readSingleKey(keyId: number, layer: 0 | 1): Promise<DareuKeyBinding> {
-    const profileId = this.requireActiveProfile();
+  async readSingleKey(keyId: number, layer: 0 | 1, explicitProfileId?: number): Promise<DareuKeyBinding> {
+    const profileId = explicitProfileId ?? this.requireActiveProfile();
     const raw = await this.transact(
       8,
       DAREU_CMD_CLASS.KEY,
@@ -357,7 +415,7 @@ export class DareuKeyboardHidClient {
       } else {
         for (const keyId of chunk) {
           try {
-            map[keyId] = await this.readSingleKey(keyId, layer);
+            map[keyId] = await this.readSingleKey(keyId, layer, profileId);
           } catch {
             // Keep missing key unset so caller can distinguish unread from factory default.
           }
@@ -439,7 +497,7 @@ export class DareuKeyboardHidClient {
     }
   }
 
-  async readMacros(): Promise<DareuMacroInfo[]> {
+  private async readMacrosUnlocked(): Promise<DareuMacroInfo[]> {
     const idRaw = await this.transact(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.ID_LIST | DAREU_GET_CMD);
     const count = idRaw[DAREU_DATA_INDEX.PAYLOAD_BASE] ?? 0;
     const list: DareuMacroInfo[] = [];
@@ -474,17 +532,24 @@ export class DareuKeyboardHidClient {
     return list;
   }
 
+  async readMacros(): Promise<DareuMacroInfo[]> {
+    return this.withMacroLock(() => this.readMacrosUnlocked());
+  }
+
   async createMacro(id: number, name: string): Promise<DareuMacroInfo[]> {
     const macroId = Math.max(1, Math.min(255, Math.round(id)));
     const encoded = new TextEncoder().encode(name.trim() || `Macro ${macroId}`);
     if (encoded.length > 255) {
       throw new RangeError(`Dareu macro name too long (${encoded.length} UTF-8 bytes; max 255).`);
     }
-    await this.transact(3, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.CREATE | DAREU_SET_CMD, 0, [macroId, 0x01, 0x00]);
-    if (encoded.length > 0) {
-      await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.NAME, [macroId], encoded, 1);
-    }
-    return this.readMacros();
+    return this.withMacroLock(async () => {
+      this.markMacrosStale();
+      await this.transact(3, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.CREATE | DAREU_SET_CMD, 0, [macroId, 0x01, 0x00]);
+      if (encoded.length > 0) {
+        await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.NAME, [macroId], encoded, 1);
+      }
+      return this.readMacrosUnlocked();
+    });
   }
 
   async renameMacro(id: number, name: string): Promise<DareuMacroInfo[]> {
@@ -493,18 +558,21 @@ export class DareuKeyboardHidClient {
     if (encoded.length > 255) {
       throw new RangeError(`Dareu macro name too long (${encoded.length} UTF-8 bytes; max 255).`);
     }
-    await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.NAME, [id], encoded, 1);
-    const macros = await this.readMacros();
-    const patched = macros.map((m) => (m.id === id ? { ...m, name: cleanName, nameKnown: true } : m));
-    if (this.lastWorkspace) {
-      this.lastWorkspace = { ...this.lastWorkspace, macros: patched, macrosStale: false };
-    }
-    return patched;
+    return this.withMacroLock(async () => {
+      this.markMacrosStale();
+      await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.NAME, [id], encoded, 1);
+      const macros = await this.readMacrosUnlocked();
+      const patched = macros.map((m) => (m.id === id ? { ...m, name: cleanName, nameKnown: true } : m));
+      if (this.lastWorkspace) {
+        this.lastWorkspace = { ...this.lastWorkspace, macros: patched, macrosStale: false };
+      }
+      return patched;
+    });
   }
 
   /**
-   * Saves macro event data to onboard flash. Captures the previous slot before
-   * deleting it so a partial failure attempts to restore the prior macro.
+   * Saves macro event data to onboard flash. Captures raw device bytes and name
+   * directly from the keyboard before DELETE so partial-write rollback is lossless.
    */
   async saveMacroData(id: number, events: readonly DareuMacroEvent[]): Promise<DareuMacroInfo[]> {
     const encoded = encodeDareuMacroEvents(events);
@@ -512,78 +580,77 @@ export class DareuKeyboardHidClient {
       throw new RangeError(`Dareu macro payload too large (${encoded.length} bytes; max 65535).`);
     }
 
-    let existing = this.lastWorkspace?.macros.find((m) => m.id === id) ?? null;
-    if (!existing) {
-      const macros = await this.readMacros();
-      existing = macros.find((m) => m.id === id) ?? null;
-    }
-    const backupBytes = existing ? encodeDareuMacroEvents(existing.events) : null;
-    const backupName = existing?.nameKnown !== false ? existing?.name ?? null : null;
-    const allocLen = Math.max(encoded.length, 1);
+    return this.withMacroLock(async () => {
+      const idRaw = await this.transact(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.ID_LIST | DAREU_GET_CMD);
+      const count = idRaw[DAREU_DATA_INDEX.PAYLOAD_BASE] ?? 0;
+      let existsOnDevice = false;
+      for (let i = 0; i < count && DAREU_DATA_INDEX.PAYLOAD_BASE + 1 + i < idRaw.length; i++) {
+        if (idRaw[DAREU_DATA_INDEX.PAYLOAD_BASE + 1 + i] === id) {
+          existsOnDevice = true;
+          break;
+        }
+      }
 
-    await this.transact(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.DELETE | DAREU_SET_CMD, 0, [id]).catch(() => undefined);
-    try {
-      await this.transact(3, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.CREATE | DAREU_SET_CMD, 0, [
-        id,
-        (allocLen >> 8) & 0xff,
-        allocLen & 0xff,
-      ]);
-      if (backupName) {
-        await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.NAME, [id], new TextEncoder().encode(backupName), 1);
-      }
-      if (encoded.length > 0) {
-        await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.MEMORY, [id], encoded, 2);
-      }
-    } catch (err) {
-      // Best-effort rollback of previous macro slot.
-      if (backupBytes !== null) {
+      let backupBytes: Uint8Array | null = null;
+      let backupNameBytes: Uint8Array | null = null;
+      if (existsOnDevice) {
+        backupBytes = await this.getMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.MEMORY, [id], 2);
         try {
-          const restoreLen = Math.max(backupBytes.length, 1);
-          await this.transact(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.DELETE | DAREU_SET_CMD, 0, [id]).catch(() => undefined);
-          await this.transact(3, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.CREATE | DAREU_SET_CMD, 0, [
-            id,
-            (restoreLen >> 8) & 0xff,
-            restoreLen & 0xff,
-          ]);
-          if (backupName) {
-            await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.NAME, [id], new TextEncoder().encode(backupName), 1);
-          }
-          if (backupBytes.length > 0) {
-            await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.MEMORY, [id], backupBytes, 2);
-          }
+          const rawName = await this.getMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.NAME, [id], 1);
+          if (rawName.length > 0) backupNameBytes = rawName;
         } catch {
-          if (this.lastWorkspace) {
-            this.lastWorkspace = {
-              ...this.lastWorkspace,
-              macros: this.lastWorkspace.macros.filter((m) => m.id !== id),
-              macrosStale: true,
-            };
+          // Leave backupNameBytes null if firmware does not return name bytes.
+        }
+      }
+
+      this.markMacrosStale();
+      const allocLen = Math.max(encoded.length, 1);
+      await this.transact(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.DELETE | DAREU_SET_CMD, 0, [id]).catch(() => undefined);
+      try {
+        await this.transact(3, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.CREATE | DAREU_SET_CMD, 0, [
+          id,
+          (allocLen >> 8) & 0xff,
+          allocLen & 0xff,
+        ]);
+        if (backupNameBytes && backupNameBytes.length > 0) {
+          await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.NAME, [id], backupNameBytes, 1);
+        }
+        if (encoded.length > 0) {
+          await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.MEMORY, [id], encoded, 2);
+        }
+      } catch (err) {
+        if (backupBytes !== null) {
+          try {
+            const restoreLen = Math.max(backupBytes.length, 1);
+            await this.transact(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.DELETE | DAREU_SET_CMD, 0, [id]).catch(() => undefined);
+            await this.transact(3, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.CREATE | DAREU_SET_CMD, 0, [
+              id,
+              (restoreLen >> 8) & 0xff,
+              restoreLen & 0xff,
+            ]);
+            if (backupNameBytes && backupNameBytes.length > 0) {
+              await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.NAME, [id], backupNameBytes, 1);
+            }
+            if (backupBytes.length > 0) {
+              await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.MEMORY, [id], backupBytes, 2);
+            }
+          } catch {
+            // Keep macrosStale = true
           }
         }
-      } else if (this.lastWorkspace) {
-        this.lastWorkspace = {
-          ...this.lastWorkspace,
-          macros: this.lastWorkspace.macros.filter((m) => m.id !== id),
-          macrosStale: true,
-        };
+        throw err;
       }
-      throw err;
-    }
 
-    const macros = await this.readMacros();
-    if (this.lastWorkspace) {
-      this.lastWorkspace = { ...this.lastWorkspace, macros, macrosStale: false };
-    }
-    return macros;
+      return this.readMacrosUnlocked();
+    });
   }
 
   async deleteMacro(id: number): Promise<DareuMacroInfo[]> {
-    await this.transact(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.DELETE | DAREU_SET_CMD, 0, [id]);
-    const macros = await this.readMacros();
-    if (this.lastWorkspace) {
-      this.lastWorkspace = { ...this.lastWorkspace, macros, macrosStale: false };
-    }
-    return macros;
+    return this.withMacroLock(async () => {
+      this.markMacrosStale();
+      await this.transact(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.DELETE | DAREU_SET_CMD, 0, [id]);
+      return this.readMacrosUnlocked();
+    });
   }
 
   async readWorkspace(): Promise<DareuWorkspace> {
@@ -593,8 +660,8 @@ export class DareuKeyboardHidClient {
     const winMacMode: 0 | 1 | null = modeRaw ? (modeRaw[DAREU_DATA_INDEX.PAYLOAD_BASE + 1] === 1 ? 1 : 0) : null;
     const batRaw = await this.transact(3, DAREU_CMD_CLASS.POWER, DAREU_POWER_CMD.BAT_STATUS | DAREU_GET_CMD).catch(() => null);
     const sleepRaw = await this.transact(3, DAREU_CMD_CLASS.POWER, DAREU_POWER_CMD.TIME_2_SLEEP | DAREU_GET_CMD, profileId).catch(() => null);
-    const r1 = await this.readRegion(1).catch(() => null);
-    const r4 = await this.readRegion(4).catch(() => null);
+    const r1 = await this.readRegion(1, profileId).catch(() => null);
+    const r4 = await this.readRegion(4, profileId).catch(() => null);
 
     const regions: DareuLedRegionState[] = [];
     if (r1) regions.push(r1);

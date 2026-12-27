@@ -1,6 +1,13 @@
 import { usesHuntsmanTklControl } from "./razer/control.ts";
 import { M484_VENDOR_ID, M484_USB_PRODUCT_ID, M484_USAGE_PAGE, M484_USAGE } from "../redragon/packets.ts";
 import {
+  DAREU_CONFIG_USAGE,
+  DAREU_CONFIG_USAGE_PAGE,
+  DAREU_EK75_PRO_DONGLE_PID,
+  DAREU_EK75_PRO_USB_PID,
+  DAREU_VENDOR_ID,
+} from "../dareu/index.ts";
+import {
   ARBITER_CONFIG_USAGE,
   ARBITER_PRODUCTS,
   ARBITER_VENDOR_ID,
@@ -309,6 +316,12 @@ export const REDRAGON_HID_FILTERS: HIDDeviceFilter[] = [{
   vendorId: M484_VENDOR_ID, productId: M484_USB_PRODUCT_ID, usagePage: M484_USAGE_PAGE, usage: M484_USAGE,
 }];
 
+/** Dareu EK75 PRO wired (0x0046) and 2.4 GHz receiver (0x0042) config interface. */
+export const DAREU_HID_FILTERS: HIDDeviceFilter[] = [
+  { vendorId: DAREU_VENDOR_ID, productId: DAREU_EK75_PRO_USB_PID, usagePage: DAREU_CONFIG_USAGE_PAGE, usage: DAREU_CONFIG_USAGE },
+  { vendorId: DAREU_VENDOR_ID, productId: DAREU_EK75_PRO_DONGLE_PID, usagePage: DAREU_CONFIG_USAGE_PAGE, usage: DAREU_CONFIG_USAGE },
+];
+
 export const SUPPORTED_HID_FILTERS: HIDDeviceFilter[] = [
   ...KOCHI_HID_FILTERS,
   ...WOOTING_HID_FILTERS,
@@ -327,6 +340,7 @@ export const SUPPORTED_HID_FILTERS: HIDDeviceFilter[] = [
   ...GLORIOUS_HID_FILTERS,
   ...HOLTEK_HID_FILTERS,
   ...AJAZZ_AK820_PRO_HID_FILTERS,
+  ...DAREU_HID_FILTERS,
   ...REDRAGON_HID_FILTERS,
   ...VIA_HID_FILTERS,
 ];
