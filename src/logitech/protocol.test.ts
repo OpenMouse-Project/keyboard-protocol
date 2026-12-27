@@ -22,6 +22,11 @@ import {
   estimateLogitechBatteryPercent,
   decodeLogitechBrightness,
   decodeLogitechBrightnessInfo,
+  decodeLogitechLegacyReportRates,
+  decodeLogitechLegacyReportRate,
+  encodeLogitechLegacyReportRate,
+  isLogitechProXTkl,
+  supportsLogitechGameMode,
   decodeLogitechAnalogKeyTagRows,
   encodeLogitechAnalogKeyTagRows,
   encodeLogitechTagStartRead,
@@ -119,6 +124,20 @@ test("battery decodes gauge percentage, level and status", () => {
   assert.deepEqual(decodeLogitechBattery(bytes([0x00, 0x00, 0x09]), true), {
     percent: 0, level: null, status: null,
   });
+  // A zero percentage byte with a valid discharging level falls back to the
+  // coarse Logitech approximation instead of claiming the battery is empty.
+  assert.deepEqual(decodeLogitechBattery(bytes([0x00, 0x01, 0x00]), true), {
+    percent: 5, level: "critical", status: "discharging",
+  });
+  assert.deepEqual(decodeLogitechBattery(bytes([0x00, 0x02, 0x00]), true), {
+    percent: 20, level: "low", status: "discharging",
+  });
+  assert.deepEqual(decodeLogitechBattery(bytes([0x00, 0x04, 0x00]), true), {
+    percent: 50, level: "good", status: "discharging",
+  });
+  assert.deepEqual(decodeLogitechBattery(bytes([0x00, 0x08, 0x00]), true), {
+    percent: 90, level: "full", status: "discharging",
+  });
 });
 
 test("report-rate masks and discriminants decode in both directions", () => {
@@ -194,12 +213,26 @@ test("0x1001 voltage maps onto the Logitech percentage curve", () => {
   assert.equal(critical?.percent, 50);
 });
 
-test("the keyboard catalog carries no duplicate product ids and marks nothing verified", () => {
+test("the keyboard catalog carries no duplicate product ids and verifies only hardware-tested models", () => {
   assert.equal(new Set(LOGITECH_KEYBOARD_PRODUCT_IDS).size, LOGITECH_KEYBOARD_PRODUCT_IDS.length);
-  for (const product of LOGITECH_KEYBOARD_PRODUCTS.values()) {
-    assert.equal(product.verified, false);
+  const tested = new Set([0xc352, 0xb382, 0x40b0]);
+  for (const [productId, product] of LOGITECH_KEYBOARD_PRODUCTS) {
+    assert.equal(product.verified, tested.has(productId));
     assert.ok(product.name.length > 0);
   }
+  for (const id of tested) {
+    assert.equal(isLogitechProXTkl(id), true);
+    assert.equal(supportsLogitechGameMode(id), true);
+  }
+});
+
+test("legacy report-rate bit masks map intervals to hertz", () => {
+  assert.deepEqual(decodeLogitechLegacyReportRates(Uint8Array.from([0x8b, 0, 0])), [125, 250, 500, 1000]);
+  assert.equal(decodeLogitechLegacyReportRate(Uint8Array.from([1, 0, 0])), 1000);
+  assert.equal(decodeLogitechLegacyReportRate(Uint8Array.from([2, 0, 0])), 500);
+  assert.equal(encodeLogitechLegacyReportRate(500), 2);
+  assert.equal(encodeLogitechLegacyReportRate(1000), 1);
+  assert.equal(encodeLogitechLegacyReportRate(8000), null);
 });
 
 // Replies captured from a K400 Plus (wpid 0x404D) on a C52B Unifying receiver,

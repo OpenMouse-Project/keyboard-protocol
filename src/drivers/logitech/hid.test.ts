@@ -279,6 +279,158 @@ class FakeLogitechKeyboard {
   }
 }
 
+function legacyProfileCrc(bytes: Uint8Array): number {
+  let crc = 0xffff;
+  for (let index = 0; index < bytes.length - 2; index += 1) {
+    crc ^= (bytes[index] ?? 0) << 8;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+    }
+  }
+  return crc;
+}
+
+function legacyProfileWithCrc(bytes: Uint8Array): Uint8Array {
+  const result = bytes.slice();
+  const crc = legacyProfileCrc(result);
+  result[result.length - 2] = (crc >> 8) & 0xff;
+  result[result.length - 1] = crc & 0xff;
+  return result;
+}
+
+class FakeLegacyProfileKeyboard extends FakeLogitechKeyboard {
+  supportsExtendedReportRate = false;
+  legacyPollingMask = 0x8b;
+  legacyPollingInterval = 1;
+  legacyProfileMode: number | null = 1;
+  legacyProfileFormat = 5;
+  legacyProfileSectorSize = 255;
+  legacyProfileCurrentSector = 1;
+  legacyProfileSector: Uint8Array;
+  legacyProfileIncompleteReadAt: number | null = null;
+  legacyWriteFailChunk: number | null = null;
+  legacyProfileCommits: { sector: number; bytes: Uint8Array }[] = [];
+  legacyProfileSelects: number[] = [];
+  onLegacyPollingWrite: (() => void) | null = null;
+  onLegacyProfileRead: (() => void) | null = null;
+  onLegacyProfileWriteFailure: (() => void) | null = null;
+  private legacyWriteBuffer: Uint8Array | null = null;
+  private legacyWriteSector = 0;
+  private legacyWriteChunkCount = 0;
+
+  constructor() {
+    super();
+    const sector = new Uint8Array(this.legacyProfileSectorSize).fill(0xff);
+    sector[0] = this.legacyPollingInterval;
+    this.legacyProfileSector = legacyProfileWithCrc(sector);
+  }
+
+  private legacyError(feature: number, functionId: number, code: number): DataView {
+    const data = new Uint8Array(19);
+    data[0] = this.deviceIndex;
+    data[1] = 0xff;
+    data[2] = feature;
+    data[3] = (functionId << 4) | LOGITECH_SOFTWARE_ID;
+    data[4] = code;
+    return new DataView(data.buffer);
+  }
+
+  override reply(featureIndex: number, functionId: number, params: number[]): DataView {
+    if (featureIndex === 0 && functionId === 0) {
+      const featureId = ((params[0] ?? 0) << 8) | (params[1] ?? 0);
+      if (featureId === 0x8060) return response(0, 0, [14, 0x00, 0x01], this.deviceIndex);
+      if (featureId === 0x8061 && !this.supportsExtendedReportRate) return response(0, 0, [0, 0x00, 0x00], this.deviceIndex);
+      if (featureId === 0x8100 && this.legacyProfileMode !== null) return response(0, 0, [15, 0x00, 0x01], this.deviceIndex);
+      return super.reply(featureIndex, functionId, params);
+    }
+    if (featureIndex === 14) {
+      if (functionId === 0) return response(14, 0, [this.legacyPollingMask, 0, 0], this.deviceIndex);
+      if (functionId === 1) {
+        const interval = this.legacyProfileMode === 1 ? this.legacyProfileSector[0]! : this.legacyPollingInterval;
+        return response(14, 1, [interval, 0, 0], this.deviceIndex);
+      }
+      if (functionId === 2) {
+        const hook = this.onLegacyPollingWrite;
+        this.onLegacyPollingWrite = null;
+        hook?.();
+        if (this.legacyProfileMode === 1) return this.legacyError(14, 2, 0x02);
+        this.legacyPollingInterval = params[0] ?? this.legacyPollingInterval;
+        return response(14, 2, [], this.deviceIndex);
+      }
+    }
+    if (featureIndex === 15) {
+      if (functionId === 0) {
+        return response(15, 0, [
+          1, this.legacyProfileFormat, 1, 1, 0, 12, 1,
+          (this.legacyProfileSectorSize >> 8) & 0xff, this.legacyProfileSectorSize & 0xff,
+        ], this.deviceIndex);
+      }
+      if (functionId === 2) return response(15, 2, [this.legacyProfileMode ?? 0, 0, 0], this.deviceIndex);
+      if (functionId === 3) {
+        const sector = ((params[0] ?? 0) << 8) | (params[1] ?? 0);
+        this.legacyProfileCurrentSector = sector;
+        this.legacyProfileSelects.push(sector);
+        return response(15, 3, [], this.deviceIndex);
+      }
+      if (functionId === 4) {
+        return response(15, 4, [
+          (this.legacyProfileCurrentSector >> 8) & 0xff, this.legacyProfileCurrentSector & 0xff, 0,
+        ], this.deviceIndex);
+      }
+      if (functionId === 5) {
+        const hook = this.onLegacyProfileRead;
+        this.onLegacyProfileRead = null;
+        hook?.();
+        const sector = ((params[0] ?? 0) << 8) | (params[1] ?? 0);
+        const pos = ((params[2] ?? 0) << 8) | (params[3] ?? 0);
+        if (sector !== this.legacyProfileCurrentSector) return this.legacyError(15, 5, 0x02);
+        const reply = Array.from(this.legacyProfileSector.slice(pos, pos + 16));
+        if (this.legacyProfileIncompleteReadAt === pos) {
+          this.legacyProfileIncompleteReadAt = null;
+          const data = new Uint8Array(3 + reply.length - 1);
+          data[0] = this.deviceIndex;
+          data[1] = 15;
+          data[2] = (5 << 4) | LOGITECH_SOFTWARE_ID;
+          data.set(reply.slice(0, -1), 3);
+          return new DataView(data.buffer);
+        }
+        return response(15, 5, reply, this.deviceIndex);
+      }
+      if (functionId === 6) {
+        this.legacyWriteSector = ((params[0] ?? 0) << 8) | (params[1] ?? 0);
+        const length = ((params[4] ?? 0) << 8) | (params[5] ?? 0);
+        this.legacyWriteBuffer = new Uint8Array(length);
+        this.legacyWriteChunkCount = 0;
+        return response(15, 6, [], this.deviceIndex);
+      }
+      if (functionId === 7) {
+        if (this.legacyWriteBuffer === null) return this.legacyError(15, 7, 0x02);
+        if (this.legacyWriteFailChunk === this.legacyWriteChunkCount) {
+          this.legacyWriteFailChunk = null;
+          const hook = this.onLegacyProfileWriteFailure;
+          this.onLegacyProfileWriteFailure = null;
+          hook?.();
+          return this.legacyError(15, 7, 0x05);
+        }
+        const offset = this.legacyWriteChunkCount * 16;
+        if (offset >= this.legacyWriteBuffer.length) return this.legacyError(15, 7, 0x02);
+        this.legacyWriteBuffer.set(params.slice(0, Math.min(16, this.legacyWriteBuffer.length - offset)), offset);
+        this.legacyWriteChunkCount += 1;
+        return response(15, 7, [], this.deviceIndex);
+      }
+      if (functionId === 8) {
+        if (this.legacyWriteBuffer === null) return this.legacyError(15, 8, 0x02);
+        this.legacyProfileSector = this.legacyWriteBuffer.slice();
+        this.legacyProfileCommits.push({ sector: this.legacyWriteSector, bytes: this.legacyProfileSector.slice() });
+        this.legacyWriteBuffer = null;
+        this.legacyWriteChunkCount = 0;
+        return response(15, 8, [], this.deviceIndex);
+      }
+    }
+    return super.reply(featureIndex, functionId, params);
+  }
+}
+
 class FakeMxKeys extends FakeLogitechKeyboard {
   override productId = 0xb35b;
   override productName = "MX Keys";
@@ -449,6 +601,143 @@ test("setPollingRate writes the discriminant and verifies the read-back", async 
   assert.equal(await client.setPollingRate(500), 500);
   const write = device.writes.find((entry) => entry.featureIndex === 3 && entry.functionId === 3);
   assert.deepEqual(write?.params.slice(0, 1), [2]);
+  await client.close();
+});
+
+test("legacy 0x8060 polling uses the active format-5 profile in Onboard mode", async () => {
+  const device = new FakeLegacyProfileKeyboard();
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  const before = device.legacyProfileSector.slice();
+  assert.equal(await client.setPollingRate(500), 500);
+  assert.equal(device.legacyProfileSector[0], 2);
+  assert.equal(
+    legacyProfileCrc(device.legacyProfileSector),
+    ((device.legacyProfileSector[253] ?? 0) << 8) | (device.legacyProfileSector[254] ?? 0),
+  );
+  assert.notDeepEqual(device.legacyProfileSector, before);
+  assert.equal(device.writes.filter((entry) => entry.featureIndex === 14 && entry.functionId === 2).length, 0);
+  assert.equal(device.legacyProfileCommits.length, 1);
+  assert.deepEqual(device.legacyProfileSelects, [1]);
+  const profileFunctions = device.writes.filter((entry) => entry.featureIndex === 15).map((entry) => entry.functionId);
+  assert.ok(profileFunctions.includes(6));
+  assert.ok(profileFunctions.includes(7));
+  assert.ok(profileFunctions.includes(8));
+  await client.close();
+});
+
+test("legacy 0x8060 polling writes live in Host mode and leaves the profile untouched", async () => {
+  const device = new FakeLegacyProfileKeyboard();
+  device.legacyProfileMode = 2;
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  const before = device.legacyProfileSector.slice();
+  assert.equal(await client.setPollingRate(500), 500);
+  assert.equal(device.legacyPollingInterval, 2);
+  assert.deepEqual(device.legacyProfileSector, before);
+  assert.equal(device.legacyProfileCommits.length, 0);
+  assert.equal(device.legacyProfileSelects.length, 0);
+  assert.equal(device.writes.filter((entry) => entry.featureIndex === 14 && entry.functionId === 2).length, 1);
+  await client.close();
+});
+
+test("closing during a legacy polling write does not reopen the profile path", async () => {
+  const device = new FakeLegacyProfileKeyboard();
+  device.legacyProfileMode = 2;
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  let closing: Promise<void> | undefined;
+  device.onLegacyPollingWrite = () => {
+    if (!closing) closing = client.close();
+  };
+  await assert.rejects(client.setPollingRate(500), /keyboard disconnected/);
+  await closing;
+  assert.equal(device.opened, false);
+  assert.equal(
+    device.writes.filter((entry) => entry.featureIndex === 15 && [3, 6, 7, 8].includes(entry.functionId)).length,
+    0,
+  );
+});
+
+test("closing while reading the legacy profile cancels before any write or reselect", async () => {
+  const device = new FakeLegacyProfileKeyboard();
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  let closing: Promise<void> | undefined;
+  device.onLegacyProfileRead = () => {
+    if (!closing) closing = client.close();
+  };
+  await assert.rejects(client.setPollingRate(500), /keyboard disconnected/);
+  await closing;
+  assert.equal(device.opened, false);
+  assert.equal(device.legacyProfileCommits.length, 0);
+  assert.equal(device.legacyProfileSelects.length, 0);
+});
+
+test("a failed legacy profile write restores the previous sector", async () => {
+  const device = new FakeLegacyProfileKeyboard();
+  const before = device.legacyProfileSector.slice();
+  device.legacyWriteFailChunk = 1;
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  await assert.rejects(client.setPollingRate(500), /rejected that request/);
+  assert.deepEqual(device.legacyProfileSector, before);
+  assert.equal(device.legacyProfileCommits.length, 1);
+  assert.deepEqual(device.legacyProfileCommits[0]?.bytes, before);
+  assert.equal(device.legacyProfileSelects.length, 0);
+  await client.close();
+});
+
+test("a close during a failed legacy profile write skips restoration", async () => {
+  const device = new FakeLegacyProfileKeyboard();
+  const before = device.legacyProfileSector.slice();
+  device.legacyWriteFailChunk = 1;
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  let closing: Promise<void> | undefined;
+  device.onLegacyProfileWriteFailure = () => {
+    if (!closing) closing = client.close();
+  };
+  await assert.rejects(client.setPollingRate(500), /keyboard disconnected/);
+  await closing;
+  assert.equal(device.opened, false);
+  assert.equal(device.legacyProfileCommits.length, 0);
+  assert.deepEqual(device.legacyProfileSector, before);
+});
+
+test("legacy profile writes snapshot caller bytes before the queued write starts", async () => {
+  const device = new FakeLegacyProfileKeyboard();
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  const target = legacyProfileWithCrc(new Uint8Array(255).fill(0x11));
+  const expected = target.slice();
+  const pending = client.writeLegacyOnboardProfile(1, target);
+  target.fill(0x22);
+  await pending;
+  assert.deepEqual(device.legacyProfileSector, expected);
+  await client.close();
+});
+
+test("legacy profile writes snapshot Buffer caller bytes before the queued write starts", async () => {
+  const device = new FakeLegacyProfileKeyboard();
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  const target = Buffer.from(legacyProfileWithCrc(new Uint8Array(255).fill(0x11)));
+  const expected = Uint8Array.from(target);
+  const pending = client.writeLegacyOnboardProfile(1, target);
+  target.fill(0x22);
+  await pending;
+  assert.deepEqual(device.legacyProfileSector, expected);
+  await client.close();
+});
+
+test("legacy profile validation and incomplete sector reads reject before writes", async () => {
+  const device = new FakeLegacyProfileKeyboard();
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  const before = device.legacyProfileSector.slice();
+  await assert.rejects(client.writeLegacyOnboardProfile(0, new Uint8Array(255)), /Invalid profile sector/);
+  await assert.rejects(client.writeLegacyOnboardProfile(1, new Uint8Array(15)), /Profile sector size/);
+  await assert.rejects(client.setLegacyOnboardProfile(65537), /Invalid profile sector/);
+  await assert.rejects(client.setLegacyOnboardProfile(1.5), /Invalid profile sector/);
+  assert.equal(
+    device.writes.filter((entry) => entry.featureIndex === 15 && [3, 6, 7, 8].includes(entry.functionId)).length,
+    0,
+  );
+  assert.deepEqual(device.legacyProfileSector, before);
+  device.legacyProfileIncompleteReadAt = 0;
+  await assert.rejects(client.readLegacyOnboardProfile(), /incomplete profile sector/);
   await client.close();
 });
 

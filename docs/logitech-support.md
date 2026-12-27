@@ -60,6 +60,46 @@ physical C547 using the integrated OpenMouse transport. Tests also use a fake
 HID++ endpoint. Direct USB and visual confirmation of reactive Ripple remain
 pending for this model.
 
+### PRO X TKL (B382)
+
+A PRO X TKL paired with a C547 LIGHTSPEED receiver (firmware 40.00, model ids
+0xB382 / 0x40B0 / 0xC352 on device index 1) was probed and exercised through
+this package on Windows 11. Its three catalog ids are marked `verified: true`.
+
+Advertised features: `0x0003`, `0x0005`, `0x1004` unifiedBattery, `0x1D4B`,
+`0x40A3` multi-host Fn inversion, `0x4523` + `0x1B10` Game Mode (128 controls
+with the same five factory blocks as the G915 X TKL), `0x4540` layout, `0x8040`
+brightness (0-100, 5 steps), `0x8071` RGB effects (one keys cluster: Off,
+Static, Breathing, Cycling, Wave, Ripple), `0x8081` per-key lighting (100
+zones), `0x8060` legacy report rate (125/250/500/1000 Hz) and `0x8100` (one
+format-5 onboard profile in sector 1, 255-byte sector, 12 assignable F-key
+slots, mode Onboard). It does not advertise `0x8101`, `0x1B04`, `0x1B05`,
+`0x1B08`, `0x4521`, `0x6501`, `0x8061`, `0x8070` or `0x8102`. `0x8071`
+advertises no boot effect. On the test unit `0x1004` returned a zero
+percentage byte together with a valid coarse level of `critical`; the app
+only showed 0% because it trusted that byte. The decoder now treats a zero
+discharging percentage as unavailable and falls back to Solaar's coarse
+Logitech approximation (critical 5%, low 20%, good 50%, full 90%).
+
+The live `0x8060` setter answered `invalid argument` while the onboard profile
+was active, so the driver checks the `0x8100` mode first: for an active format-5
+profile in Onboard mode it applies report-rate changes through the profile's
+report-rate byte, rewrites and reselects the sector, and verifies the live
+`0x8060` getter. A failed profile write attempts to restore the previous sector
+while the connection remains open, though that restore is not read back and can
+fail. Closing prevents later steps, but cannot undo a rewrite that was already
+committed.
+Verified writes: polling 1000 -> 500 -> 1000 Hz applied, read
+back, and retained across a keyboard sleep/wake; brightness 0, 25, 50 and 100
+applied and read back (values 55, 60, 75 and 80 read back as 50 rather than
+the requested value); Fn inversion toggled false and back to true with
+read-back; the F12 assignment changed to Ctrl+B and back to F12 with a
+verified profile-sector rewrite; and the dim timer changed 300 -> 600 -> 300
+seconds with read-back. The `0x8100` profile sector decoded as the same
+format-5 layout used by Logitech mice; its 12 default assignments are F1-F12.
+Live Game Mode state and its 128-control list read successfully; Game Mode
+writes and live `0x8071` lighting effects were left for visual user testing.
+
 No other Logitech keyboard has had a write path exercised through this package.
 Tests use a fake HID++ endpoint that answers the documented frames; they prove
 framing, feature resolution and read-back flow, not firmware behavior on a
@@ -180,11 +220,11 @@ cannot claim a Logitech mouse or headset, which speak the same transport.
 | Surface | Feature | Functions | Behavior |
 | --- | --- | --- | --- |
 | Identity | `0x0003` | `getDeviceInfo`, `getFwInfo`, `getSerialNumber` | Unit id, transport bits, model ids, firmware version, serial when advertised. |
-| Battery | `0x1004` | `getBatteryCapabilities`, `getBatteryInfo` | Percentage only when the gauge capability is set; otherwise the coarse level. |
+| Battery | `0x1004` | `getBatteryCapabilities`, `getBatteryInfo` | Percentage only when the gauge capability is set; otherwise the coarse level. A zero discharging percentage byte with a valid level uses Solaar's coarse approximation (5/20/50/90%). |
 | Battery (legacy) | `0x1001`, `0x1000` | `getBatteryVoltage`, `getBatteryLevelStatus` | Voltage curve for `0x1001`; reported percentage and charge status for `0x1000`. |
 | Fn inversion | `0x40A0`, `0x40A2`, `0x40A3` | `getFnInversion`, `setFnInversion` | Reads and toggles whether F1–F12 or the media keys are the default, with read-back. Multi-host devices target the current Easy-Switch host. |
 | Unifying pairing | Receiver register `0xB5` | HID++ 1.0 long register read | Names a paired keyboard by wpid when it lacks `0x0003`. |
-| Polling rate | `0x8061` | `getActualReportRateList`, `getReportRate`, `setReportRate` | Reads the advertised mask, writes a discriminant and verifies the read-back. |
+| Polling rate | `0x8061`, `0x8060` | `getActualReportRateList`, `getReportRate`, `setReportRate`; legacy list, get and set | Uses `0x8061` when exposed and otherwise reads the `0x8060` millisecond bitmap/interval. When `0x8100` reports an active format-5 profile in Onboard mode, the driver writes the rate into that profile and reselects it instead of calling the live `0x8060` setter. |
 | Brightness and illumination | `0x8040` | functions 0–4 | Reads the range and current brightness; writes big-endian brightness and verifies it. When the illumination capability is advertised, reads and toggles backlight power independently, with read-back. |
 | Receiver | HID++ pairing slots 1–6 | Root `getFeature` + `0x0003` device information | Probes each slot, matches the reported model ids against the keyboard catalog, and addresses that device index. |
 | Analog switches | `0x1B08` | functions 0–5 | Reads capabilities (raw bytes), rapid-trigger state and key-priority state; writes rapid trigger, key priority and key-travel events with read-back where a getter exists. |
@@ -192,8 +232,8 @@ cannot claim a Logitech mouse or headset, which speak the same transport.
 | RGB effects | `0x8071` | Device and cluster info, effects, power modes, startup colors | The G915 X TKL runs live LIGHTSYNC in host mode using `0x8101` fn 6 and subscribes to hardware activity notifications. The driver returns control when closing the client and retries an interrupted handoff when that client can communicate again. It reads and verifies the two startup colors in `0x8071` nonvolatile configuration and preserves device flags when writing inactivity timers. |
 | Legacy LED zones | `0x8070` | info, zone info, effect info, set zone effect, get zone effect | Enumerates per-zone ordinals; reads the active RAM effect, applies a fixed color or a caller-supplied ten-byte *raw* effect for any advertised zone-local effect ID, and verifies the ordinal and all ten RAM parameter bytes when fn 14 is advertised. No EEPROM writes or undocumented effect-specific parameter encoding. |
 | Key remapping | `0x1B04` | count, info, reporting, set-reporting | Reads controls, their groups and legal targets, and remaps a control with device read-back. |
-| Game Mode | `0x4523`, `0x1B10` | state and disabled-key bitmap, control count and pages | G915 X TKL over LIGHTSPEED. `0x4523` fn 1 bit 0 reports the physical button state. Fn 0 replaces the whole 16-byte bitmap, with an LSB-first bit per `0x1B10` index. Fn 1 of `0x1B10` returns eight big-endian control IDs per page. The driver preserves the five factory blocks and the keyboard acknowledges each write. The firmware does not return the current bitmap. |
-| Onboard memory | `0x8101` | capabilities, slot selection, user directory and profile files | G915 X TKL over LIGHTSPEED. Reads and selects the three slots with read-back. Edits name, key and logo lighting in active and idle states, timers, base-layer shortcuts and optional Game Mode blocks. Native Ripple is available on active keys. |
+| Game Mode | `0x4523`, `0x1B10` | state and disabled-key bitmap, control count and pages | G915 X TKL and PRO X TKL. `0x4523` fn 1 bit 0 reports the physical button state. Fn 0 replaces the whole 16-byte bitmap, with an LSB-first bit per `0x1B10` index. Fn 1 of `0x1B10` returns eight big-endian control IDs per page. The driver preserves the five factory blocks and the keyboard acknowledges each write. The firmware does not return the current bitmap. |
+| Onboard memory | `0x8101`, `0x8100` | capabilities, slot selection, user directory and profile files; legacy sector read/write/select | G915 X TKL over LIGHTSPEED uses `0x8101`. PRO X TKL uses the legacy `0x8100` format-5 profile: the driver reads its single 255-byte sector, writes a verified copy, and attempts to restore the previous sector if the write fails while still connected. A failed write or restore does not reselect the sector; the successful polling-rate path reselects it to apply the saved report rate. The profile carries the 12 F-key assignments and the report rate. G915 X editing covers name, key and logo lighting in active and idle states, timers, base-layer shortcuts and optional Game Mode blocks. Native Ripple is available on active keys. |
 | Onboard lighting storage | `0x8071`, `0x00D0` | animation metadata, RGB frame upload | Stores user-generated key colors or timed lighting frames in either of the two animation slots. A profile can reference a stored animation. |
 
 For `0x8101`, fn 8 loads a sector and fn 12 reads sixteen buffer bytes at a
@@ -243,9 +283,9 @@ document the corresponding payloads.
   Non-fixed legacy effects are accessible only through the raw ten-byte API:
   OpenLogi documents the frame and effect IDs, but parameter semantics depend
   on the individual effect and are not established for keyboard models.
-  Also not implemented: onboard `0x8100` profile management. The header's six
-  analog bytes alone do not establish profile-slot addressing, sector write
-  prerequisites or full-header integrity/CRC handling.
+  Structured onboard `0x8100` profile editing (name, DPI, buttons, lighting) is
+  not exposed; support is limited to raw format-5 sector read/write/select and
+  the report-rate byte.
 - Full hardware verification across catalogued models and transports.
 
 The driver never writes a feature the keyboard did not advertise. Setters with
