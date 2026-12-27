@@ -1159,7 +1159,8 @@ export class AulaF99ProHidClient {
   readonly device: HIDDevice;
   private queue: Promise<unknown> = Promise.resolve();
   private listening = false;
-  private verifiedModel: "f75" | "f99pro" | null = null;
+  private verifiedF75Identity: Uint8Array | null = null;
+  private linkEpoch = 0;
   private batteryPush: AulaF75Power | null = null;
   private pendingRead: PendingRead | null = null;
   private readonly onInputReport = (event: HIDInputReportEvent) => this.handleInputReport(event);
@@ -1174,12 +1175,15 @@ export class AulaF99ProHidClient {
   }
 
   get name(): string {
-    return this.verifiedModel === "f75" ? "AULA F75" : "AULA F99 Pro";
+    return this.verifiedF75Identity ? "AULA F75" : "AULA F99 Pro";
   }
 
   async open(): Promise<void> {
     if (!AulaF99ProHidClient.isSupported(this.device)) throw new Error("Not an AULA F99 Pro / F75 2.4 GHz receiver.");
-    if (!this.device.opened) await this.device.open();
+    if (!this.device.opened) {
+      this.clearPairing();
+      await this.device.open();
+    }
     if (!this.listening) {
       this.device.addEventListener("inputreport", this.onInputReport);
       this.listening = true;
@@ -1188,8 +1192,7 @@ export class AulaF99ProHidClient {
 
   async close(): Promise<void> {
     await this.run(async () => {
-      this.verifiedModel = null;
-      this.batteryPush = null;
+      this.clearPairing();
       if (this.listening) {
         this.device.removeEventListener("inputreport", this.onInputReport);
         this.listening = false;
@@ -1282,18 +1285,30 @@ export class AulaF99ProHidClient {
     });
   }
 
+  private clearPairing(): void {
+    this.linkEpoch++;
+    this.verifiedF75Identity = null;
+    this.batteryPush = null;
+  }
+
   private async identify(): Promise<"f75" | "f99pro"> {
     await this.open();
-    this.verifiedModel = null;
+    const epoch = this.linkEpoch;
+    const previous = this.verifiedF75Identity;
+    const cached = this.batteryPush;
+    this.verifiedF75Identity = null;
     this.batteryPush = null;
     const identity = await this.exchangeRead(AULA_F99_PRO_COMMAND.readIdentity);
-    if (isAulaF75Identity(identity)) this.verifiedModel = "f75";
-    else if (identity[5] === 0x58) this.verifiedModel = "f99pro";
-    else {
-      const code = identity[5] === undefined ? "unknown" : `0x${identity[5]!.toString(16).padStart(2, "0")}`;
-      throw new Error(`The paired AULA receiver did not identify an F99 Pro or F75 keyboard (${code}).`);
+    if (epoch !== this.linkEpoch) throw new Error("The AULA receiver link changed during identification.");
+    if (isAulaF75Identity(identity)) {
+      // A push during identification supersedes any cached reading from this link.
+      if (previous && sameBytes(previous, identity)) this.batteryPush ??= cached;
+      this.verifiedF75Identity = identity;
+      return "f75";
     }
-    return this.verifiedModel;
+    if (identity[5] === 0x58) return "f99pro";
+    const code = identity[5] === undefined ? "unknown" : `0x${identity[5]!.toString(16).padStart(2, "0")}`;
+    throw new Error(`The paired AULA receiver did not identify an F99 Pro or F75 keyboard (${code}).`);
   }
 
   private async requireF99Pro(): Promise<void> {
@@ -1305,6 +1320,7 @@ export class AulaF99ProHidClient {
   }
 
   private async readF75StateInternal(): Promise<AulaF75State> {
+    const epoch = this.linkEpoch;
     let power: AulaF75Power;
     try {
       power = decodeAulaF75Power(await this.exchangeRead(AULA_F75_WIRELESS_COMMAND.readBattery));
@@ -1313,6 +1329,7 @@ export class AulaF99ProHidClient {
       power = this.batteryPush;
     }
     const led = decodeAulaF75Led(await this.exchangeRead(AULA_F75_WIRELESS_COMMAND.readLed));
+    if (epoch !== this.linkEpoch) throw new Error("The AULA receiver link changed during the status read.");
     return { ...power, ...led };
   }
 
@@ -1390,6 +1407,13 @@ export class AulaF99ProHidClient {
     if (event.reportId !== AULA_F99_PRO_REPORT_ID) return;
     const packet = decodeAulaF99ProFrame(event.data);
     if (!packet) return;
+    // Conservatively treat either edge of the 8K receiver's link event format
+    // as a pairing boundary here too. Two F75s can return identical identities.
+    if (!packet.rejected && packet.command === 0x0a && packet.sub === 0 && packet.total === 1
+      && packet.payload.length === 4 && packet.payload[0] === 0x02) {
+      this.clearPairing();
+      return;
+    }
     const push = decodeAulaF75BatteryPush(packet);
     if (push) {
       this.batteryPush = push;

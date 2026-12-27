@@ -851,7 +851,7 @@ function createFakeReceiver(options: {
   } as unknown as HIDDevice;
 }
 
-function fakeF75Radio(options: { dropBattery?: boolean; conflict?: boolean } = {}) {
+function fakeF75Radio(options: { dropBattery?: boolean; conflict?: boolean; identityEvent?: number[] | null } = {}) {
   const requests: number[] = [];
   const identity = Uint8Array.of(3, 0, 0, 0, 0, 0xcd, 1, 0, 0, 0);
   const led = f75LedPage();
@@ -866,8 +866,10 @@ function fakeF75Radio(options: { dropBattery?: boolean; conflict?: boolean } = {
   ]);
   let fnAttempts = 0;
   let rgbAttempts = 0;
+  let sendInput: (frame: Uint8Array) => void;
   const device = createFakeReceiver({
     respond(packet, emit) {
+      sendInput = emit;
       const { command, sub } = packet;
       requests.push(command);
       assert.equal(packet.payload.length, 0);
@@ -892,13 +894,14 @@ function fakeF75Radio(options: { dropBattery?: boolean; conflict?: boolean } = {
         if (missing.includes(index)) continue;
         emit(encodeAulaF99ProFrame({ command, sub, total, index, payload: page.subarray(index * 14, index * 14 + 14) }));
       }
-      if (command === 5) {
-        emit(Uint8Array.of(0x13, 0x0a, 1, 0, 4, 5, 100, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x8c));
-      }
+      if (command === 5 && options.identityEvent !== null) notify(options.identityEvent ?? [5, 100, 1, 0]);
       return true;
     },
   });
-  return { client: new AulaF99ProHidClient(device), requests, identity };
+  function notify(payload: number[]) {
+    sendInput(encodeAulaF99ProFrame({ command: 0x0a, total: 1, index: 0, payload }));
+  }
+  return { client: new AulaF99ProHidClient(device), requests, identity, notify };
 }
 
 test("F75 receiver fails fast on silent identity probes without retrying", async () => {
@@ -934,6 +937,49 @@ test("F75 receiver identifies the board, handles battery pushes and never sends 
     assert.ok(!requests.includes(4));
     await client.close();
   }
+});
+
+test("F75 keeps a pre-read battery push across identity checks on the same link", async () => {
+  const { client, notify } = fakeF75Radio({ dropBattery: true, identityEvent: null });
+  await client.readF75Keymap(0);
+  notify([5, 42, 1, 0]);
+  await client.readF75Palettes();
+  assert.equal((await client.readStatus()).batteryPercent, 42);
+  await client.close();
+});
+
+test("F75 discards the previous keyboard's battery push even when a new link has the same identity", async () => {
+  const { client, notify } = fakeF75Radio({ dropBattery: true, identityEvent: null });
+  await client.readF75Keymap(0);
+  notify([5, 42, 1, 0]);
+  notify([2, 0, 0, 0]);
+  notify([2, 1, 0, 0]);
+  await assert.rejects(client.readStatus(), /did not answer/);
+  notify([5, 73, 1, 0]);
+  assert.equal((await client.readF75State()).batteryPercent, 73);
+  await client.close();
+});
+
+test("F75 drops cached power on identity changes and receiver reopen", async () => {
+  const { client, notify, identity } = fakeF75Radio({ dropBattery: true, identityEvent: null });
+  await client.readF75Keymap(0);
+  notify([5, 42, 1, 0]);
+  identity[9] = 1;
+  await assert.rejects(client.readStatus(), /did not answer/);
+  notify([5, 73, 1, 0]);
+  await client.device.close();
+  await assert.rejects(client.readStatus(), /did not answer/);
+  await client.close();
+});
+
+test("F75 cannot restore a cached push if the link changes during identification", async () => {
+  const options = { dropBattery: true, identityEvent: [5, 42, 1, 0] };
+  const { client } = fakeF75Radio(options);
+  assert.equal((await client.readStatus()).batteryPercent, 42);
+  // The reply has resolved, but identify() has not resumed yet.
+  options.identityEvent = [2, 1, 0, 0];
+  await assert.rejects(client.readStatus(), /link changed during identification/);
+  await client.close();
 });
 
 test("F75 receiver matches Fn sub-index and merges complementary bursts for full-page reads", async () => {
