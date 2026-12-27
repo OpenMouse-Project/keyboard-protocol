@@ -16,6 +16,7 @@ import {
   encodeAulaAck,
   fragmentAulaPacket,
   type AulaV3Event,
+  type AulaF99ProFrame,
   AULA_F99_PRO_COMMAND,
   AULA_F99_PRO_FRAME_DATA_SIZE,
   AULA_F99_PRO_LIGHTING_PAGE_SIZE,
@@ -46,6 +47,7 @@ import {
 } from "@openmouse/keyboard-protocol/aula";
 import {
   AulaKeyboardHidClient,
+  AulaF75WiredHidClient,
   AulaF99ProHidClient,
   AulaHfdKeyboardHidClient,
 } from "./hid.ts";
@@ -590,7 +592,161 @@ test("AulaKeyboardHidClient reports a failed send once, with no unhandled reject
   }
 });
 
-function createFakeReceiver(options: { mutateUnrelatedByteAfterWrite?: boolean } = {}): HIDDevice {
+function f75LedPage(): Uint8Array {
+  const page = new Uint8Array(128);
+  page[10] = 8;
+  page[24] = 2;
+  page.set([0xff, 0xff, 9, 0x37], 56);
+  page.set([3, 7], 72);
+  page.set([0x5a, 0xa5], 126);
+  return page;
+}
+
+function fakeF75Usb() {
+  const info = Uint8Array.of(3, 0, 0, 0, 0, 0xcd);
+  const led = f75LedPage();
+  const base = new Uint8Array(512);
+  base.set([0x5a, 0xa5], 510);
+  const fn = base.slice();
+  const palette = new Uint8Array(512);
+  palette.set([3, 0, 0, 0, 0, 0xcd, 1], 483);
+  palette.set([0x5a, 0xa5, 0, 0x10], 506);
+  const power = Uint8Array.of(100, 17);
+  const pages = new Map([
+    [0x82, info], [0x87, power], [0x84, led], [0x83, base],
+    [0x86, new Uint8Array(378)], [0x8a, palette], [0x85, new Uint8Array(512)],
+  ]);
+  const requests: number[] = [];
+  const stale: Uint8Array[] = [];
+  let reply = new Uint8Array();
+  let opened = false;
+  const device = {
+    vendorId: 0x258a, productId: 0x010c, collections: [collection(0xff00, 1)],
+    get opened() { return opened; },
+    async open() { opened = true; },
+    async close() { opened = false; },
+    async sendFeatureReport(id: number, data: Uint8Array) {
+      assert.equal(opened, true);
+      assert.equal(id, 6);
+      assert.equal(data.length, 519);
+      const [cmd, param] = data;
+      requests.push(cmd!);
+      const page = (cmd! | 0x80) === 0x83 && param === 1 ? fn : pages.get(cmd! | 0x80);
+      assert.ok(page);
+      assert.deepEqual([...data.slice(2, 7)], [0, 1, 0, page.length & 255, page.length >> 8]);
+      if (cmd! < 0x80) {
+        page.set(data.subarray(7, 7 + page.length));
+        return;
+      }
+      const withId = cmd === 0x82 || cmd === 0x83;
+      reply = new Uint8Array(7 + page.length + Number(withId));
+      if (withId) reply[0] = 6;
+      reply.set(data.subarray(0, 7), Number(withId));
+      reply.set(page, 7 + Number(withId));
+    },
+    async receiveFeatureReport(id: number) {
+      assert.equal(id, 6);
+      const bytes = stale.shift() ?? reply;
+      return new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    },
+  } as unknown as HIDDevice;
+  return { device, base, fn, led, palette, info, power, requests, stale };
+}
+
+test("F75 USB retries empty and stale replies, checks identity and serializes verified page writes", async () => {
+  const { device, base, fn, led, palette, requests, stale } = fakeF75Usb();
+  stale.push(new Uint8Array(), Uint8Array.of(0x87, 2, 0, 1, 0, 2, 0, 100, 17));
+  const client = new AulaF75WiredHidClient(device);
+  const status = await client.readStatus();
+  assert.deepEqual(requests, [0x82, 0x82, 0x82, 0x87, 0x84]);
+  assert.equal(status.ui?.family, "aula-f75");
+  assert.equal(status.connectionType, "Wired");
+  assert.equal(status.batteryState, "Full");
+  assert.equal(status.aulaF75?.externalPower, true);
+  assert.equal(status.lightingEffect, "8");
+  assert.equal(status.lightingEffects?.find(effect => effect.id === "32")?.label, "Custom");
+  await Promise.all([client.setBrightness(4), client.setSettings({ sleepSeconds: 300 })]);
+  assert.deepEqual(requests.slice(-8), [0x82, 0x84, 4, 0x84, 0x82, 0x84, 4, 0x84]);
+  assert.equal(led[72], 4);
+  assert.equal(led[24], 10);
+  assert.equal(led[56], 255);
+  await client.setLightingEffect("32");
+  assert.equal((await client.readState()).effect, 32);
+  await assert.rejects(client.setSettings({ sleepSeconds: 0 }), /sleep/);
+  await assert.rejects(client.setLightingEffect("9"), /effect/);
+  await client.setCustomRgb([{ slot: 14, r: 0, g: 85, b: 0 }]);
+  assert.equal((await client.readCustomRgb())[14]?.g, 85);
+  const tail = palette.slice(483);
+  await client.setPaletteColors([{ palette: 1, color: 0, r: 254, g: 1, b: 2 }]);
+  assert.equal((await client.readPalettes())[7]?.r, 254);
+  assert.deepEqual(palette.slice(483), tail);
+  await client.setKeymap(0, [{ slot: 120, keycode: 4 }]);
+  await client.setKeymap(1, [{ slot: 120, keycode: 5 }]);
+  assert.equal((await client.readKeymap(1))[120]?.keycode, 5);
+  assert.equal(base[483], 4);
+  assert.equal(fn[483], 5);
+  assert.equal((await client.readMacroStore()).length, 512);
+  await client.close();
+  assert.equal(device.opened, false);
+});
+
+test("F75 USB hides 0% battery when external power is active", async () => {
+  const { device, power } = fakeF75Usb();
+  power[0] = 0;
+  const client = new AulaF75WiredHidClient(device);
+  const status = await client.readStatus();
+  assert.equal(status.batteryPercent, null);
+  assert.equal(status.batteryState, "Unknown");
+  assert.equal(status.aulaF75?.batteryPercent, 0);
+  assert.equal(status.aulaF75?.externalPower, true);
+  await client.close();
+});
+
+test("F75 USB gates every transaction and fails on unrelated read-back changes without repeating writes", async () => {
+  const { device, info, requests, led } = fakeF75Usb();
+  const client = new AulaF75WiredHidClient(device);
+  info[0] = 0;
+  await assert.rejects(client.readStatus(), /identify/);
+  await assert.rejects(client.setBrightness(4), /identify/);
+  await assert.rejects(client.setKeymap(1, [{ slot: 120, keycode: 4 }]), /identify/);
+  assert.deepEqual(requests, [0x82, 0x82, 0x82]);
+  info[0] = 3;
+  const send = device.sendFeatureReport;
+  device.sendFeatureReport = async (id, data) => {
+    await send(id, data);
+    if (requests.at(-1) === 4) led[56] = 0;
+  };
+  await assert.rejects(client.setLighting({ brightness: 4 }), /read-back mismatch/);
+  assert.deepEqual(requests.slice(3), [0x82, 0x84, 4, 0x84]);
+  await client.close();
+});
+
+test("F75 USB waits for a second read-back if the first poll still returns the pre-write page", async () => {
+  const { device, requests, led } = fakeF75Usb();
+  const client = new AulaF75WiredHidClient(device);
+  const originalReceive = device.receiveFeatureReport;
+  let staleReadsRemaining = 1;
+  device.receiveFeatureReport = async (id) => {
+    const view = await originalReceive(id);
+    if (requests.at(-1) === 0x84 && requests.includes(4) && staleReadsRemaining > 0) {
+      staleReadsRemaining--;
+      const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength).slice();
+      bytes[7 + 72] = 3;
+      return new DataView(bytes.buffer);
+    }
+    return view;
+  };
+  const updated = await client.setLighting({ brightness: 5 });
+  assert.equal(updated.brightness, 5);
+  assert.equal(led[72], 5);
+  assert.deepEqual(requests, [0x82, 0x84, 4, 0x84, 0x84]);
+  await client.close();
+});
+
+function createFakeReceiver(options: {
+  mutateUnrelatedByteAfterWrite?: boolean;
+  respond?: (packet: AulaF99ProFrame, emit: (frame: Uint8Array) => void) => boolean;
+} = {}): HIDDevice {
   const listeners = new Set<(event: HIDInputReportEvent) => void>();
   const page = new Uint8Array(AULA_F99_PRO_LIGHTING_PAGE_SIZE);
   page[0x09] = 1;
@@ -656,6 +812,7 @@ function createFakeReceiver(options: { mutateUnrelatedByteAfterWrite?: boolean }
         : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
       const packet = decodeAulaF99ProFrame(bytes);
       assert.ok(packet);
+      if (options.respond?.(packet, emit)) return;
       if (packet.operation === "read") {
         const response = packet.command === AULA_F99_PRO_COMMAND.readIdentity
           ? Uint8Array.from([0, 0, 0, 0, 0, 0x58])
@@ -686,6 +843,134 @@ function createFakeReceiver(options: { mutateUnrelatedByteAfterWrite?: boolean }
     },
   } as unknown as HIDDevice;
 }
+
+function fakeF75Radio(options: { dropBattery?: boolean; conflict?: boolean } = {}) {
+  const requests: number[] = [];
+  const identity = Uint8Array.of(3, 0, 0, 0, 0, 0xcd, 1, 0, 0, 0);
+  const led = f75LedPage();
+  led[14] = 1;
+  const rgb = new Uint8Array(378);
+  rgb[261] = 255;
+  const keymap = new Uint8Array(504);
+  keymap.set([0x0d, 0, 0, 0], 53 * 4);
+  const pages = new Map([
+    [5, identity], [0x4a, Uint8Array.of(100, 1)], [0x44, led], [0x41, keymap],
+    [0x42, rgb], [0x49, new Uint8Array(490)], [0x43, new Uint8Array(512)],
+  ]);
+  let fnAttempts = 0;
+  let rgbAttempts = 0;
+  const device = createFakeReceiver({
+    respond(packet, emit) {
+      const { command, sub } = packet;
+      requests.push(command);
+      assert.equal(packet.payload.length, 0);
+      const page = pages.get(command);
+      assert.ok(page);
+      if (command === 0x4a && options.dropBattery) return true;
+      const total = Math.ceil(page.length / 14);
+      let missing: number[] = [];
+      if (command === 0x41) {
+        keymap[3] = sub === 1 ? 4 : 0x29;
+        if (sub === 1) {
+          if (++fnAttempts === 1) missing = [2, 18, 21, 25];
+          // A late base-layer chunk must never satisfy a pending Fn request.
+          emit(encodeAulaF99ProFrame({ command, sub: 0, index: 0, total, payload: new Uint8Array(14) }));
+        }
+      }
+      if (command === 0x42) {
+        missing = ++rgbAttempts === 1 ? [9, 11] : [2, 4, 12];
+        if (options.conflict && rgbAttempts === 2) page[0] = 1;
+      }
+      for (let index = 0; index < total; index++) {
+        if (missing.includes(index)) continue;
+        emit(encodeAulaF99ProFrame({ command, sub, total, index, payload: page.subarray(index * 14, index * 14 + 14) }));
+      }
+      if (command === 5) {
+        emit(Uint8Array.of(0x13, 0x0a, 1, 0, 4, 5, 100, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x8c));
+      }
+      return true;
+    },
+  });
+  return { client: new AulaF99ProHidClient(device), requests, identity };
+}
+
+test("F75 receiver fails fast on silent identity probes without retrying", async () => {
+  const requests: number[] = [];
+  const client = new AulaF99ProHidClient(createFakeReceiver({
+    respond({ command }) {
+      requests.push(command);
+      return true;
+    },
+  }));
+  await assert.rejects(client.readStatus(), /did not answer\./);
+  assert.deepEqual(requests, [5]);
+  await client.close();
+});
+
+test("F75 receiver identifies the board, handles battery pushes and never sends writes", async () => {
+  for (const dropBattery of [false, true]) {
+    const { client, requests } = fakeF75Radio({ dropBattery });
+    const status = await client.readStatus();
+    assert.equal(status.name, "AULA F75");
+    assert.equal(status.ui?.family, "aula-f75");
+    assert.match(status.ui?.statusNote ?? "", /Read-only.*USB/);
+    assert.equal(status.connectionDetail, "2.4 GHz receiver");
+    assert.equal(status.batteryPercent, 100);
+    assert.equal(status.batteryState, "Full");
+    assert.equal(status.aulaF75?.wirelessFlag, 1);
+    assert.equal(status.aulaF75?.externalPower, false);
+    assert.equal(status.brightness?.value, 3);
+    assert.equal(status.lightingEffects?.find(effect => effect.id === "8")?.label, "Twinkle");
+    assert.equal(requests.filter(command => command === 0x4a).length, 1);
+    await assert.rejects(client.setLighting({ brightness: 1 }), /Read-only.*USB/);
+    assert.equal(requests.at(-1), 5);
+    assert.ok(!requests.includes(4));
+    await client.close();
+  }
+});
+
+test("F75 receiver matches Fn sub-index and merges complementary bursts for full-page reads", async () => {
+  const { client, requests } = fakeF75Radio();
+  assert.equal((await client.readF75Keymap(0))[0]?.keycode, 0x29);
+  assert.equal((await client.readF75Keymap(1))[0]?.keycode, 4);
+  assert.equal((await client.readF75CustomRgb())[9]?.b, 255);
+  assert.equal((await client.readF75Palettes()).length, 161);
+  assert.equal((await client.readF75MacroStore()).length, 512);
+  assert.deepEqual(requests, [5, 0x41, 5, 0x41, 0x41, 5, 0x42, 0x42, 5, 0x49, 5, 0x43]);
+  await client.close();
+  const conflicting = fakeF75Radio({ conflict: true });
+  await assert.rejects(conflicting.client.readF75CustomRgb(), /Inconsistent/);
+  await conflicting.client.close();
+});
+
+test("receiver refuses unknown identities and checks the pairing before direct F99 Pro writes", async () => {
+  const { client, requests, identity } = fakeF75Radio();
+  identity[0] = 0;
+  await assert.rejects(client.setLighting({ brightness: 4 }), /did not identify/);
+  await assert.rejects(client.readStatus(), /did not identify/);
+  assert.deepEqual(requests, [5, 5]);
+  await client.close();
+
+  let pairedF75 = false;
+  const commands: number[] = [];
+  const receiver = new AulaF99ProHidClient(createFakeReceiver({
+    respond({ command }, emit) {
+      commands.push(command);
+      if (!pairedF75 || command !== 5) return false;
+      emit(encodeAulaF99ProFrame({ command, total: 1, index: 0, payload: [3, 0, 0, 0, 0, 0xcd] }));
+      return true;
+    },
+  }));
+  assert.equal((await receiver.setLighting({ brightness: 7 })).brightness, 7);
+  assert.deepEqual(commands.slice(0, 3), [5, 0x44, 4]);
+  assert.equal((await receiver.readStatus()).ui?.family, "aula-f99pro");
+  await assert.rejects(receiver.readF75Keymap(0), /not an F75/);
+  pairedF75 = true;
+  commands.length = 0;
+  await assert.rejects(receiver.setLighting({ brightness: 8 }), /USB/);
+  assert.deepEqual(commands, [5]);
+  await receiver.close();
+});
 
 test("F99 Pro write verification rejects changes to any page byte, including custom lighting", async () => {
   const client = new AulaF99ProHidClient(createFakeReceiver({ mutateUnrelatedByteAfterWrite: true }));

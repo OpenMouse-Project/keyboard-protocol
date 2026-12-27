@@ -13,7 +13,7 @@ import { MchoseKeyboardHidClient } from "./mchose/hid.ts";
 import { AttackSharkR82HEKeyboardHidClient } from "./attackshark/hid.ts";
 import { AttackSharkK85KeyboardHidClient } from "./attackshark/k85-hid.ts";
 import { AulaKeyboardHidClient } from "./aula/hid.ts";
-import { AulaF99ProHidClient } from "./aula/hid.ts";
+import { AulaF75WiredHidClient, AulaF99ProHidClient } from "./aula/hid.ts";
 import { AulaHfdKeyboardHidClient } from "./aula/hid.ts";
 import { HoltekKeyboardHidClient } from "./holtek/hid.ts";
 import { AjazzAk820ProHidClient } from "./ajazz/hid.ts";
@@ -35,6 +35,7 @@ export type SupportedClient =
   | AttackSharkR82HEKeyboardHidClient
   | AttackSharkK85KeyboardHidClient
   | AulaKeyboardHidClient
+  | AulaF75WiredHidClient
   | AulaF99ProHidClient
   | AulaHfdKeyboardHidClient
   | GloriousKeyboardHidClient
@@ -70,6 +71,7 @@ export const DEVICE_DRIVERS: readonly DeviceDriver[] = [
     score: () => 6,
   },
   { brand: "AULA", supports: (device) => AulaKeyboardHidClient.isSupported(device), create: (device) => new AulaKeyboardHidClient(device), score: () => 6 },
+  { brand: "AULA", supports: (device) => AulaF75WiredHidClient.isSupported(device), create: (device) => new AulaF75WiredHidClient(device), score: () => 6 },
   { brand: "AULA", supports: (device) => AulaF99ProHidClient.isSupported(device), create: (device) => new AulaF99ProHidClient(device), score: () => 6 },
   { brand: "AULA", supports: (device) => AulaHfdKeyboardHidClient.isSupported(device), create: (device) => new AulaHfdKeyboardHidClient(device), score: () => 6 },
   { brand: "Cosmic Byte", supports: (device) => HoltekKeyboardHidClient.isSupported(device), create: (device) => new HoltekKeyboardHidClient(device), score: () => 6 },

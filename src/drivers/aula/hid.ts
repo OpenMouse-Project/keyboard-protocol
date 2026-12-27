@@ -58,6 +58,36 @@ import {
   type AulaSystemMode,
   type AulaV3Event,
   type AulaV3Packet,
+  AULA_F75_WIRED_COMMAND,
+  AULA_F75_WIRED_PRODUCT_ID,
+  AULA_F75_WIRED_REPORT_ID,
+  AULA_F75_WIRED_USAGE,
+  AULA_F75_WIRED_USAGE_PAGE,
+  AULA_F75_WIRED_VENDOR_ID,
+  AULA_F75_WIRELESS_COMMAND,
+  AULA_F75_LIGHTING_BRIGHTNESS_MAX,
+  AULA_F75_LIGHTING_EFFECTS,
+  applyAulaF75KeymapPatch,
+  applyAulaF75LedPatch,
+  applyAulaF75PalettePatch,
+  applyAulaF75RgbPatch,
+  decodeAulaF75BatteryPush,
+  decodeAulaF75Keymap,
+  decodeAulaF75Led,
+  decodeAulaF75Palettes,
+  decodeAulaF75Power,
+  decodeAulaF75Rgb,
+  decodeAulaF75WiredFrame,
+  encodeAulaF75WiredRequest,
+  isAulaF75Identity,
+  type AulaF75KeymapEntry,
+  type AulaF75Layer,
+  type AulaF75Led,
+  type AulaF75LedPatch,
+  type AulaF75PaletteColor,
+  type AulaF75Power,
+  type AulaF75RgbEntry,
+  type AulaF75State,
   AULA_F99_PRO_COMMAND,
   AULA_F99_PRO_LIGHTING_BRIGHTNESS_MAX,
   AULA_F99_PRO_LIGHTING_EFFECTS,
@@ -914,6 +944,189 @@ export class AulaKeyboardHidClient {
   }
 }
 
+const F75_READ_DELAY_MS = 30;
+const F75_WRITE_POLL_MS = 80;
+const F75_WRITE_SETTLE_MS = 320;
+const F75_EFFECTS = Object.entries(AULA_F75_LIGHTING_EFFECTS).map(([id, label]) => ({ id, label }));
+const F75_RECEIVER_NOTE = "Read-only over 2.4 GHz receiver; connect via USB cable to change settings.";
+
+function f75Status(state: AulaF75State, wired: boolean): KeyboardStatus {
+  // Over USB cable, the F75 can return `00 11` (0% with external power set)
+  // after switching from 2.4 GHz; hide the 0% so hosts do not show a dead battery.
+  const batteryPercent = wired && state.externalPower && state.batteryPercent === 0
+    ? null
+    : state.batteryPercent;
+  return {
+    brand: "AULA",
+    name: "AULA F75",
+    ui: {
+      family: "aula-f75",
+      settingsReady: true,
+      defaultDisplayName: "AULA F75",
+      ...(!wired && { statusNote: F75_RECEIVER_NOTE }),
+    },
+    connectionType: wired ? "Wired" : "Wireless",
+    connectionDetail: wired ? "USB cable" : "2.4 GHz receiver",
+    firmware: [],
+    firmwareVersion: null,
+    layout: null,
+    serial: null,
+    activeProfile: null,
+    profileCount: null,
+    profileNames: [],
+    batteryPercent,
+    batteryState: batteryPercent === 100 ? "Full" : state.externalPower ? "Unknown" : "Discharging",
+    brightness: { value: state.brightness, min: 0, max: AULA_F75_LIGHTING_BRIGHTNESS_MAX },
+    lightingEffects: F75_EFFECTS,
+    lightingEffect: String(state.effect),
+    aulaF75: state,
+  };
+}
+
+function hasF75Collection(collections: readonly HIDCollectionInfo[]): boolean {
+  return collections.some(collection =>
+    (collection.usagePage === AULA_F75_WIRED_USAGE_PAGE && collection.usage === AULA_F75_WIRED_USAGE
+      && (!collection.featureReports?.length || collection.featureReports.some(report => report.reportId === AULA_F75_WIRED_REPORT_ID)))
+    || hasF75Collection(collection.children),
+  );
+}
+
+/** USB feature reports for the F75. Shared USB IDs require an identity check on each transaction. */
+export class AulaF75WiredHidClient implements KeyboardCommonControls {
+  readonly name = "AULA F75";
+  private queue: Promise<unknown> = Promise.resolve();
+
+  readonly device: HIDDevice;
+
+  constructor(device: HIDDevice) {
+    this.device = device;
+  }
+
+  static isSupported(device: HIDDevice): boolean {
+    return device.vendorId === AULA_F75_WIRED_VENDOR_ID && device.productId === AULA_F75_WIRED_PRODUCT_ID
+      && (device.collections.length === 0 || hasF75Collection(device.collections));
+  }
+
+  async open(): Promise<void> {
+    if (!AulaF75WiredHidClient.isSupported(this.device)) throw new Error("Not an AULA F75 configuration interface.");
+    if (!this.device.opened) await this.device.open();
+  }
+
+  async close(): Promise<void> {
+    await this.run(async () => {
+      if (this.device.opened) await this.device.close();
+    });
+  }
+
+  async readStatus(): Promise<KeyboardStatus> {
+    return f75Status(await this.readState(), true);
+  }
+
+  async readState(): Promise<AulaF75State> {
+    return this.verified(async () => {
+      const power = decodeAulaF75Power(await this.readPage(AULA_F75_WIRED_COMMAND.readPower, 2));
+      return { ...power, ...decodeAulaF75Led(await this.readPage(AULA_F75_WIRED_COMMAND.readLed)) };
+    });
+  }
+
+  async setBrightness(value: number): Promise<number> {
+    return (await this.setLighting({ brightness: value })).brightness;
+  }
+
+  async setLightingEffect(id: string): Promise<void> {
+    if (!F75_EFFECTS.some(effect => effect.id === id)) throw new RangeError("Unknown AULA F75 lighting effect.");
+    await this.setLighting({ effect: Number(id) });
+  }
+
+  async setLighting(patch: AulaF75LedPatch): Promise<AulaF75Led> {
+    const { readLed, writeLed } = AULA_F75_WIRED_COMMAND;
+    return decodeAulaF75Led(await this.updatePage(readLed, writeLed, page => applyAulaF75LedPatch(page, patch)));
+  }
+
+  async setSettings(patch: AulaF75LedPatch): Promise<AulaF75Led> {
+    return this.setLighting(patch);
+  }
+
+  async readCustomRgb(): Promise<AulaF75RgbEntry[]> {
+    return this.verified(async () => decodeAulaF75Rgb(await this.readPage(AULA_F75_WIRED_COMMAND.readRgb)));
+  }
+
+  async setCustomRgb(patches: readonly AulaF75RgbEntry[]): Promise<AulaF75RgbEntry[]> {
+    const { readRgb, writeRgb } = AULA_F75_WIRED_COMMAND;
+    return decodeAulaF75Rgb(await this.updatePage(readRgb, writeRgb, page => applyAulaF75RgbPatch(page, patches)));
+  }
+
+  async readPalettes(): Promise<AulaF75PaletteColor[]> {
+    return this.verified(async () => decodeAulaF75Palettes(await this.readPage(AULA_F75_WIRED_COMMAND.readPalette)));
+  }
+
+  async setPaletteColors(patches: readonly AulaF75PaletteColor[]): Promise<AulaF75PaletteColor[]> {
+    const { readPalette, writePalette } = AULA_F75_WIRED_COMMAND;
+    return decodeAulaF75Palettes(await this.updatePage(readPalette, writePalette, page => applyAulaF75PalettePatch(page, patches)));
+  }
+
+  async readKeymap(layer: AulaF75Layer): Promise<AulaF75KeymapEntry[]> {
+    return this.verified(async () => decodeAulaF75Keymap(await this.readPage(AULA_F75_WIRED_COMMAND.readKeymap, layer)));
+  }
+
+  async setKeymap(layer: AulaF75Layer, patches: readonly AulaF75KeymapEntry[]): Promise<AulaF75KeymapEntry[]> {
+    const { readKeymap, writeKeymap } = AULA_F75_WIRED_COMMAND;
+    return decodeAulaF75Keymap(await this.updatePage(readKeymap, writeKeymap, page => applyAulaF75KeymapPatch(page, patches), layer));
+  }
+
+  async readMacroStore(): Promise<Uint8Array> {
+    return this.verified(() => this.readPage(AULA_F75_WIRED_COMMAND.readMacro));
+  }
+
+  private run<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(task, task);
+    this.queue = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  private verified<T>(task: () => Promise<T>): Promise<T> {
+    return this.run(async () => {
+      await this.open();
+      const identity = await this.readPage(AULA_F75_WIRED_COMMAND.readInfo, 1);
+      if (!isAulaF75Identity(identity)) throw new Error("USB device did not identify as an AULA F75.");
+      return task();
+    });
+  }
+
+  private async readPage(command: number, param = 0): Promise<Uint8Array> {
+    const request = encodeAulaF75WiredRequest(command, param);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await this.device.sendFeatureReport(AULA_F75_WIRED_REPORT_ID, request);
+      await new Promise(resolve => setTimeout(resolve, F75_READ_DELAY_MS));
+      const reply = decodeAulaF75WiredFrame(await this.device.receiveFeatureReport(AULA_F75_WIRED_REPORT_ID));
+      if (reply?.command === command && reply.param === param) return reply.payload;
+    }
+    throw new Error(`AULA F75 did not return a valid reply to 0x${command.toString(16)}.`);
+  }
+
+  private updatePage(read: number, write: number, patch: (page: Uint8Array) => Uint8Array, param = 0): Promise<Uint8Array> {
+    return this.verified(async () => {
+      const current = await this.readPage(read, param);
+      const next = patch(current);
+      if (sameBytes(current, next)) return current;
+      await this.device.sendFeatureReport(AULA_F75_WIRED_REPORT_ID, encodeAulaF75WiredRequest(write, param, next));
+      await new Promise(resolve => setTimeout(resolve, F75_WRITE_POLL_MS));
+      let confirmed = await this.readPage(read, param);
+      // Fast boards commit by the first poll; give slower firmware one full settle window if still unchanged.
+      if (sameBytes(current, confirmed)) {
+        await new Promise(resolve => setTimeout(resolve, F75_WRITE_SETTLE_MS));
+        confirmed = await this.readPage(read, param);
+      }
+      if (!sameBytes(next, confirmed)) throw new Error(`AULA F75 read-back mismatch for 0x${write.toString(16)}.`);
+      return confirmed;
+    });
+  }
+}
+
+function sameBytes(expected: Uint8Array, actual: Uint8Array): boolean {
+  return expected.length === actual.length && expected.every((value, index) => actual[index] === value);
+}
+
 const READ_TIMEOUT_MS = 1800;
 const WRITE_FRAGMENT_DELAY_MS = 20;
 const WRITE_SETTLE_DELAY_MS = 50;
@@ -928,6 +1141,7 @@ function hasReceiverCollection(collections: readonly HIDCollectionInfo[]): boole
 
 interface PendingRead {
   command: number;
+  sub: number;
   total: number | null;
   chunks: Map<number, Uint8Array>;
   timer: ReturnType<typeof setTimeout>;
@@ -936,14 +1150,16 @@ interface PendingRead {
 }
 
 /**
- * WebHID client for an AULA F99 Pro paired through its 2.4 GHz receiver.
+ * Shared 2.4 GHz receiver for F99 Pro and read-only F75 keyboards.
  * The receiver's 0x13 protocol is distinct from both the wired protocol and
- * AULA Wireless8K. Only lighting-page writes are exposed here.
+ * AULA Wireless8K. Only F99 Pro lighting writes are exposed here.
  */
 export class AulaF99ProHidClient {
   readonly device: HIDDevice;
   private queue: Promise<unknown> = Promise.resolve();
   private listening = false;
+  private verifiedModel: "f75" | "f99pro" | null = null;
+  private batteryPush: AulaF75Power | null = null;
   private pendingRead: PendingRead | null = null;
   private readonly onInputReport = (event: HIDInputReportEvent) => this.handleInputReport(event);
 
@@ -957,11 +1173,11 @@ export class AulaF99ProHidClient {
   }
 
   get name(): string {
-    return "AULA F99 Pro";
+    return this.verifiedModel === "f75" ? "AULA F75" : "AULA F99 Pro";
   }
 
   async open(): Promise<void> {
-    if (!AulaF99ProHidClient.isSupported(this.device)) throw new Error("Not an AULA F99 Pro 2.4 GHz receiver.");
+    if (!AulaF99ProHidClient.isSupported(this.device)) throw new Error("Not an AULA F99 Pro / F75 2.4 GHz receiver.");
     if (!this.device.opened) await this.device.open();
     if (!this.listening) {
       this.device.addEventListener("inputreport", this.onInputReport);
@@ -971,6 +1187,8 @@ export class AulaF99ProHidClient {
 
   async close(): Promise<void> {
     await this.run(async () => {
+      this.verifiedModel = null;
+      this.batteryPush = null;
       if (this.listening) {
         this.device.removeEventListener("inputreport", this.onInputReport);
         this.listening = false;
@@ -981,11 +1199,48 @@ export class AulaF99ProHidClient {
   }
 
   async readState(): Promise<AulaF99ProState> {
-    return this.run(() => this.readStateInternal());
+    return this.run(async () => {
+      await this.requireF99Pro();
+      return this.readStateInternal();
+    });
+  }
+
+  async readF75State(): Promise<AulaF75State> {
+    return this.run(async () => {
+      await this.requireF75();
+      return this.readF75StateInternal();
+    });
+  }
+
+  async readF75Keymap(layer: AulaF75Layer): Promise<AulaF75KeymapEntry[]> {
+    if (layer !== 0 && layer !== 1) throw new RangeError("AULA F75 layer must be 0 or 1.");
+    return decodeAulaF75Keymap(await this.readF75Page(AULA_F75_WIRELESS_COMMAND.readKeymap, 504, layer));
+  }
+
+  async readF75CustomRgb(): Promise<AulaF75RgbEntry[]> {
+    return decodeAulaF75Rgb(await this.readF75Page(AULA_F75_WIRELESS_COMMAND.readRgb, 378));
+  }
+
+  async readF75Palettes(): Promise<AulaF75PaletteColor[]> {
+    return decodeAulaF75Palettes(await this.readF75Page(AULA_F75_WIRELESS_COMMAND.readPalette, 490));
+  }
+
+  async readF75MacroStore(): Promise<Uint8Array> {
+    return this.readF75Page(AULA_F75_WIRELESS_COMMAND.readMacro, 512);
+  }
+
+  private readF75Page(command: number, length: number, sub = 0): Promise<Uint8Array> {
+    return this.run(async () => {
+      await this.requireF75();
+      const page = await this.exchangeRead(command, sub);
+      if (page.length !== length) throw new Error(`Unexpected AULA F75 page size (${page.length} bytes).`);
+      return page;
+    });
   }
 
   async readStatus(): Promise<KeyboardStatus> {
     return this.run(async () => {
+      if (await this.identify() === "f75") return f75Status(await this.readF75StateInternal(), false);
       const state = await this.readStateInternal();
       return {
         brand: "AULA",
@@ -1014,25 +1269,53 @@ export class AulaF99ProHidClient {
 
   async setLighting(patch: AulaF99ProLightingPatch): Promise<AulaF99ProState> {
     return this.run(async () => {
-      await this.open();
+      // A receiver can be re-paired between calls, even while the HID device stays open.
+      await this.requireF99Pro();
       const current = await this.readLightingPage();
       const next = applyAulaF99ProLightingPatch(current, patch);
       await this.writeLightingPage(next);
       await this.delay(WRITE_SETTLE_DELAY_MS);
       const confirmed = await this.readLightingPage();
-      if (!lightingPageMatches(next, confirmed)) throw new Error("AULA F99 Pro did not confirm the lighting change.");
+      if (!sameBytes(next, confirmed)) throw new Error("AULA F99 Pro did not confirm the lighting change.");
       return this.readStateInternal();
     });
   }
 
-  private async readStateInternal(): Promise<AulaF99ProState> {
+  private async identify(): Promise<"f75" | "f99pro"> {
     await this.open();
+    this.verifiedModel = null;
+    this.batteryPush = null;
     const identity = await this.exchangeRead(AULA_F99_PRO_COMMAND.readIdentity);
-    if (identity.length < 6 || identity[5] !== 0x58) {
+    if (isAulaF75Identity(identity)) this.verifiedModel = "f75";
+    else if (identity[5] === 0x58) this.verifiedModel = "f99pro";
+    else {
       const code = identity[5] === undefined ? "unknown" : `0x${identity[5]!.toString(16).padStart(2, "0")}`;
-      throw new Error(`The paired AULA receiver did not identify an F99 Pro keyboard (${code}).`);
+      throw new Error(`The paired AULA receiver did not identify an F99 Pro or F75 keyboard (${code}).`);
     }
+    return this.verifiedModel;
+  }
 
+  private async requireF99Pro(): Promise<void> {
+    if (await this.identify() !== "f99pro") throw new Error(`AULA F75: ${F75_RECEIVER_NOTE}`);
+  }
+
+  private async requireF75(): Promise<void> {
+    if (await this.identify() !== "f75") throw new Error("The paired AULA keyboard is not an F75.");
+  }
+
+  private async readF75StateInternal(): Promise<AulaF75State> {
+    let power: AulaF75Power;
+    try {
+      power = decodeAulaF75Power(await this.exchangeRead(AULA_F75_WIRELESS_COMMAND.readBattery));
+    } catch (error) {
+      if (!this.batteryPush) throw error;
+      power = this.batteryPush;
+    }
+    const led = decodeAulaF75Led(await this.exchangeRead(AULA_F75_WIRELESS_COMMAND.readLed));
+    return { ...power, ...led };
+  }
+
+  private async readStateInternal(): Promise<AulaF99ProState> {
     let batteryPercent: number | null = null;
     let charging: boolean | null = null;
     try {
@@ -1046,7 +1329,7 @@ export class AulaF99ProHidClient {
     }
 
     const lighting = decodeAulaF99ProLightingPage(await this.readLightingPage());
-    return { modelCode: identity[5]!, batteryPercent, charging, ...lighting };
+    return { modelCode: 0x58, batteryPercent, charging, ...lighting };
   }
 
   private async readLightingPage(): Promise<Uint8Array> {
@@ -1065,34 +1348,60 @@ export class AulaF99ProHidClient {
     }
   }
 
-  private exchangeRead(command: number): Promise<Uint8Array> {
-    if (this.pendingRead) return Promise.reject(new Error("An AULA F99 Pro read is already in progress."));
+  private exchangeRead(command: number, sub = 0): Promise<Uint8Array> {
+    if (this.pendingRead) return Promise.reject(new Error("An AULA receiver read is already in progress."));
+    const request = encodeAulaF99ProReadRequest(command, sub);
     return new Promise<Uint8Array>((resolve, reject) => {
+      // Radio bursts can lose different fragments. Keep matching chunks across retries.
+      let attempts = 0;
+      const send = () => {
+        attempts++;
+        void this.sendFrame(request).catch((error: unknown) => this.failPendingRead(pending, asError(error)));
+      };
+      const onTimeout = () => {
+        if (this.pendingRead !== pending) return;
+        // Only retry when partial chunks arrived; a silent receiver (USB mode or asleep) should fail fast.
+        if (pending.chunks.size === 0) {
+          this.failPendingRead(pending, new Error("AULA receiver did not answer."));
+          return;
+        }
+        if (attempts >= 4) {
+          this.failPendingRead(pending, new Error("AULA receiver did not answer completely after 4 attempts."));
+          return;
+        }
+        pending.timer = setTimeout(onTimeout, READ_TIMEOUT_MS);
+        send();
+      };
       const pending: PendingRead = {
-        command,
-        total: null,
-        chunks: new Map(),
-        timer: setTimeout(() => this.failPendingRead(pending, new Error("AULA F99 Pro receiver did not answer.")), READ_TIMEOUT_MS),
-        resolve,
-        reject,
+        command, sub, total: null, chunks: new Map(),
+        timer: setTimeout(onTimeout, READ_TIMEOUT_MS),
+        resolve, reject,
       };
       this.pendingRead = pending;
-      void this.sendFrame(encodeAulaF99ProReadRequest(command)).catch((error: unknown) => {
-        this.failPendingRead(pending, asError(error));
-      });
+      send();
     });
   }
 
   private handleInputReport(event: HIDInputReportEvent): void {
     if (event.reportId !== AULA_F99_PRO_REPORT_ID) return;
     const packet = decodeAulaF99ProFrame(event.data);
-    const pending = this.pendingRead;
-    if (!packet || !pending || packet.command !== pending.command || packet.operation !== "read") return;
-    if (packet.rejected) {
-      this.failPendingRead(pending, new Error(`AULA F99 Pro rejected read command 0x${packet.command.toString(16)}.`));
+    if (!packet) return;
+    const push = decodeAulaF75BatteryPush(packet);
+    if (push) {
+      this.batteryPush = push;
       return;
     }
-    if (pending.total !== null && pending.total !== packet.total) return;
+    const pending = this.pendingRead;
+    if (!pending || packet.command !== pending.command || packet.sub !== pending.sub) return;
+    if (packet.rejected) {
+      this.failPendingRead(pending, new Error(`AULA receiver rejected read command 0x${packet.command.toString(16)}.`));
+      return;
+    }
+    const previous = pending.chunks.get(packet.index);
+    if ((pending.total !== null && pending.total !== packet.total) || (previous && !sameBytes(previous, packet.payload))) {
+      this.failPendingRead(pending, new Error("Inconsistent AULA receiver fragments."));
+      return;
+    }
     pending.total = packet.total;
     pending.chunks.set(packet.index, packet.payload);
     if (pending.chunks.size !== pending.total) return;
@@ -1131,12 +1440,6 @@ export class AulaF99ProHidClient {
   private delay(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
-}
-
-function lightingPageMatches(expected: Uint8Array, actual: Uint8Array): boolean {
-  return expected.length === AULA_F99_PRO_LIGHTING_PAGE_SIZE
-    && actual.length === expected.length
-    && expected.every((value, index) => actual[index] === value);
 }
 
 function asError(error: unknown): Error {
