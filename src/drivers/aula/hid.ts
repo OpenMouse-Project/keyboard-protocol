@@ -1144,6 +1144,7 @@ interface PendingRead {
   sub: number;
   total: number | null;
   chunks: Map<number, Uint8Array>;
+  burstIndices: Set<number> | null;
   timer: ReturnType<typeof setTimeout>;
   resolve(value: Uint8Array): void;
   reject(error: Error): void;
@@ -1333,7 +1334,7 @@ export class AulaF99ProHidClient {
   }
 
   private async readLightingPage(): Promise<Uint8Array> {
-    const page = await this.exchangeRead(AULA_F99_PRO_COMMAND.readLightingPage);
+    const page = await this.exchangeRead(AULA_F99_PRO_COMMAND.readLightingPage, 0, "single-burst");
     if (page.length < AULA_F99_PRO_LIGHTING_PAGE_SIZE) {
       throw new Error(`AULA F99 Pro returned an incomplete lighting page (${page.length} bytes).`);
     }
@@ -1348,11 +1349,10 @@ export class AulaF99ProHidClient {
     }
   }
 
-  private exchangeRead(command: number, sub = 0): Promise<Uint8Array> {
+  private exchangeRead(command: number, sub = 0, policy: "merge" | "single-burst" = "merge"): Promise<Uint8Array> {
     if (this.pendingRead) return Promise.reject(new Error("An AULA receiver read is already in progress."));
     const request = encodeAulaF99ProReadRequest(command, sub);
     return new Promise<Uint8Array>((resolve, reject) => {
-      // Radio bursts can lose different fragments. Keep matching chunks across retries.
       let attempts = 0;
       const send = () => {
         attempts++;
@@ -1369,11 +1369,15 @@ export class AulaF99ProHidClient {
           this.failPendingRead(pending, new Error("AULA receiver did not answer completely after 4 attempts."));
           return;
         }
+        // For writable pages, retain old chunks only to detect conflicts. A retry
+        // can fill the last gap before it reports changes to the rest of the page.
+        pending.burstIndices?.clear();
         pending.timer = setTimeout(onTimeout, READ_TIMEOUT_MS);
         send();
       };
       const pending: PendingRead = {
         command, sub, total: null, chunks: new Map(),
+        burstIndices: policy === "single-burst" ? new Set() : null,
         timer: setTimeout(onTimeout, READ_TIMEOUT_MS),
         resolve, reject,
       };
@@ -1404,7 +1408,8 @@ export class AulaF99ProHidClient {
     }
     pending.total = packet.total;
     pending.chunks.set(packet.index, packet.payload);
-    if (pending.chunks.size !== pending.total) return;
+    pending.burstIndices?.add(packet.index);
+    if ((pending.burstIndices ?? pending.chunks).size !== pending.total) return;
 
     const length = Array.from(pending.chunks.values()).reduce((sum, chunk) => sum + chunk.length, 0);
     const result = new Uint8Array(length);

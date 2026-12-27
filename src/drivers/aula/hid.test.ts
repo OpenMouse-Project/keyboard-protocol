@@ -745,6 +745,8 @@ test("F75 USB waits for a second read-back if the first poll still returns the p
 
 function createFakeReceiver(options: {
   mutateUnrelatedByteAfterWrite?: boolean;
+  dropFirstLightingChunk?: boolean;
+  changeLightingBeforeRetry?: boolean;
   respond?: (packet: AulaF99ProFrame, emit: (frame: Uint8Array) => void) => boolean;
 } = {}): HIDDevice {
   const listeners = new Set<(event: HIDInputReportEvent) => void>();
@@ -759,6 +761,7 @@ function createFakeReceiver(options: {
   let writeTotal = 0;
   const writeChunks = new Map<number, Uint8Array>();
   let hasMutated = false;
+  let lightingReads = 0;
 
   const emit = (frame: Uint8Array) => {
     const event = {
@@ -769,8 +772,12 @@ function createFakeReceiver(options: {
   };
 
   const sendReadReply = (command: number, payload: Uint8Array) => {
+    const lighting = command === AULA_F99_PRO_COMMAND.readLightingPage;
+    if (lighting) lightingReads++;
+    if (lighting && lightingReads === 2 && options.changeLightingBeforeRetry) payload[0x70] ^= 1;
     const total = Math.max(1, Math.ceil(payload.length / AULA_F99_PRO_FRAME_DATA_SIZE));
     for (let index = 0; index < total; index += 1) {
+      if (lighting && lightingReads === 1 && options.dropFirstLightingChunk && index === 0) continue;
       const start = index * AULA_F99_PRO_FRAME_DATA_SIZE;
       const frame = encodeAulaF99ProFrame({
         command,
@@ -970,6 +977,27 @@ test("receiver refuses unknown identities and checks the pairing before direct F
   await assert.rejects(receiver.setLighting({ brightness: 8 }), /USB/);
   assert.deepEqual(commands, [5]);
   await receiver.close();
+});
+
+test("F99 Pro checks later retry fragments before writing even when the first fills the only gap", async () => {
+  let writes = 0;
+  const client = new AulaF99ProHidClient(createFakeReceiver({
+    dropFirstLightingChunk: true,
+    changeLightingBeforeRetry: true,
+    respond(packet) {
+      if (packet.operation === "write") writes++;
+      return false;
+    },
+  }));
+  await assert.rejects(client.setLighting({ brightness: 7 }), /Inconsistent AULA receiver fragments/);
+  assert.equal(writes, 0);
+  await client.close();
+});
+
+test("F99 Pro accepts a complete lighting retry when the repeated fragments match", async () => {
+  const client = new AulaF99ProHidClient(createFakeReceiver({ dropFirstLightingChunk: true }));
+  await client.setLighting({ brightness: 7 });
+  await client.close();
 });
 
 test("F99 Pro write verification rejects changes to any page byte, including custom lighting", async () => {
