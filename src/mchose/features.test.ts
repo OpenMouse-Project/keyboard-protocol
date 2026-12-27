@@ -226,6 +226,14 @@ test("an unchanged lighting zone in another property order is not rechecked", ()
 test("the vendor app's name codes read as names, or as no name", () => {
   assert.equal(mchoseDisplayProfileName("i18n<defaultOnboard>"), null);
   assert.equal(mchoseDisplayProfileName("i18n<defaultOnboard>3"), null);
+  assert.equal(mchoseDisplayProfileName("i18n<384>"), "FPS Configuration");
+  assert.equal(mchoseDisplayProfileName("i18n<382>"), "Beginner Configuration");
+  assert.equal(mchoseDisplayProfileName("i18n<386>2"), "Extreme Configuration 2");
+  assert.equal(mchoseDisplayProfileName("i18n<preset4.title>"), "Office Work");
+  assert.equal(mchoseDisplayProfileName("i18n<unknownKey>"), null);
+  assert.equal(mchoseDisplayProfileName("i18n<toString>"), null);
+  assert.equal(mchoseDisplayProfileName("i18n<__proto__>"), null);
+  assert.equal(mchoseDisplayProfileName("i18n<constructor>"), null);
   assert.equal(mchoseDisplayProfileName("EQ<apex@-1:0>QE"), null);
   assert.equal(mchoseDisplayProfileName("lang<无畏契约明星主播,VALORANT star streamer>"), "VALORANT star streamer");
   assert.equal(mchoseDisplayProfileName('lang<{"zh": "均衡", "en": "Balanced"}>'), "Balanced");

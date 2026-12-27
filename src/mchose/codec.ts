@@ -520,8 +520,24 @@ export function decodeMchoseProfileNames(bytes: ArrayLike<number>): (string | nu
  * `i18n<defaultOnboard>3` is its default for an unnamed slot, and
  * `lang<...>` holds a name in several languages, of which English is shown.
  */
+/** Built-in M HUB preset names stored in the custom area as `i18n<key>`. */
+const MCHOSE_I18N_PROFILE_NAMES: ReadonlyMap<string, string> = /* @__PURE__ */ new Map([
+  ["382", "Beginner Configuration"],
+  ["384", "FPS Configuration"],
+  ["386", "Extreme Configuration"],
+  ["preset4.title", "Office Work"],
+  ["preset5.title", "MOBA Game"],
+  ["preset6.title", "FPS Game"],
+  ["word.default", "Default"],
+]);
+
 export function mchoseDisplayProfileName(name: string | null): string | null {
   if (name === null || /^EQ<.*>QE$/.test(name) || /^i18n<defaultOnboard>\d*$/.test(name)) return null;
+  const i18n = /^i18n<([^>]+)>(\d*)$/.exec(name);
+  if (i18n) {
+    const label = MCHOSE_I18N_PROFILE_NAMES.get(i18n[1]!);
+    return label ? `${label}${i18n[2] ? ` ${i18n[2]}` : ""}` : null;
+  }
   const multi = /^lang<([\s\S]*)>$/.exec(name);
   if (!multi) return name;
   const body = multi[1]!;
@@ -733,6 +749,23 @@ export const MCHOSE_ACE68_SWITCHES: readonly { value: number; name: string }[] =
   { value: 0, name: "Default" },
   { value: 1, name: "Taishan Magnetic Switch GT" },
   { value: 2, name: "Kailh Magnetic God Switch" },
+];
+
+/** Switch types the vendor app offers for the Ace 68 II / Ace 68 Pro (0x41E4:0x2116), by value. */
+export const MCHOSE_ACE68_PRO_SWITCHES: readonly { value: number; name: string }[] = [
+  { value: 0, name: "Default" },
+  { value: 1, name: "Ice Blue Magnetic Switch" },
+  { value: 2, name: "KTEK Magnetic Switch" },
+  { value: 3, name: "TTC Uranus Magnetic Switch-SE" },
+  { value: 4, name: "TTC Uranus Magnetic Switch-Standard" },
+  { value: 5, name: "TTC Uranus Magnetic Switch eSports" },
+  { value: 6, name: "Star Hunt Magnetic Switch" },
+  { value: 7, name: "TTC Magneto Switch" },
+  { value: 8, name: "Ice Rhino Magnetic Switch" },
+  { value: 9, name: "Starburst Magnetic Switch" },
+  { value: 10, name: "Kailh Magnetic God Switch" },
+  { value: 11, name: "KTEK Magnetic Switch Max" },
+  { value: 12, name: "Flash Magnetic Switch" },
 ];
 
 function assertRange(value: number, range: { min: number; max: number }, what: string): void {

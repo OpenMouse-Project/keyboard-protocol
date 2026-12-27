@@ -22,7 +22,7 @@ export const MCHOSE_ACTION_TYPE = {
   media: 0x30,
   /** `code1` 1 power, 2 sleep, 4 wake. */
   system: 0x40,
-  /** `code1` macro slot (0-15). */
+  /** `code1` macro slot (0-15), `code2` play mode (0 while held, 1 once, 255 toggle). */
   macro: 0x70,
   /** `code1` DKS slot. */
   dks: 0x90,

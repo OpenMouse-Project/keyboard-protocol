@@ -72,6 +72,12 @@ test("device info reads firmware, build date and controller", () => {
     buildDate: "Nov 8 2025,16:25:57",
     chip: "GL8KH-PRO",
   });
+  // Captured from an Ace 68 II (0x41E4:0x2116, firmware 121): 22-byte reply with no controller name.
+  assert.deepEqual(decodeMchoseInfo(bytes("21 01 4e 6f 76 20 20 38 20 32 30 32 35 2c 31 35 3a 35 39 3a 32 33")), {
+    firmwareVersion: "121",
+    buildDate: "Nov 8 2025,15:59:23",
+    chip: null,
+  });
   assert.deepEqual(decodeMchoseInfo(bytes("17 01")), { firmwareVersion: "117", buildDate: null, chip: null });
 });
 
@@ -176,6 +182,8 @@ test("table writes send only the windows that changed", () => {
 test("the catalog and layout cover the Ace 68 Air", () => {
   assert.equal(mchoseProduct(0x41e4, 0x2132)?.verified, true);
   assert.equal(mchoseProduct(0x41e4, 0x2120)?.verified, false);
+  assert.equal(mchoseProduct(0x41e4, 0x2116)?.name, "Ace 68 II");
+  assert.equal(mchoseProduct(0x41e4, 0x2116)?.verified, true);
   assert.equal(mchoseProduct(0x3837, 0x2132), undefined);
   assert.equal(mchoseProduct(0x3837, 0x3024)?.name, "Ace 68 V2 III");
   assert.equal(mchoseProduct(0x3837, 0x3024)?.verified, false);
@@ -200,8 +208,10 @@ test("every MCHOSE product has its model details", async () => {
   for (const product of MCHOSE_PRODUCTS) {
     const model = mchoseModel(product.productId);
     assert.ok(model, product.name);
-    assert.ok(model.layout.length > 0 && model.effects.main.length > 0 && model.switches.length > 0 && model.fullTravel > 0, product.name);
+    assert.ok(model.layout.length > 0 && model.effects.main.length > 0 && model.switches.length > 0 && model.precisions.length > 0 && model.fullTravel > 0, product.name);
   }
+  assert.deepEqual(mchoseModel(0x2116)?.precisions, [0, 1]);
+  assert.deepEqual(mchoseModel(0x2132)?.precisions, [0, 1, 2]);
 });
 
 test("the profile table is edited the way the M HUB page writes it", async () => {
