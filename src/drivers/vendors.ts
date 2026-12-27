@@ -1,3 +1,4 @@
+import { usesHuntsmanTklControl } from "./razer/control.ts";
 import { M484_VENDOR_ID, M484_USB_PRODUCT_ID, M484_USAGE_PAGE, M484_USAGE } from "../redragon/packets.ts";
 import {
   ARBITER_CONFIG_USAGE,
@@ -140,16 +141,11 @@ export const KOCHI_HID_FILTERS: HIDDeviceFilter[] = [{
   usagePage: KOCHI_CONFIG_USAGE_PAGE, usage: KOCHI_CONFIG_USAGE,
 }];
 
-/**
- * Razer keyboards put the 90-byte control channel on the Generic Desktop /
- * Mouse collection. Each catalogued keyboard id is filtered explicitly so a
- * Razer mouse with the same collection never appears in the keyboard picker.
- */
+// Huntsman TKL control reports can live outside the Mouse collection.
 export const RAZER_HID_FILTERS: HIDDeviceFilter[] = RAZER_KEYBOARD_PRODUCT_IDS.map((productId) => ({
   vendorId: RAZER_VENDOR_ID,
   productId,
-  usagePage: 0x0001,
-  usage: 0x0002,
+  ...(usesHuntsmanTklControl(productId) ? {} : { usagePage: 0x0001, usage: 0x0002 }),
 }));
 
 /**
