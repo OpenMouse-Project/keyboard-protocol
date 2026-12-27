@@ -1,10 +1,10 @@
 import type { M484Identity } from "./identity.ts";
 import {
-  encodeM484KeymapPage, encodeM484OrdinaryBinding, m484FactoryKeymap, m484KeymapBinding,
-  K721WRB_ROTARY_ACTIONS, M484_KEYMAP_PAGE_COUNT, M484_KEYMAP_PLANE_SIZE, M484_KEYMAP_RECORD_SIZE, withM484KeymapBinding,
+  encodeM484KeymapPage, encodeM484OrdinaryBinding, m484FactoryKeymap, m484KeymapBinding, m484KeymapSlots,
+  M484_KEYMAP_PAGE_COUNT, M484_KEYMAP_PLANE_SIZE, M484_KEYMAP_RECORD_SIZE, withM484KeymapBinding,
   type M484OrdinaryAction, type M484KeymapLayer,
 } from "./keymap-pages.ts";
-import { REDRAGON_K721WRB_LAYOUT } from "./layout.ts";
+import { identifyM484Model } from "./models.ts";
 import { encodeM484MacroSlot } from "./macro.ts";
 import { decodeM484AdvancedRecord, encodeM484AdvancedRecord, M484_ADVANCED_RECORD_SIZE, M484_ADVANCED_SLOT_COUNT, type M484SingleKeyAdvancedAssignment, type M484DepthPriorityAssignment } from "./advanced-record.ts";
 import { decodeM484ManagedMacro, encodeM484ManagedMacro, type M484MacroEvent } from "./managed-macro.ts";
@@ -12,10 +12,6 @@ import { encodeM484Request, M484_COMMAND } from "./packets.ts";
 
 const FORMAT = "openmouse-m484-managed-keymap-v1";
 const fields = ["board", "hardwareCode", "deviceClass", "makerCode", "product", "firmware", "build"] as const;
-const editable = new Set([
-  ...REDRAGON_K721WRB_LAYOUT.keys.filter(key => key.factoryUsage !== null).map(key => key.index),
-  ...K721WRB_ROTARY_ACTIONS.filter(key => key.mode === "media").map(key => key.index),
-]);
 const equal = (a: ArrayLike<number>, b: ArrayLike<number>) => a.length === b.length && Array.from(a).every((byte, i) => byte === b[i]);
 
 /** Complete host-authored image, never an onboard read-back. JSON-safe for recovery files. */
@@ -82,8 +78,12 @@ function checkOrdinary(binding: Uint8Array, layer: M484KeymapLayer): void {
 type PhysicalAdvanced = Extract<M484SingleKeyAdvancedAssignment, { kind: "mt" | "tgl" | "dks" }>;
 export type M484ManagedAssignment = M484OrdinaryAction | PhysicalAdvanced | { kind: "macro"; events: readonly M484MacroEvent[] };
 
-const physical = new Map(REDRAGON_K721WRB_LAYOUT.keys.flatMap(key =>
-  key.factoryUsage === null ? [] : [[key.index, key.factoryUsage] as const]));
+/** The keymap slots of the catalog model this identity names. */
+function slotsFor(identity: M484Identity) {
+  const model = identifyM484Model(identity);
+  if (!model) throw new Error("Managed M484 keymaps require a catalogued model.");
+  return m484KeymapSlots(model);
+}
 
 function advancedRecord(bytes: Uint8Array): PhysicalAdvanced | M484DepthPriorityAssignment {
   const value = decodeM484AdvancedRecord(bytes);
@@ -102,6 +102,7 @@ export function parseM484ManagedKeymap(input: unknown, identity: M484Identity): 
   if (!factory || !record(input) || input.format !== FORMAT || input.source !== "host-managed") {
     throw new Error("Managed M484 keymaps require the exact reference firmware and format.");
   }
+  const { editable, physical } = slotsFor(identity);
   const supplied = input.identity;
   if (!record(supplied) || !fields.every(field => supplied[field] === identity[field])) {
     throw new Error("The managed keymap is for a different M484 identity.");
@@ -184,6 +185,7 @@ export type M484BindingMark = "default" | "remap" | "macro" | "mt" | "dks" | "tg
  */
 export function inspectM484ManagedBinding(image: M484ManagedKeymap, factory: Uint8Array, index: number,
   layer: M484KeymapLayer = "base"): { mark: M484BindingMark; action?: M484OrdinaryAction } {
+  const { physical } = slotsFor(image.identity);
   const binding = m484KeymapBinding(Uint8Array.from(image[layer]), index);
   const isDefault = layer === "fn" ? !binding.some(Boolean) : equal(binding, m484KeymapBinding(factory, index));
   const action = ordinaryAction(binding);
@@ -237,7 +239,9 @@ export function encodeM484ManagedKeymap(input: M484ManagedKeymap, identity: M484
   const frames: Uint8Array<ArrayBuffer>[] = [];
   for (const layer of ["base", "fn"] as const) {
     const plane = Uint8Array.from(image[layer]);
-    for (let page = 0; page < M484_KEYMAP_PAGE_COUNT; page++) frames.push(encodeM484KeymapPage(layer, page, plane, image.disabledBase));
+    for (let page = 0; page < M484_KEYMAP_PAGE_COUNT; page++) {
+      frames.push(encodeM484KeymapPage(layer, page, plane, image.disabledBase, identifyM484Model(identity)!));
+    }
   }
   image.macros.forEach((slot, index) => frames.push(...encodeM484MacroSlot(index, Uint8Array.from(slot))));
   image.advanced.forEach((slot, index) => frames.push(encodeM484Request([M484_COMMAND.advancedKeys, index, 0, 0, slot.length, ...slot])));
@@ -255,6 +259,7 @@ export function editM484ManagedAssignment(input: M484ManagedKeymap, index: numbe
 function editManagedLayer(input: M484ManagedKeymap, layer: M484KeymapLayer, index: number,
   assignment: M484ManagedAssignment | "factory", protectedIndices: readonly number[]): M484ManagedKeymap {
   const image = parseM484ManagedKeymap(input, input.identity);
+  const { editable, physical } = slotsFor(image.identity);
   if (layer === "fn" ? !physical.has(index) || protectedIndices.includes(index) : !editable.has(index)) {
     throw new Error("A reserved or protected M484 position was changed.");
   }
@@ -322,6 +327,7 @@ export function validateM484ManagedTravel(image: M484ManagedKeymap, minimumMm: n
  */
 export function addM484ManagedRapidSwitch(input: M484ManagedKeymap, first: number, second: number): M484ManagedKeymap {
   const image = parseM484ManagedKeymap(input, input.identity);
+  const { physical } = slotsFor(image.identity);
   const a = physical.get(first), b = physical.get(second);
   if (a === undefined || b === undefined || first === second) throw new Error("Choose two distinct physical M484 keys.");
   const factory = m484FactoryKeymap(image.identity)!;

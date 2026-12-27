@@ -1,7 +1,7 @@
-import { REDRAGON_K721WRB_LAYOUT } from "./layout.ts";
+import { K721WRB_ROTARY_ACTIONS, REDRAGON_K721WRB_LAYOUT, type M484Layout, type M484RotaryAction } from "./layout.ts";
 import type { M484Identity } from "./identity.ts";
 import { M484_MATRIX_COLUMNS, M484_MATRIX_ROWS, m484MatrixAddress } from "./matrix.ts";
-import { canUseM484 } from "./models.ts";
+import { canUseM484, identifyM484Model } from "./models.ts";
 import { encodeM484Request, M484_COMMAND } from "./packets.ts";
 
 export type M484KeymapLayer = "base" | "fn";
@@ -10,21 +10,48 @@ export const M484_KEYMAP_PLANE_SIZE = M484_MATRIX_ROWS * M484_MATRIX_COLUMNS * M
 export const M484_KEYMAP_PAGE_SIZE = 56;
 export const M484_KEYMAP_PAGE_COUNT = Math.ceil(M484_KEYMAP_PLANE_SIZE / M484_KEYMAP_PAGE_SIZE);
 
-/** The six compiler-provided actions in sparse slots following the knob geometry. */
-export const K721WRB_ROTARY_ACTIONS = [
-  { index: 16, mode: "media", action: "press", tag: 0x07, code: 0x12 },
-  { index: 17, mode: "media", action: "counterclockwise", tag: 0x07, code: 0x11 },
-  { index: 18, mode: "media", action: "clockwise", tag: 0x07, code: 0x10 },
-  { index: 19, mode: "lighting", action: "press", tag: 0x02, code: 0x02 },
-  { index: 20, mode: "lighting", action: "counterclockwise", tag: 0x03, code: 0x01 },
-  { index: 21, mode: "lighting", action: "clockwise", tag: 0x03, code: 0x00 },
-] as const;
+export { K721WRB_ROTARY_ACTIONS };
 
+/** What a model's keymap is built from: its switch layout and its knob records. */
+export type M484KeymapGeometry = Readonly<{ layout: M484Layout; rotaryActions: readonly M484RotaryAction[] }>;
+
+const K721WRB_GEOMETRY: M484KeymapGeometry = { layout: REDRAGON_K721WRB_LAYOUT, rotaryActions: K721WRB_ROTARY_ACTIONS };
 const fnKey = 121;
-const populatedBase = [
-  ...REDRAGON_K721WRB_LAYOUT.keys.filter(key => key.shape === "key").map(key => key.index),
-  ...K721WRB_ROTARY_ACTIONS.map(key => key.index),
-];
+
+/**
+ * Slots of one model's keymap: base positions open to editing (physical keys
+ * and media knob actions), physical keys with their factory usage, and base
+ * positions that must carry a binding in every upload.
+ */
+export function m484KeymapSlots(geometry: M484KeymapGeometry): {
+  editable: ReadonlySet<number>; physical: ReadonlyMap<number, number>; populatedBase: readonly number[];
+} {
+  const { layout, rotaryActions } = geometry;
+  return {
+    editable: new Set([
+      ...layout.keys.filter(key => key.factoryUsage !== null).map(key => key.index),
+      ...rotaryActions.filter(key => key.mode === "media").map(key => key.index),
+    ]),
+    physical: new Map(layout.keys.flatMap(key => key.factoryUsage === null ? [] : [[key.index, key.factoryUsage] as const])),
+    populatedBase: [
+      ...layout.keys.filter(key => key.shape === "key").map(key => key.index),
+      ...rotaryActions.map(key => key.index),
+    ],
+  };
+}
+
+/** The factory base plane of a model: each key's usage, the Fn record and the knob records. */
+export function m484FactoryBase(geometry: M484KeymapGeometry): Uint8Array<ArrayBuffer> {
+  const base = new Uint8Array(M484_KEYMAP_PLANE_SIZE);
+  for (const key of geometry.layout.keys) {
+    if (key.factoryUsage !== null) base[key.index * M484_KEYMAP_RECORD_SIZE + 1] = key.factoryUsage;
+  }
+  base.set([0x01, 0, 0, 0], fnKey * M484_KEYMAP_RECORD_SIZE);
+  for (const { index, tag, code } of geometry.rotaryActions) {
+    base.set([tag, code, 0, 0], index * M484_KEYMAP_RECORD_SIZE);
+  }
+  return base;
+}
 
 export function isM484KeymapReferenceBuild(identity: M484Identity): boolean {
   return canUseM484(identity, "keymap");
@@ -36,15 +63,7 @@ export function isM484KeymapReferenceBuild(identity: M484Identity): boolean {
  */
 export function m484FactoryKeymap(identity: M484Identity) {
   if (!isM484KeymapReferenceBuild(identity)) return undefined;
-  const base = new Uint8Array(M484_KEYMAP_PLANE_SIZE);
-  for (const key of REDRAGON_K721WRB_LAYOUT.keys) {
-    if (key.factoryUsage !== null) base[key.index * M484_KEYMAP_RECORD_SIZE + 1] = key.factoryUsage;
-  }
-  base.set([0x01, 0, 0, 0], fnKey * M484_KEYMAP_RECORD_SIZE);
-  for (const { index, tag, code } of K721WRB_ROTARY_ACTIONS) {
-    base.set([tag, code, 0, 0], index * M484_KEYMAP_RECORD_SIZE);
-  }
-  return { source: "factory" as const, base };
+  return { source: "factory" as const, base: m484FactoryBase(identifyM484Model(identity)!) };
 }
 
 export type M484OrdinaryAction =
@@ -105,7 +124,7 @@ export function withM484KeymapBinding(plane: Uint8Array, index: number, bytes: U
 
 /** Build a single page. Zero base bindings require explicit disabled physical-key indices. */
 export function encodeM484KeymapPage(layer: M484KeymapLayer, page: number, plane: Uint8Array,
-  disabledBase: readonly number[] = []): Uint8Array<ArrayBuffer> {
+  disabledBase: readonly number[] = [], geometry: M484KeymapGeometry = K721WRB_GEOMETRY): Uint8Array<ArrayBuffer> {
   if ((layer !== "base" && layer !== "fn") || plane.length !== M484_KEYMAP_PLANE_SIZE
     || !Number.isInteger(page) || page < 0 || page >= M484_KEYMAP_PAGE_COUNT) {
     throw new RangeError("Invalid M484 keymap page address or incomplete plane.");
@@ -113,9 +132,10 @@ export function encodeM484KeymapPage(layer: M484KeymapLayer, page: number, plane
   const start = page * M484_KEYMAP_PAGE_SIZE;
   const body = plane.subarray(start, start + M484_KEYMAP_PAGE_SIZE);
   if (layer === "base") {
+    const { populatedBase } = m484KeymapSlots(geometry);
     const disabled = new Set(disabledBase);
     for (const index of disabled) {
-      if (!REDRAGON_K721WRB_LAYOUT.keys.some(key => key.index === index && key.factoryUsage !== null)
+      if (!geometry.layout.keys.some(key => key.index === index && key.factoryUsage !== null)
         || m484KeymapBinding(plane, index).some(Boolean)) throw new Error("Invalid explicit M484 disabled base binding.");
     }
     for (const index of populatedBase) {

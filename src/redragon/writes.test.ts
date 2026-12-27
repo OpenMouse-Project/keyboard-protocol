@@ -546,7 +546,7 @@ const w75Identity = {
   product: "GM081XHERGB", firmware: "V1.13.12", build: "Apr  9 2025 14:22:32",
 };
 /** Capabilities that passed a hardware trial on the owner's W75 V1.13.12. */
-const W75_VERIFIED: readonly string[] = ["keySettings", "lighting", "pollingRate", "antiShake", "travel", "rawHall", "restore"];
+const W75_VERIFIED: readonly string[] = ["keySettings", "lighting", "pollingRate", "antiShake", "travel", "rawHall", "restore", "keymap"];
 
 test("the W75 is identified, readable and can use only its verified capabilities", async () => {
   const session = new M484Session(new OtherProductTransport("M484,22,KB,ML,GM081XHERGB,V1.13.12", "Apr  9 2025,14:22:32"));
@@ -563,8 +563,8 @@ test("the W75 is identified, readable and can use only its verified capabilities
   for (const capability of allCapabilities) assert.equal(canUseM484(w75Identity, capability), W75_VERIFIED.includes(capability), capability);
   assert.deepEqual([...m484WritablePollingRates(w75Identity)], W75_VERIFIED.includes("pollingRate") ? [1000, 2000, 4000, 8000] : []);
   assert.equal(m484WritableLighting(w75Identity, 2).effects.length, W75_VERIFIED.includes("lighting") ? 14 : 0);
-  assert.equal(isM484KeymapReferenceBuild(w75Identity), false);
-  assert.equal(m484FactoryKeymap(w75Identity), undefined);
+  assert.equal(isM484KeymapReferenceBuild(w75Identity), W75_VERIFIED.includes("keymap"));
+  assert.equal(m484FactoryKeymap(w75Identity) !== undefined, W75_VERIFIED.includes("keymap"));
   const signal = new AbortController().signal;
   const backup = createM484SettingsBackup(w75Identity, configuration);
   const k721Image = createM484ManagedKeymap(k721Identity, m484FactoryKeymap(k721Identity)!.base);
@@ -599,9 +599,12 @@ test("a W75 on another firmware build is recognised but stays read-only", async 
   for (const capability of allCapabilities) assert.equal(canUseM484(identity, capability), false, capability);
   assert.deepEqual(m484WritablePollingRates(identity), []);
   assert.deepEqual(m484WritableLighting(identity, 2), { fields: [], effects: [] });
+  assert.equal(m484FactoryKeymap(identity), undefined);
   await assert.rejects(session.updateKeySettings(2, { actuationSteps: 6 }), /verified firmware/);
   await assert.rejects(session.setPollingRate(1000), /not been verified/);
   await assert.rejects(session.updateLighting({ brightness: 1 }), /verified firmware/);
+  const k721Image = createM484ManagedKeymap(k721Identity, m484FactoryKeymap(k721Identity)!.base);
+  await assert.rejects(session.applyManagedKeymap(k721Image, "replace-both-maps-and-banks"), /exact reference firmware/);
 });
 
 test("another 0416:7372 product with dotted firmware is still unsupported", async () => {

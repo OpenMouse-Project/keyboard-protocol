@@ -285,12 +285,18 @@ test("close disarms an active travel stream before releasing the WebHID handle",
   assert.equal(device.opened, false);
 });
 
-function managedUploadDevice({ failAt = -1, drift = false, advertisedRs = false, allowAntiShake = false, rejectAntiShake = false, missingAckAt = -1 } = {}) {
+function managedUploadDevice({ failAt = -1, drift = false, advertisedRs = false, allowAntiShake = false, rejectAntiShake = false, missingAckAt = -1,
+  identity = [] as readonly string[] } = {}) {
   let writes = 0;
   let antiShake = 3;
   return new Device([collection], (device, request) => {
     switch (request[0]) {
-      case 13: device.emit(IDENTITY); device.emit(BUILD); return;
+      case 13:
+        if (identity.length) {
+          device.emit(frame([13, 0, 0, 0, 50, ...Buffer.from(identity[0]!)]));
+          device.emit(frame([13, 0, 0, 1, 50, ...Buffer.from(identity[1]!)]));
+        } else { device.emit(IDENTITY); device.emit(BUILD); }
+        return;
       case 1: { const reply = HEARTBEAT.slice(); if (advertisedRs) reply[18] = 8; device.emit(reply); return; }
       case 0x0e: device.emit(frame([0x0e, 0, 0, 0, 22, 1])); return;
       case 0x0a: device.emit(frame([0x0a, 0, 0, 0, 5, 2, 0xa5, 0x5a, 4, 4])); return;
@@ -605,7 +611,7 @@ test("status lists usable M484 capabilities and the catalogued build", async () 
   await w75.open();
   const status = await w75.readStatus();
   // The W75 lists only what passed a hardware trial.
-  assert.deepEqual([...status.m484!.capabilities], ["keySettings", "lighting", "pollingRate", "antiShake", "travel", "rawHall", "restore"]);
+  assert.deepEqual([...status.m484!.capabilities], ["keySettings", "lighting", "pollingRate", "antiShake", "travel", "rawHall", "restore", "keymap"]);
   assert.equal(status.m484?.catalogued, true);
   await w75.close();
   const k721 = new RedragonM484HidClient(statusDevice("M484,22,KB,FR,7272USZAXNHJHERGB,V1_13_00", "Aug 19 2024,13:42:28").asHid());
@@ -615,4 +621,33 @@ test("status lists usable M484 capabilities and the catalogued build", async () 
     ["keySettings", "lighting", "pollingRate", "antiShake", "travel", "rawHall", "calibration", "restore", "keymap"]);
   assert.equal(k721Status.m484?.catalogued, true);
   await k721.close();
+});
+
+const W75_PAGES = ["M484,22,KB,ML,GM081XHERGB,V1.13.12", "Apr  9 2025,14:22:32"] as const;
+
+test("a K721WRB keymap sent to a W75 is refused before any keymap write", async () => {
+  const k721 = new RedragonM484HidClient(managedUploadDevice().asHid());
+  const { identity: k721Identity } = await k721.readIdentity();
+  const k721Image = createM484ManagedKeymap(k721Identity, m484FactoryKeymap(k721Identity)!.base);
+  await k721.close();
+  const device = managedUploadDevice({ identity: W75_PAGES });
+  const client = new RedragonM484HidClient(device.asHid());
+  await assert.rejects(client.applyManagedKeymap(k721Image, "replace-both-maps-and-banks"), /different M484 identity/);
+  assert.equal(device.sent.filter(isMapWrite).length, 0);
+  assert.equal(client.faulted, false);
+  await client.close();
+});
+
+test("an unconfirmed upload names each model's own reset shortcut", async () => {
+  const w75 = managedUploadDevice({ identity: W75_PAGES, missingAckAt: 0 });
+  const w75Client = new RedragonM484HidClient(w75.asHid());
+  const { identity } = await w75Client.readIdentity();
+  const image = createM484ManagedKeymap(identity, m484FactoryKeymap(identity)!.base);
+  await assert.rejects(w75Client.applyManagedKeymap(image, "replace-both-maps-and-banks"),
+    (error: Error) => /could not be confirmed/.test(error.message) && !/Fn\+Esc/.test(error.message)
+      && /hold Fn\+Space for 3 seconds \(this also resets lighting, polling and anti-shake\)/.test(error.message));
+  const k721 = new RedragonM484HidClient(managedUploadDevice({ missingAckAt: 0 }).asHid());
+  const { identity: k721Identity } = await k721.readIdentity();
+  await assert.rejects(k721.applyManagedKeymap(createM484ManagedKeymap(k721Identity, m484FactoryKeymap(k721Identity)!.base),
+    "replace-both-maps-and-banks"), /Fn\+Esc/);
 });

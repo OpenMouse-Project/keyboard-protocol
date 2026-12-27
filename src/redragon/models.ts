@@ -1,7 +1,7 @@
 import { m484LightingEffectControls } from "./configuration.ts";
 import type { M484LightingPatch } from "./writes.ts";
 import type { M484Identity } from "./identity.ts";
-import { REDRAGON_K721WRB_LAYOUT } from "./layout.ts";
+import { K721WRB_ROTARY_ACTIONS, REDRAGON_K721WRB_LAYOUT, type M484RotaryAction } from "./layout.ts";
 import { WRAITH_W75_LAYOUT } from "./layout-wraith-w75.ts";
 
 /** A feature verified on a model's catalogued build. A backup holds per-key
@@ -28,6 +28,14 @@ export const M484_MODELS = Object.freeze([Object.freeze({
   capabilities: Object.freeze(["keySettings", "lighting", "pollingRate", "antiShake",
     "travel", "rawHall", "calibration", "restore", "keymap"] as const satisfies readonly M484Capability[]),
   layout: REDRAGON_K721WRB_LAYOUT,
+  rotaryActions: K721WRB_ROTARY_ACTIONS,
+  /** Deepest reading of a full press on test hardware, if measured. DKS points
+   * deeper than this may never fire, although travel limits report more. */
+  measuredFullPressMm: null,
+  /** Shortcut that restores factory typing after a bad upload, if known:
+   * held for holdSeconds (0: a press), and whether it resets settings too.
+   * The K721WRB's comes from the upstream recovery text. */
+  keymapReset: Object.freeze({ shortcut: "Fn+Esc", holdSeconds: 0, resetsSettings: false } as const) as M484KeymapReset | null,
 } as const), Object.freeze({
   name: "Wraith W75 V1",
   brand: "Wraith",
@@ -44,9 +52,25 @@ export const M484_MODELS = Object.freeze([Object.freeze({
   // Each list holds only what passed a write trial on this build (docs/wraith-w75-support.md).
   verifiedPollingRates: Object.freeze([1000, 2000, 4000, 8000] as const),
   verifiedLightingEffects: Object.freeze([0, 1, 2, 3, 4, 6, 7, 8, 9, 11, 12, 14, 15, 16] as const),
-  capabilities: Object.freeze(["keySettings", "lighting", "pollingRate", "antiShake", "travel", "rawHall", "restore"] as const satisfies readonly M484Capability[]),
+  capabilities: Object.freeze(["keySettings", "lighting", "pollingRate", "antiShake", "travel", "rawHall", "restore", "keymap"] as const satisfies readonly M484Capability[]),
   layout: WRAITH_W75_LAYOUT,
+  // The knob is a fixed volume control: no keymap records.
+  rotaryActions: Object.freeze([] as const satisfies readonly M484RotaryAction[]),
+  // Home, 0 and F1 read 3.2-3.3 mm fully pressed, with keycaps and bare, of the 4.0 mm reported.
+  measuredFullPressMm: 3.2,
+  // From the user manual; tested: restores the keymap, Fn layer, macros,
+  // lighting, polling and anti-shake, and keeps per-key travel settings.
+  keymapReset: Object.freeze({ shortcut: "Fn+Space", holdSeconds: 3, resetsSettings: true } as const) as M484KeymapReset | null,
 } as const)] as const);
+
+/** A keyboard shortcut that restores factory typing. */
+export interface M484KeymapReset {
+  readonly shortcut: string;
+  /** Seconds to hold the shortcut; 0 for a press. */
+  readonly holdSeconds: number;
+  /** Whether it also resets lighting, polling and anti-shake. */
+  readonly resetsSettings: boolean;
+}
 
 export type M484Model = (typeof M484_MODELS)[number];
 
