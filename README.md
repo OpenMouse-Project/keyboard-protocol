@@ -55,6 +55,7 @@ filters, the driver registry, and shared status types live under
 | SteelSeries | `@openmouse/keyboard-protocol/steelseries` |
 | VIA (QMK/VIA firmware, any vendor) | `@openmouse/keyboard-protocol/via` |
 | Wooting | `@openmouse/keyboard-protocol/wooting` |
+| Wraith W75 V1 (M484) | `@openmouse/keyboard-protocol/redragon` |
 | Wuque Studio | `@openmouse/keyboard-protocol/wuque` |
 
 An exported protocol means OpenMouse implements that wire format. It does not
@@ -154,6 +155,14 @@ See [the VIA ledger](docs/via-support.md).
 Standard and ARM collections and every model family in Wootility 5.4.2. Only
 the 60HE+ has hardware captures so far.
 See [the Wooting ledger](docs/wooting-support.md).
+
+### Wraith W75 V1 (M484)
+
+Supported through the Redragon M484 driver on firmware V1.13.12. Per-key
+actuation and rapid trigger, polling, lighting, anti-shake, live travel, raw
+Hall telemetry and backup restore each passed a trial on W75 hardware.
+Calibration, keymaps and per-key RGB are not offered yet. See
+[the W75 notes](docs/wraith-w75-support.md).
 
 ### Wuque Studio
 

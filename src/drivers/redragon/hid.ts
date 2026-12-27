@@ -200,13 +200,14 @@ export class RedragonM484HidClient {
   async readStatus(): Promise<KeyboardStatus> {
     const { identity, model } = await this.readIdentity();
     const configuration = await this.readConfiguration();
-    const { canWriteM484Configuration, m484WritableLighting, m484WritablePollingRates } = await import("../../redragon/models.ts");
+    const { canUseM484, isM484CataloguedBuild, m484UsableCapabilities, m484WritableLighting, m484WritablePollingRates } = await import("../../redragon/models.ts");
     const brightnessWritable = m484WritableLighting(identity, configuration.lighting.effect).fields.includes("brightness");
     return {
-      brand: "Redragon", name: model.name, connectionType: "Wired", connectionDetail: "USB",
+      brand: model.brand, name: model.name, connectionType: "Wired", connectionDetail: "USB",
       firmware: [identity.firmware, identity.build], firmwareVersion: identity.firmware, serial: null, layout: "ANSI",
       activeProfile: null, profileCount: null, profileNames: [], ui: { family: "redragon" },
-      m484: { identity, model, configuration, writable: canWriteM484Configuration(identity) },
+      m484: { identity, model, configuration, writable: canUseM484(identity, "keySettings"),
+        capabilities: m484UsableCapabilities(identity), catalogued: isM484CataloguedBuild(identity) },
       pollingRateHz: configuration.pollingRateHz,
       supportedPollingRates: [...m484WritablePollingRates(identity)].sort((a, b) => a - b),
       brightness: brightnessWritable

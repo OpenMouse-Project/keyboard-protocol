@@ -13,6 +13,9 @@ export interface M484PhysicalKey {
   factoryUsage: number | null;
 }
 
+/** Physical layout of one M484 model, in that model's own view box. */
+export type M484Layout = Readonly<{ width: number; height: number; keys: readonly Readonly<M484PhysicalKey>[] }>;
+
 /** Knob geometry placeholder plus the six entries reserved by both vendor compilers. */
 export const REDRAGON_K721WRB_ROTARY_SLOTS: readonly number[] = Object.freeze([15, 16, 17, 18, 19, 20, 21]);
 
@@ -105,7 +108,7 @@ const geometry: readonly KeyGeometry[] = [
   [125, "ArrowRight", "Right", 0x4f, 596, 217],
 ];
 
-export const REDRAGON_K721WRB_LAYOUT = Object.freeze({
+export const REDRAGON_K721WRB_LAYOUT: M484Layout = Object.freeze({
   width: 653,
   height: 265,
   keys: Object.freeze(geometry.map(([index, code, label, factoryUsage, x, y, width = 35, height = 35]): Readonly<M484PhysicalKey> => Object.freeze({

@@ -5,7 +5,7 @@ import {
 } from "./configuration.ts";
 import { decodeM484IdentityPage, type M484Identity } from "./identity.ts";
 import { M484_MATRIX_COLUMNS, m484MatrixAddress } from "./matrix.ts";
-import { canWriteM484Configuration, identifyM484Model, m484WritablePollingRates, type M484Model } from "./models.ts";
+import { canUseM484, identifyM484Model, isM484CataloguedBuild, m484WritablePollingRates, type M484Capability, type M484Model } from "./models.ts";
 import { encodeM484Request, M484_COMMAND, M484_MAGNETIC, M484_REPORT_ID } from "./packets.ts";
 import {
   decodeM484MagneticAck, encodeM484KeyWrite, encodeM484LightingWrite, m484LightingWriteRegister,
@@ -134,9 +134,9 @@ export class M484Session {
     });
   }
 
-  private async writableModel(): Promise<M484Model> {
+  private async writableModel(capability: M484Capability): Promise<M484Model> {
     const { identity, model } = await this.identifyDevice();
-    if (!canWriteM484Configuration(identity)) {
+    if (!canUseM484(identity, capability)) {
       throw new Error("M484 writes require the verified firmware.");
     }
     return model;
@@ -173,7 +173,7 @@ export class M484Session {
     const targets = [...new Set(indices)];
     const update = { ...patch };
     return this.serialized(async () => {
-      const model = await this.writableModel();
+      const model = await this.writableModel("keySettings");
       if (!targets.length || targets.some(index => !model.layout.keys.some(key => key.index === index && key.shape === "key"))) {
         throw new RangeError("Choose positions with M484 magnetic key settings.");
       }
@@ -226,8 +226,8 @@ export class M484Session {
       ...(patch.background ? { background: { ...patch.background } } : {}),
     };
     return this.serialized(async () => {
+      await this.writableModel("lighting");
       const { identity } = await this.identifyDevice();
-      if (!canWriteM484Configuration(identity)) throw new Error("M484 writes require the verified firmware.");
       const modes = await this.request([M484_COMMAND.lightingModes], decodeM484LightingModes);
       const current = await this.readLighting();
       const { request, expected } = planM484LightingUpdate(identity, current.raw, modes, update);
@@ -288,10 +288,11 @@ export class M484Session {
     return this.request([M484_COMMAND.magnetic, 0, 0, 0, 0x18, M484_MAGNETIC.antiShake, 0], decodeM484AntiShake);
   }
 
-  /** Read the global sensor stability setting on the verified K721WRB firmware. */
+  /** Read the global sensor stability setting on a catalogued firmware build. */
   readAntiShake(): Promise<number> {
     return this.serialized(async () => {
-      await this.writableModel();
+      const { identity } = await this.identifyDevice();
+      if (!isM484CataloguedBuild(identity)) throw new Error("M484 writes require the verified firmware.");
       return this.readAntiShakeNow();
     });
   }
@@ -302,7 +303,7 @@ export class M484Session {
       return Promise.reject(new RangeError("M484 anti-shake requires an integer from 0 to 7."));
     }
     return this.serialized(async () => {
-      await this.writableModel();
+      await this.writableModel("antiShake");
       const original = await this.readAntiShakeNow();
       if (original > 7) throw new Error("The current M484 anti-shake value cannot be restored.");
       if (original === value) return original;
@@ -335,7 +336,7 @@ export class M484Session {
     if (authorization !== "experimental-all-key-calibration") return Promise.reject(new Error("Explicit M484 calibration authorization required."));
     return this.serialized(async () => {
       if (signal.aborted) return "stopped";
-      await this.writableModel();
+      await this.writableModel("calibration");
       if (signal.aborted) return "stopped";
       let resolveTerminal!: (report: Exclude<M484CalibrationReport, { kind: "progress" }>) => void;
       const terminal = new Promise<Exclude<M484CalibrationReport, { kind: "progress" }>>(resolve => { resolveTerminal = resolve; });
@@ -396,7 +397,7 @@ export class M484Session {
     const targets = new Set(typeof indices === "number" ? [indices] : indices);
     return this.serialized(async () => {
       if (signal.aborted) return;
-      const model = await this.writableModel();
+      const model = await this.writableModel("travel");
       if (!targets.size || [...targets].some(index => !model.layout.keys.some(key => key.index === index && key.shape === "key"))) {
         throw new RangeError("Choose positions with M484 analog travel.");
       }
@@ -435,7 +436,7 @@ export class M484Session {
   monitorRawHall(signal: AbortSignal, listener: (row: M484RawHallRow) => void): Promise<void> {
     return this.serialized(async () => {
       if (signal.aborted) return;
-      await this.writableModel();
+      await this.writableModel("rawHall");
       if (signal.aborted) return;
       const header = [M484_COMMAND.rawHall, 0, 0, 0, 1];
       let resolveFirst!: () => void;
@@ -524,7 +525,7 @@ export class M484Session {
     const backup = parseM484SettingsBackup(input);
     return this.serialized(async () => {
       const { identity } = await this.identifyDevice();
-      if (!canWriteM484Configuration(identity) || !matchesM484BackupIdentity(backup, identity)) {
+      if (!canUseM484(identity, "restore") || !matchesM484BackupIdentity(backup, identity)) {
         throw new Error("The backup requires the same M484 board, firmware and build.");
       }
       const before = await this.readConfigurationNow();
@@ -640,7 +641,7 @@ export class M484Session {
     }
     // This catalogued firmware answers the query even with the legacy
     // polling capability bit clear. Other firmware still follows the flag.
-    const pollingRateHz = capabilities.pollingRate || canWriteM484Configuration(identity)
+    const pollingRateHz = capabilities.pollingRate || isM484CataloguedBuild(identity)
       ? await this.readPollingRate() : null;
     return { capabilities, fnMask, lightingModes, lighting, sideLighting, travelLimits, keys, pollingRateHz };
   }

@@ -45,7 +45,7 @@ import type { AulaKeyboardState } from "@openmouse/keyboard-protocol/aula";
 import type { AulaF99ProState } from "@openmouse/keyboard-protocol/aula";
 import type { AulaHfdKeyboardState } from "@openmouse/keyboard-protocol/aula";
 
-import type { M484Configuration, M484Identification } from "../redragon/index.ts";
+import type { M484Capability, M484Configuration, M484Identification } from "../redragon/index.ts";
 
 export interface KeyboardUiHints {
   /** Stable driver id, e.g. "wooting". */
@@ -230,7 +230,10 @@ export interface ViaStatus {
 export interface KeyboardStatus {
   ajazz?: import("../ajazz/index.js").AjazzAk820ProState;
   holtek?: import("../holtek/index.js").HoltekKeyboardState;
-  m484?: M484Identification & { configuration: M484Configuration; writable: boolean };
+  /** `writable` means per-key settings may be written; `capabilities` lists every
+   * verified feature of a catalogued build; `catalogued` allows its read-only extras. */
+  m484?: M484Identification & { configuration: M484Configuration; writable: boolean;
+    capabilities: readonly M484Capability[]; catalogued: boolean };
   /** HB68 Windows/Mac mode, verified through both mode queries. */
   kochi?: { systemMode: import("../kochi/index.js").KochiSystemMode };
   brand: string;
