@@ -50,6 +50,7 @@ import {
   logitechRgbMode,
   logitechSupportsWaveDirection,
   isLogitechG915XTkl,
+  isLogitechProXTkl,
   supportsLogitechGameMode,
   buildLogitechControlRemap,
   decodeLogitechControlInfo,
@@ -114,6 +115,12 @@ function profileCrc16(bytes: Uint8Array): number {
   }
   return crc;
 }
+
+function profileCrcValid(bytes: Uint8Array): boolean {
+  return bytes.length > 2 && profileCrc16(bytes) === (((bytes[bytes.length - 2] ?? 0) << 8) | (bytes[bytes.length - 1] ?? 0));
+}
+
+const ROM_PROFILE_SECTOR = 0x0100;
 
 function rgbChannels(color: LogitechRgbColor): number[] {
   const values = [color.red, color.green, color.blue];
@@ -236,6 +243,7 @@ export class LogitechKeyboardHidClient {
   /** Set by `watchLink` while the receiver reports the keyboard's link as down. */
   private linkDown = false;
   private rgbHost: RgbHostSession | null = null;
+  private profileWrite: Promise<void> | null = null;
 
   constructor(device: HIDDevice, private readonly endpoint?: LogitechKeyboardReceiverEndpoint) {
     this.device = device;
@@ -345,6 +353,12 @@ export class LogitechKeyboardHidClient {
    * Chrome validates report ids itself and most fixtures carry no descriptors.
    */
   private assertReportIdSupported(reportId: number): void {
+    if (!this.reportIdSupported(reportId)) {
+      throw new Error(`The Logitech keyboard does not advertise output report 0x${reportId.toString(16)}.`);
+    }
+  }
+
+  private reportIdSupported(reportId: number): boolean {
     const declared: number[] = [];
     const visit = (collections: readonly HIDCollectionInfo[]): void => {
       for (const collection of collections) {
@@ -353,12 +367,11 @@ export class LogitechKeyboardHidClient {
       }
     };
     visit(this.device.collections);
-    if (declared.length > 0 && !declared.includes(reportId)) {
-      throw new Error(`The Logitech keyboard does not advertise output report 0x${reportId.toString(16)}.`);
-    }
+    return declared.length === 0 || declared.includes(reportId);
   }
 
   async close(): Promise<void> {
+    if (this.profileWrite) await this.profileWrite;
     this.session += 1;
     this.linkDown = false;
     this.gameModeKeys = null;
@@ -443,6 +456,11 @@ export class LogitechKeyboardHidClient {
     await this.open();
     if (session !== this.session) throw new Error("Logitech keyboard disconnected.");
     return this.rawRequest(featureIndex, functionId, params, RESPONSE_TIMEOUT_MS, long);
+  }
+
+  private profileRequest(featureIndex: number, functionId: number, params: readonly number[]): Promise<Uint8Array> {
+    const long = !this.endpoint && !this.reportIdSupported(LOGITECH_SHORT_REPORT_ID);
+    return this.requestMode(featureIndex, functionId, params, long);
   }
 
   /**
@@ -758,6 +776,14 @@ export class LogitechKeyboardHidClient {
     return { hz, supported };
   }
 
+  private async readPollingStatus(): Promise<{ hz: number | null; supported: number[] }> {
+    const polling = await this.readPollingRate();
+    if (!polling.supported.length || await this.getFeature(LOGITECH_FEATURE.extendedReportRate)) return polling;
+    const header = await this.readLegacyProfileHeaderUnlocked();
+    const writable = header?.mode !== "Onboard" || (header.formatId === 5 && header.currentSector < ROM_PROFILE_SECTOR);
+    return writable ? polling : { ...polling, supported: [] };
+  }
+
   async setPollingRate(hz: number): Promise<number> {
     return this.serialized(async () => {
       const session = this.session;
@@ -782,6 +808,9 @@ export class LogitechKeyboardHidClient {
         if (header && header.formatId === 5 && header.mode === "Onboard") {
           const profile = await this.readLegacyOnboardProfileUnlocked(session, header);
           if (!profile) throw new Error("The Logitech keyboard did not report its active onboard profile.");
+          if (!profileCrcValid(profile.sector)) {
+            throw new Error("The keyboard's stored profile is damaged, so its polling rate was not changed.");
+          }
           const updated = profile.sector.slice();
           updated[0] = intervalMs;
           const crc = profileCrc16(updated);
@@ -796,7 +825,7 @@ export class LogitechKeyboardHidClient {
           this.assertSession(session);
           await this.setLegacyOnboardProfileUnlocked(profile.currentSector, session);
         } else {
-          await this.requestMode(legacy, 0x02, [intervalMs, 0x00, 0x00], false);
+          await this.profileRequest(legacy, 0x02, [intervalMs, 0x00, 0x00]);
         }
       }
       this.assertSession(session);
@@ -976,6 +1005,9 @@ export class LogitechKeyboardHidClient {
       await this.requestMode(index, 0x02, [(value >> 8) & 0xff, value & 0xff, 0x00]);
       const confirmed = await this.readBrightness();
       if (!confirmed) throw new Error("The Logitech keyboard did not report its brightness after writing.");
+      const rounds = isLogitechProXTkl(this.keyboardProductId ?? this.device.productId)
+        && value !== current.min && value !== current.max;
+      if (confirmed.value !== value && !rounds) throw new Error("The Logitech keyboard did not confirm the brightness change.");
       return confirmed.value;
     });
   }
@@ -1837,7 +1869,7 @@ export class LogitechKeyboardHidClient {
     this.assertSession(session);
     const sectorSize = ((info[7] ?? 0) << 8) | (info[8] ?? 0) || 255;
     if (sectorSize < 16 || sectorSize > 1024) return null;
-    const modeReply = await this.requestMode(index, 2, [], false);
+    const modeReply = await this.profileRequest(index, 2, []);
     this.assertSession(session);
     const modeValue = modeReply[0] ?? 0;
     const mode = modeValue === 1 ? "Onboard" : modeValue === 2 ? "Host" : "Unknown";
@@ -1906,7 +1938,7 @@ export class LogitechKeyboardHidClient {
       await this.requestMode(index, 7, [...chunk], true);
       this.assertSession(session);
     }
-    await this.requestMode(index, 8, [], false);
+    await this.profileRequest(index, 8, []);
     this.assertSession(session);
   }
 
@@ -1924,14 +1956,37 @@ export class LogitechKeyboardHidClient {
     }
     await this.open();
     this.assertSession(session);
-    const index = await this.getFeature(LOGITECH_FEATURE.onboardProfiles);
+    const header = await this.readLegacyProfileHeaderUnlocked(session);
     this.assertSession(session);
-    if (!index) throw new Error("This Logitech keyboard does not expose 0x8100 onboard profiles.");
+    if (!header) throw new Error("This Logitech keyboard does not report a usable 0x8100 onboard profile.");
+    if (header.formatId !== 5) throw new Error(`This keyboard stores its profiles in format ${header.formatId}, which cannot be written yet.`);
+    if (sector >= ROM_PROFILE_SECTOR) throw new Error("The keyboard is running a built-in profile, which cannot be changed.");
+    if (bytes.length !== header.sectorSize) {
+      throw new RangeError(`This keyboard stores ${header.sectorSize} bytes per profile, not ${bytes.length}.`);
+    }
+    if (!profileCrcValid(bytes)) throw new Error("The new profile has a wrong checksum, so it was not written.");
     const backup = options.backup?.length === bytes.length
       ? options.backup.slice()
-      : await this.readLegacyProfileSector(index, sector, bytes.length, session);
+      : await this.readLegacyProfileSector(header.index, sector, bytes.length, session);
     this.assertSession(session);
     if (bytes.every((byte, offset) => byte === backup[offset])) return;
+    const write = this.replaceLegacyProfileSector(header.index, sector, bytes, backup, session);
+    const settled = write.catch(() => undefined);
+    this.profileWrite = settled;
+    try {
+      await write;
+    } finally {
+      if (this.profileWrite === settled) this.profileWrite = null;
+    }
+  }
+
+  private async replaceLegacyProfileSector(
+    index: number,
+    sector: number,
+    bytes: Uint8Array,
+    backup: Uint8Array,
+    session: number,
+  ): Promise<void> {
     try {
       await this.stageLegacyProfileSector(index, sector, bytes, session);
       this.assertSession(session);
@@ -1968,7 +2023,7 @@ export class LogitechKeyboardHidClient {
     const index = await this.getFeature(LOGITECH_FEATURE.onboardProfiles);
     this.assertSession(session);
     if (!index) throw new Error("This Logitech keyboard does not expose 0x8100 onboard profiles.");
-    await this.requestMode(index, 3, [(sector >> 8) & 0xff, sector & 0xff, 0x00], false);
+    await this.profileRequest(index, 3, [(sector >> 8) & 0xff, sector & 0xff, 0x00]);
   }
 
   /** Re-select a `0x8100` profile sector so its stored settings apply immediately. */
@@ -2081,7 +2136,7 @@ export class LogitechKeyboardHidClient {
       const { device, firmware, serial } = await this.readDeviceInformation();
       if (this.rgbHost?.releasePending) await this.releaseRgbHost().catch(() => undefined);
       const battery = await this.readBattery().catch(() => null);
-      const polling = await this.readPollingRate().catch(() => ({ hz: null, supported: [] }));
+      const polling = await this.readPollingStatus().catch(() => ({ hz: null, supported: [] }));
       const brightness = await this.readBrightness().catch(() => null);
       const analog = await this.readAnalog().catch(() => null);
       const lighting = await this.readLightingZones().catch(() => null);

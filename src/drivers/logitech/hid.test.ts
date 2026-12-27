@@ -27,6 +27,7 @@ class FakeLogitechKeyboard {
   rapidTrigger = false;
   keyPriority = true;
   brightness = 500;
+  brightnessAnswer: number | null = null;
   illuminationEnabled = true;
   supportsIllumination = true;
   controlIds = [0x00e4, 0x00e5];
@@ -259,7 +260,7 @@ class FakeLogitechKeyboard {
       if (functionId === 0) return response(4, 0, [(this.brightnessMax >> 8) & 0xff, this.brightnessMax & 0xff, 0x64, this.supportsIllumination ? 0x04 : 0x00, 0x00, 0x00, 0x00], this.deviceIndex);
       if (functionId === 1) return response(4, 1, [(this.brightness >> 8) & 0xff, this.brightness & 0xff], this.deviceIndex);
       if (functionId === 2) {
-        this.brightness = ((params[0] ?? 0) << 8) | (params[1] ?? 0);
+        this.brightness = this.brightnessAnswer ?? (((params[0] ?? 0) << 8) | (params[1] ?? 0));
         return response(4, 2, [], this.deviceIndex);
       }
       if (functionId === 3) return response(4, 3, [this.illuminationEnabled ? 1 : 0], this.deviceIndex);
@@ -314,6 +315,7 @@ class FakeLegacyProfileKeyboard extends FakeLogitechKeyboard {
   onLegacyPollingWrite: (() => void) | null = null;
   onLegacyProfileRead: (() => void) | null = null;
   onLegacyProfileWriteFailure: (() => void) | null = null;
+  onLegacyProfileWriteChunk: (() => void) | null = null;
   private legacyWriteBuffer: Uint8Array | null = null;
   private legacyWriteSector = 0;
   private legacyWriteChunkCount = 0;
@@ -412,6 +414,7 @@ class FakeLegacyProfileKeyboard extends FakeLogitechKeyboard {
           hook?.();
           return this.legacyError(15, 7, 0x05);
         }
+        if (this.legacyWriteChunkCount === 3) this.onLegacyProfileWriteChunk?.();
         const offset = this.legacyWriteChunkCount * 16;
         if (offset >= this.legacyWriteBuffer.length) return this.legacyError(15, 7, 0x02);
         this.legacyWriteBuffer.set(params.slice(0, Math.min(16, this.legacyWriteBuffer.length - offset)), offset);
@@ -683,7 +686,7 @@ test("a failed legacy profile write restores the previous sector", async () => {
   await client.close();
 });
 
-test("a close during a failed legacy profile write skips restoration", async () => {
+test("a close during a failed legacy profile write waits until the old profile is back", async () => {
   const device = new FakeLegacyProfileKeyboard();
   const before = device.legacyProfileSector.slice();
   device.legacyWriteFailChunk = 1;
@@ -692,11 +695,98 @@ test("a close during a failed legacy profile write skips restoration", async () 
   device.onLegacyProfileWriteFailure = () => {
     if (!closing) closing = client.close();
   };
-  await assert.rejects(client.setPollingRate(500), /keyboard disconnected/);
+  await assert.rejects(client.setPollingRate(500), /rejected that request/);
   await closing;
   assert.equal(device.opened, false);
-  assert.equal(device.legacyProfileCommits.length, 0);
+  assert.equal(device.legacyProfileCommits.length, 1);
   assert.deepEqual(device.legacyProfileSector, before);
+});
+
+test("a close during a legacy profile write lets the whole sector finish", async () => {
+  const device = new FakeLegacyProfileKeyboard();
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  let closing: Promise<void> | undefined;
+  device.onLegacyProfileWriteChunk = () => {
+    if (!closing) closing = client.close();
+  };
+  await client.setPollingRate(500).catch(() => undefined);
+  await closing;
+  assert.equal(device.opened, false);
+  assert.equal(device.legacyProfileCommits.length, 1);
+  assert.equal(device.legacyProfileSector[0], 2);
+  assert.equal(
+    legacyProfileCrc(device.legacyProfileSector),
+    ((device.legacyProfileSector[253] ?? 0) << 8) | (device.legacyProfileSector[254] ?? 0),
+  );
+});
+
+test("a damaged legacy profile is never signed again by a polling change", async () => {
+  const device = new FakeLegacyProfileKeyboard();
+  device.legacyProfileSector[40] = 0x12;
+  const before = device.legacyProfileSector.slice();
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  await assert.rejects(client.setPollingRate(500), /stored profile is damaged/);
+  assert.deepEqual(device.legacyProfileSector, before);
+  assert.equal(device.writes.filter((entry) => entry.featureIndex === 15 && [3, 6, 7, 8].includes(entry.functionId)).length, 0);
+  await client.close();
+});
+
+test("legacy profile writes refuse a wrong checksum, size, format or built-in profile", async () => {
+  const device = new FakeLegacyProfileKeyboard();
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  const before = device.legacyProfileSector.slice();
+  const good = legacyProfileWithCrc(new Uint8Array(255).fill(0x11));
+  const damaged = good.slice();
+  damaged[20] = 0x12;
+  await assert.rejects(client.writeLegacyOnboardProfile(1, damaged), /wrong checksum/);
+  await assert.rejects(client.writeLegacyOnboardProfile(1, legacyProfileWithCrc(new Uint8Array(128).fill(0x11))), /stores 255 bytes/);
+  await assert.rejects(client.writeLegacyOnboardProfile(0x0101, good), /built-in profile/);
+  device.legacyProfileFormat = 4;
+  await assert.rejects(client.writeLegacyOnboardProfile(1, good), /format 4/);
+  assert.deepEqual(device.legacyProfileSector, before);
+  assert.equal(device.writes.filter((entry) => entry.featureIndex === 15 && [3, 6, 7, 8].includes(entry.functionId)).length, 0);
+  await client.close();
+});
+
+test("polling rates are only offered when the active legacy profile can take them", async () => {
+  const rates = async (change: (device: FakeLegacyProfileKeyboard) => void) => {
+    const device = new FakeLegacyProfileKeyboard();
+    change(device);
+    const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+    const status = await client.readStatus();
+    await client.close();
+    assert.equal(status.pollingRateHz, 1000);
+    return status.supportedPollingRates;
+  };
+  const all = [125, 250, 500, 1000];
+  assert.deepEqual(await rates(() => undefined), all);
+  assert.deepEqual(await rates((device) => { device.legacyProfileFormat = 4; }), []);
+  assert.deepEqual(await rates((device) => { device.legacyProfileCurrentSector = 0x0101; }), []);
+  assert.deepEqual(await rates((device) => { device.legacyProfileFormat = 4; device.legacyProfileMode = 2; }), all);
+  assert.deepEqual(await rates((device) => { device.legacyProfileMode = null; }), all);
+});
+
+test("legacy profile changes use long reports when the keyboard has no short ones", async () => {
+  const device = new FakeLegacyProfileKeyboard();
+  const report = { reportId: 0x11, items: [] } as unknown as HIDReportInfo;
+  device.collections = [{ usagePage: 0xff43, usage: 0x0202, inputReports: [], outputReports: [report], featureReports: [], children: [] }] as never;
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  assert.equal(await client.setPollingRate(500), 500);
+  assert.equal(device.legacyProfileSector[0], 2);
+  await client.close();
+});
+
+test("an ignored brightness change is an error, a rounded one on the PRO X TKL is not", async () => {
+  const change = async (productId: number, answer: number, value: number) => {
+    const device = new FakeLogitechKeyboard();
+    device.productId = productId;
+    device.brightnessAnswer = answer;
+    const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+    return client.setBrightness(value).finally(() => client.close());
+  };
+  assert.equal(await change(0xc352, 500, 550), 500);
+  await assert.rejects(change(0xc352, 500, 1000), /did not confirm the brightness/);
+  await assert.rejects(change(0xc357, 500, 550), /did not confirm the brightness/);
 });
 
 test("legacy profile writes snapshot caller bytes before the queued write starts", async () => {

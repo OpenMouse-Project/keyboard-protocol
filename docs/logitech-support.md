@@ -87,8 +87,9 @@ profile in Onboard mode it applies report-rate changes through the profile's
 report-rate byte, rewrites and reselects the sector, and verifies the live
 `0x8060` getter. A failed profile write attempts to restore the previous sector
 while the connection remains open, though that restore is not read back and can
-fail. Closing prevents later steps, but cannot undo a rewrite that was already
-committed.
+fail. Closing waits for a running sector write, so a profile is never left half
+written. A stored profile with a wrong checksum is left alone, and writes with a
+wrong checksum, size or format, or to a built-in profile, are refused.
 Verified writes: polling 1000 -> 500 -> 1000 Hz applied, read
 back, and retained across a keyboard sleep/wake; brightness 0, 25, 50 and 100
 applied and read back (values 55, 60, 75 and 80 read back as 50 rather than
@@ -113,9 +114,9 @@ A G915 paired with a C541 LIGHTSPEED receiver answered on slot 1 (firmware
 (2) all read successfully. The board has no `0x1004`; its `0x1001` battery
 voltage (4117 mV, discharging) maps to 94% on the voltage curve above. The board does not advertise `0x1004`
 unifiedBattery, `0x8061` extended report rate, `0x1B08` analog keys or `0x8070`
-legacy zones; it advertises `0x8060` report rate, which this driver does not
-implement. No write path was exercised, so the catalog entries stay
-`verified: false`.
+legacy zones; it advertises `0x8060` report rate, whose live setter is only
+offered in Host mode because its onboard profiles are not format 5. No write
+path was exercised, so the catalog entries stay `verified: false`.
 
 ### K400 / K400 Plus
 
