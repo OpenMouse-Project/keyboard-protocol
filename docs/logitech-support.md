@@ -87,14 +87,19 @@ profile in Onboard mode it applies report-rate changes through the profile's
 report-rate byte, rewrites and reselects the sector, and verifies the live
 `0x8060` getter. A failed profile write attempts to restore the previous sector
 while the connection remains open, though that restore is not read back and can
-fail. Closing waits for a running sector write, so a profile is never left half
-written. A stored profile with a wrong checksum is left alone, and writes with a
-wrong checksum, size or format, or to a built-in profile, are refused.
+fail, which can leave the profile incomplete. Closing waits for a running write,
+its restore attempt and the profile selection after it, so wait for `close()`
+before opening the same keyboard again. A stored profile with a wrong checksum is
+left alone, and writes with a wrong checksum, size or format, or to a built-in
+profile, are refused. In Onboard mode no rates are offered while a built-in
+profile or another profile format is active, or when the profile header cannot be
+read.
 Verified writes: polling 1000 -> 500 -> 1000 Hz applied, read
 back, and retained across a keyboard sleep/wake; brightness 0, 25, 50 and 100
 applied and read back (values 55, 60, 75 and 80 read back as 50 rather than
-the requested value); Fn inversion toggled false and back to true with
-read-back; the F12 assignment changed to Ctrl+B and back to F12 with a
+the requested value, so the driver accepts a read-back from the highest of those
+four levels below the request up to the request itself); Fn inversion toggled
+false and back to true with read-back; the F12 assignment changed to Ctrl+B and back to F12 with a
 verified profile-sector rewrite; and the dim timer changed 300 -> 600 -> 300
 seconds with read-back. The `0x8100` profile sector decoded as the same
 format-5 layout used by Logitech mice; its 12 default assignments are F1-F12.
@@ -114,9 +119,10 @@ A G915 paired with a C541 LIGHTSPEED receiver answered on slot 1 (firmware
 (2) all read successfully. The board has no `0x1004`; its `0x1001` battery
 voltage (4117 mV, discharging) maps to 94% on the voltage curve above. The board does not advertise `0x1004`
 unifiedBattery, `0x8061` extended report rate, `0x1B08` analog keys or `0x8070`
-legacy zones; it advertises `0x8060` report rate, whose live setter is only
-offered in Host mode because its onboard profiles are not format 5. No write
-path was exercised, so the catalog entries stay `verified: false`.
+legacy zones; it advertises `0x8060` report rate. Its `0x8100` profile format was
+not read on this board; libratbag names format 4 after the G915. For any format
+other than 5 the driver hides the rates while the keyboard reports Onboard mode.
+No write path was exercised, so the catalog entries stay `verified: false`.
 
 ### K400 / K400 Plus
 

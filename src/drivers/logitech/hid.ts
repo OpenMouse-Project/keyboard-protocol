@@ -121,6 +121,7 @@ function profileCrcValid(bytes: Uint8Array): boolean {
 }
 
 const ROM_PROFILE_SECTOR = 0x0100;
+const PRO_X_TKL_BRIGHTNESS_LEVELS = [0, 25, 50, 100];
 
 function rgbChannels(color: LogitechRgbColor): number[] {
   const values = [color.red, color.green, color.blue];
@@ -243,7 +244,7 @@ export class LogitechKeyboardHidClient {
   /** Set by `watchLink` while the receiver reports the keyboard's link as down. */
   private linkDown = false;
   private rgbHost: RgbHostSession | null = null;
-  private profileWrite: Promise<void> | null = null;
+  private profileWrite: Promise<unknown> | null = null;
 
   constructor(device: HIDDevice, private readonly endpoint?: LogitechKeyboardReceiverEndpoint) {
     this.device = device;
@@ -399,6 +400,16 @@ export class LogitechKeyboardHidClient {
     });
     this.queue = next.catch(() => undefined);
     return next;
+  }
+
+  private async finishBeforeClose<T>(work: () => Promise<T>): Promise<T> {
+    const running = work();
+    this.profileWrite = running.catch(() => undefined);
+    try {
+      return await running;
+    } finally {
+      this.profileWrite = null;
+    }
   }
 
   private assertSession(session: number): void {
@@ -779,8 +790,10 @@ export class LogitechKeyboardHidClient {
   private async readPollingStatus(): Promise<{ hz: number | null; supported: number[] }> {
     const polling = await this.readPollingRate();
     if (!polling.supported.length || await this.getFeature(LOGITECH_FEATURE.extendedReportRate)) return polling;
-    const header = await this.readLegacyProfileHeaderUnlocked();
-    const writable = header?.mode !== "Onboard" || (header.formatId === 5 && header.currentSector < ROM_PROFILE_SECTOR);
+    const writable = await this.readLegacyProfileHeaderUnlocked().then(
+      (header) => header?.mode !== "Onboard" || (header.formatId === 5 && header.currentSector < ROM_PROFILE_SECTOR),
+      () => false,
+    );
     return writable ? polling : { ...polling, supported: [] };
   }
 
@@ -793,6 +806,12 @@ export class LogitechKeyboardHidClient {
       if (!index && !legacy) throw new Error("This Logitech keyboard does not expose a report-rate feature.");
       const { supported } = await this.readPollingRate(session);
       if (!supported.includes(hz)) throw new RangeError(`This keyboard does not advertise ${hz} Hz.`);
+      const confirm = async () => {
+        this.assertSession(session);
+        const confirmed = await this.readPollingRate(session);
+        if (confirmed.hz !== hz) throw new Error("The Logitech keyboard did not confirm the report-rate change.");
+        return confirmed.hz;
+      };
       if (index) {
         const code = encodeLogitechReportRate(hz);
         if (code === null) throw new RangeError(`HID++ cannot express ${hz} Hz.`);
@@ -816,22 +835,20 @@ export class LogitechKeyboardHidClient {
           const crc = profileCrc16(updated);
           updated[updated.length - 2] = (crc >> 8) & 0xff;
           updated[updated.length - 1] = crc & 0xff;
-          if (!updated.every((byte, offset) => byte === profile.sector[offset])) {
-            await this.writeLegacyOnboardProfileUnlocked(profile.currentSector, updated, {
-              backup: profile.sector,
-              session,
-            });
-          }
-          this.assertSession(session);
-          await this.setLegacyOnboardProfileUnlocked(profile.currentSector, session);
-        } else {
-          await this.profileRequest(legacy, 0x02, [intervalMs, 0x00, 0x00]);
+          return this.finishBeforeClose(async () => {
+            if (!updated.every((byte, offset) => byte === profile.sector[offset])) {
+              await this.writeLegacyOnboardProfileUnlocked(profile.currentSector, updated, {
+                backup: profile.sector,
+                session,
+              });
+            }
+            await this.setLegacyOnboardProfileUnlocked(profile.currentSector, session);
+            return confirm();
+          });
         }
+        await this.profileRequest(legacy, 0x02, [intervalMs, 0x00, 0x00]);
       }
-      this.assertSession(session);
-      const confirmed = await this.readPollingRate(session);
-      if (confirmed.hz !== hz) throw new Error("The Logitech keyboard did not confirm the report-rate change.");
-      return confirmed.hz;
+      return confirm();
     });
   }
 
@@ -1005,9 +1022,11 @@ export class LogitechKeyboardHidClient {
       await this.requestMode(index, 0x02, [(value >> 8) & 0xff, value & 0xff, 0x00]);
       const confirmed = await this.readBrightness();
       if (!confirmed) throw new Error("The Logitech keyboard did not report its brightness after writing.");
-      const rounds = isLogitechProXTkl(this.keyboardProductId ?? this.device.productId)
-        && value !== current.min && value !== current.max;
-      if (confirmed.value !== value && !rounds) throw new Error("The Logitech keyboard did not confirm the brightness change.");
+      const rounds = isLogitechProXTkl(this.keyboardProductId ?? this.device.productId) && current.max === 100;
+      const lowest = rounds ? Math.max(...PRO_X_TKL_BRIGHTNESS_LEVELS.filter((level) => level <= value)) : value;
+      if (confirmed.value < lowest || confirmed.value > value) {
+        throw new Error("The Logitech keyboard did not confirm the brightness change.");
+      }
       return confirmed.value;
     });
   }
@@ -1960,7 +1979,7 @@ export class LogitechKeyboardHidClient {
     this.assertSession(session);
     if (!header) throw new Error("This Logitech keyboard does not report a usable 0x8100 onboard profile.");
     if (header.formatId !== 5) throw new Error(`This keyboard stores its profiles in format ${header.formatId}, which cannot be written yet.`);
-    if (sector >= ROM_PROFILE_SECTOR) throw new Error("The keyboard is running a built-in profile, which cannot be changed.");
+    if (sector >= ROM_PROFILE_SECTOR) throw new Error("This is a built-in profile, which cannot be changed.");
     if (bytes.length !== header.sectorSize) {
       throw new RangeError(`This keyboard stores ${header.sectorSize} bytes per profile, not ${bytes.length}.`);
     }
@@ -1969,28 +1988,12 @@ export class LogitechKeyboardHidClient {
       ? options.backup.slice()
       : await this.readLegacyProfileSector(header.index, sector, bytes.length, session);
     this.assertSession(session);
+    if (!profileCrcValid(backup)) throw new Error("The keyboard's stored profile is damaged, so it was not changed.");
     if (bytes.every((byte, offset) => byte === backup[offset])) return;
-    const write = this.replaceLegacyProfileSector(header.index, sector, bytes, backup, session);
-    const settled = write.catch(() => undefined);
-    this.profileWrite = settled;
     try {
-      await write;
-    } finally {
-      if (this.profileWrite === settled) this.profileWrite = null;
-    }
-  }
-
-  private async replaceLegacyProfileSector(
-    index: number,
-    sector: number,
-    bytes: Uint8Array,
-    backup: Uint8Array,
-    session: number,
-  ): Promise<void> {
-    try {
-      await this.stageLegacyProfileSector(index, sector, bytes, session);
+      await this.stageLegacyProfileSector(header.index, sector, bytes, session);
       this.assertSession(session);
-      const confirmed = await this.readLegacyProfileSector(index, sector, bytes.length, session);
+      const confirmed = await this.readLegacyProfileSector(header.index, sector, bytes.length, session);
       this.assertSession(session);
       if (!confirmed.every((byte, offset) => byte === bytes[offset])) {
         throw new Error("The keyboard did not store the profile as written.");
@@ -1998,7 +2001,7 @@ export class LogitechKeyboardHidClient {
     } catch (error) {
       if (session === this.session) {
         try {
-          await this.stageLegacyProfileSector(index, sector, backup, session);
+          await this.stageLegacyProfileSector(header.index, sector, backup, session);
         } catch (restoreError) {
           throw new Error("The keyboard did not store the profile as written, and the original profile could not be restored.", {
             cause: new AggregateError([error, restoreError]),
@@ -2012,7 +2015,7 @@ export class LogitechKeyboardHidClient {
   /** Write one `0x8100` profile sector and verify it reads back byte-for-byte. */
   writeLegacyOnboardProfile(sector: number, sourceBytes: Uint8Array): Promise<void> {
     const bytes = Uint8Array.from(sourceBytes);
-    return this.serialized(() => this.writeLegacyOnboardProfileUnlocked(sector, bytes));
+    return this.serialized(() => this.finishBeforeClose(() => this.writeLegacyOnboardProfileUnlocked(sector, bytes)));
   }
 
   private async setLegacyOnboardProfileUnlocked(sector: number, session = this.session): Promise<void> {
