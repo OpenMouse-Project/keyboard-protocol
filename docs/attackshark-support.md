@@ -9,13 +9,39 @@ before presenting the product name. Feature report ID 0 uses 64-byte reports.
 
 The contributor's Windows USBPcap capture shows the R82 HE returning device ID
 2844 and version bytes `07 05` from GET_INFOR. Windows lists the same USB
-identity as `VID_3151&PID_502D&REV_0507`. Because the version-byte interpretation
-has not been reconciled for this firmware, OpenMouse does not display a firmware
-version yet. The model name comes from the contributor's device identification.
+identity as `VID_3151&PID_502D&REV_0507`. The model name comes from the
+contributor's device identification.
 The public [RY5088 firmware protocol](https://github.com/dot-agi/ry5088-flasher/blob/main/docs/firmware.md)
 describes GET_INFOR, and the [Attack Shark family registry](https://github.com/PashOK7/HallJoy/blob/main/docs/current/ATTACK_SHARK_FAMILY_SUPPORT_2026-09-20.md)
 maps device ID 2844 / PID 502D to R82HE. The local hardware capture is what
 confirms this contributor's unit.
+
+## Firmware version and travel scale
+
+Counting from the `0x8F` command byte as byte 0, GET_INFOR holds the model ID
+in bytes 1-2 and the firmware version in bytes 7-8, both little-endian. The
+R82 HE's `07 05` is therefore `0x0507`, the same revision Windows shows, and
+OpenMouse displays it as 5.07. A short reply or a zero value counts as an
+unknown version.
+
+The travel values are firmware counts, and the firmware version sets how many
+counts make one millimetre:
+
+| Firmware | Counts per mm | Step | Allowed counts (0.1-3.3 mm) |
+|---|---|---|---|
+| below `0x0300` | 10 | 0.1 mm | settings are refused |
+| `0x0300`-`0x04FF` | 100 | 0.01 mm | 10-330 |
+| `0x0500` and newer | 200 | 0.005 mm | 20-660 |
+
+The rule comes from the manufacturer's own client, as recorded in the X68 HE
+research notes of the [HallJoy project](https://github.com/PashOK7/HallJoy).
+The R82 HE on `0x0507` confirms the 200 counts per mm row on hardware.
+
+Below `0x0300` the write format is not proven, so the keyboard is named but its
+settings are neither read nor written. With an unknown version the R82 HE keeps
+its confirmed 200 counts per mm, and the X68 HE settings stay off. When settings
+are available, the status field `attackshark` carries the model, the counts per
+mm and the allowed count range.
 
 ## Settings
 
@@ -32,9 +58,14 @@ physical key location. A `0x65` single-slot write is now implemented with a
 read-before/write/read-after check that verifies both the selected value and
 that all other slots in that magnetic column stayed unchanged. The same
 read/write shape supports release point sub-op 1 as well as actuation sub-op 0.
+Changing several keys at once reads the column twice, with an identity request
+after each read, and stops before writing if the two reads differ or a reply
+arrives late. It then patches the chosen slots, writes the five `0x65` pages with
+the commit on the last one, and reads the column back.
+Slots that were not chosen are written back exactly as read.
 OpenMouse reads the keymap and release column only on request.
 The observed value `0` is retained for unused keymap slots in board-wide writes;
-configured slots are limited to 20–660 counts (0.100–3.300 mm).
+configured slots are limited to 0.1-3.3 mm at the scale of the connected keyboard.
 
 The contributor's individual-key tests confirm A at UI position 10 and Space at
 position 42. The R82 HE accepted an OpenMouse single-slot actuation change for A
@@ -55,9 +86,15 @@ remain out of scope until their commands are implemented and confirmed.
 The X68 HE uses the same USB identity as the R82 HE, `3151:502D`. A user's
 OpenMouse Desktop log shows product string `X68HE` and internal model ID 2902
 from GET_INFOR. The family registry linked above also lists 2902 / PID 502D as
-X68HE. OpenMouse only names this keyboard. Its keymap and travel values are
-neither read nor written, because the travel scale depends on the firmware and
-has not been confirmed on an X68 HE.
+X68HE. On firmware `0x0300` and newer it supports the same settings as the
+R82 HE: reading the keymap, and reading and writing the per-key actuation and
+release points, with the travel scale described above. On older or unknown
+firmware OpenMouse only names the keyboard.
+
+A user with an X68 HE tried these settings in the OpenMouse web app and reported
+that they work and that the actuation values are accurate. Their firmware
+version is not known, and the release point and changing several keys at once
+have not been confirmed separately.
 
 ## Attack Shark K85 (YC3121/YC500)
 
