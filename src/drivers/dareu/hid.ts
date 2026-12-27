@@ -170,10 +170,10 @@ export class DareuKeyboardHidClient {
   }
 
   private async readActiveProfile(): Promise<number> {
+    this.activeProfileId = null;
     const profRaw = await this.transact(0, DAREU_CMD_CLASS.PROFILE, DAREU_PROFILE_CMD.ACTIVE | DAREU_GET_CMD);
     const id = profRaw[DAREU_DATA_INDEX.HDR_PROFILE] ?? 0;
     if (id <= 0) {
-      this.activeProfileId = null;
       throw new Error("Dareu keyboard returned an invalid active profile ID.");
     }
     this.activeProfileId = id;
@@ -271,6 +271,9 @@ export class DareuKeyboardHidClient {
     brightness: number,
     colorList: readonly (readonly [number, number, number])[],
   ): Promise<void> {
+    if (colorList.length > 17) {
+      throw new RangeError(`Dareu lighting supports at most 17 colors per report (got ${colorList.length}).`);
+    }
     const profileId = this.requireActiveProfile();
     const payload: number[] = [regionId, effect, flag, speed, colorList.length];
     for (const c of colorList) {
@@ -465,13 +468,19 @@ export class DareuKeyboardHidClient {
         events: decodeDareuMacroEvents(memBytes),
       });
     }
+    if (this.lastWorkspace) {
+      this.lastWorkspace = { ...this.lastWorkspace, macros: list, macrosStale: false };
+    }
     return list;
   }
 
   async createMacro(id: number, name: string): Promise<DareuMacroInfo[]> {
     const macroId = Math.max(1, Math.min(255, Math.round(id)));
-    await this.transact(3, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.CREATE | DAREU_SET_CMD, 0, [macroId, 0x01, 0x00]);
     const encoded = new TextEncoder().encode(name.trim() || `Macro ${macroId}`);
+    if (encoded.length > 255) {
+      throw new RangeError(`Dareu macro name too long (${encoded.length} UTF-8 bytes; max 255).`);
+    }
+    await this.transact(3, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.CREATE | DAREU_SET_CMD, 0, [macroId, 0x01, 0x00]);
     if (encoded.length > 0) {
       await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.NAME, [macroId], encoded, 1);
     }
@@ -481,9 +490,16 @@ export class DareuKeyboardHidClient {
   async renameMacro(id: number, name: string): Promise<DareuMacroInfo[]> {
     const cleanName = name.trim() || `Macro ${id}`;
     const encoded = new TextEncoder().encode(cleanName);
+    if (encoded.length > 255) {
+      throw new RangeError(`Dareu macro name too long (${encoded.length} UTF-8 bytes; max 255).`);
+    }
     await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.NAME, [id], encoded, 1);
     const macros = await this.readMacros();
-    return macros.map((m) => (m.id === id ? { ...m, name: cleanName, nameKnown: true } : m));
+    const patched = macros.map((m) => (m.id === id ? { ...m, name: cleanName, nameKnown: true } : m));
+    if (this.lastWorkspace) {
+      this.lastWorkspace = { ...this.lastWorkspace, macros: patched, macrosStale: false };
+    }
+    return patched;
   }
 
   /**
@@ -496,7 +512,11 @@ export class DareuKeyboardHidClient {
       throw new RangeError(`Dareu macro payload too large (${encoded.length} bytes; max 65535).`);
     }
 
-    const existing = this.lastWorkspace?.macros.find((m) => m.id === id) ?? null;
+    let existing = this.lastWorkspace?.macros.find((m) => m.id === id) ?? null;
+    if (!existing) {
+      const macros = await this.readMacros();
+      existing = macros.find((m) => m.id === id) ?? null;
+    }
     const backupBytes = existing ? encodeDareuMacroEvents(existing.events) : null;
     const backupName = existing?.nameKnown !== false ? existing?.name ?? null : null;
     const allocLen = Math.max(encoded.length, 1);
