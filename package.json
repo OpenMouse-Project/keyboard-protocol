@@ -123,6 +123,10 @@
     "./ajazz": {
       "types": "./dist/ajazz/index.d.ts",
       "import": "./dist/ajazz/index.js"
+    },
+    "./dareu": {
+      "types": "./dist/dareu/index.d.ts",
+      "import": "./dist/dareu/index.js"
     }
   },
   "scripts": {
