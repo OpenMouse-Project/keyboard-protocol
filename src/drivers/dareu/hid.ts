@@ -216,7 +216,7 @@ export class DareuKeyboardHidClient {
       firmwareVersion: identity.firmwareVersion,
       layout: "75% (83-key)",
       serial: identity.serial,
-      activeProfile: ws.profileId,
+      activeProfile: ws.profileId >= 1 && ws.profileId <= 3 ? ws.profileId - 1 : null,
       profileCount: 3,
       profileNames: ["Profile 1", "Profile 2", "Profile 3"],
       batteryPercent,
