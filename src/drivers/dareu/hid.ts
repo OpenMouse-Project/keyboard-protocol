@@ -92,6 +92,9 @@ export class DareuKeyboardHidClient {
     this.activeProfileId = null;
     this.dongleTargetVerified = false;
     await this.macroOpChain;
+    this.profileEpoch += 1;
+    this.activeProfileId = null;
+    this.dongleTargetVerified = false;
     this.closed = true;
     if (this.device.opened) await this.device.close();
   }
