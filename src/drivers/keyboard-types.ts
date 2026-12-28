@@ -304,6 +304,8 @@ export interface KeyboardStatus {
   /** VIA/QMK board identity; keymap, macros and lighting are read on demand. */
   via?: ViaStatus | null;
   attackshark?: { model: "r82he" | "x68he"; countsPerMm: number; minCount: number; maxCount: number } | null;
+  /** IROK MG68 (3151:502D, device id 2504) Hall-effect travel scale. */
+  irok?: { model: "mg68"; deviceId: number; countsPerMm: number; minCount: number; maxCount: number } | null;
   /** AULA Bytech V3 / Wireless8K magnetic keyboard state (HERO 68 XS). */
   aula?: AulaKeyboardState | null;
   /** AULA F75 over USB or its read-only 2.4 GHz receiver. */

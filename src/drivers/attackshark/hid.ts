@@ -8,6 +8,7 @@ import {
   RY5088_MAGNETIC_READ_PAGE_COUNT,
   RY5088_MAGNETIC_SLOT_COUNT,
   RY5088_MAGNETIC_WRITE_PAGE_COUNT,
+  RY5088_KEYMAP_ENTRIES_PER_PAGE,
   RY5088_KEYMAP_PAGE_COUNT,
   RY5088_KEYMAP_SLOT_COUNT,
   ry5088BuildMagneticReadPage,
@@ -28,19 +29,73 @@ import {
   ry5088BuildGetInfo,
   ry5088CountsPerMm,
   ry5088DecodeDeviceInfo,
+  IROK_MG68_DEVICE_ID,
+  IROK_MG68_KEY_MODE,
+  IROK_MG68_MAG_READ_PAGES_U16,
+  IROK_MG68_MAG_READ_PAGES_U8,
+  IROK_MG68_MAG_SUBOP,
+  IROK_MG68_SLOT_COUNT,
+  IROK_MG68_COMMAND,
+  IROK_MG68_CUSTOM_COLOR_EFFECT,
+  irokMg68BuildCalibrationToggle,
+  irokMg68BuildCustomColorChunks,
+  irokMg68BuildFactoryReset,
+  irokMg68BuildFnReadPage,
+  irokMg68BuildFnWriteSlot,
+  irokMg68BuildGetCharging,
+  irokMg68BuildGetKeyboardInfo,
+  irokMg68BuildGetLighting,
+  irokMg68BuildGetPollingRate,
+  irokMg68BuildGetSleep,
+  irokMg68BuildKeymapReadSlot,
+  irokMg68BuildKeymapWriteSlot,
+  irokMg68BuildMacroReadPage,
+  irokMg68BuildMacroWriteChunks,
+  irokMg68BuildMagReadPage,
+  irokMg68BuildMagReadSlot,
+  irokMg68BuildMagWritePagesU16,
+  irokMg68BuildMagWritePagesU8,
+  irokMg68BuildMagWriteSlotU16,
+  irokMg68BuildMagWriteSlotU8,
+  irokMg68BuildSetKeyboardInfo,
+  irokMg68BuildSetLighting,
+  irokMg68BuildSetPollingRate,
+  irokMg68BuildSetSleep,
+  irokMg68DecodeCharging,
+  irokMg68DecodeDksFlag,
+  irokMg68DecodeKeyboardInfo,
+  irokMg68DecodeKeymapSlot,
+  irokMg68DecodeLighting,
+  irokMg68DecodeMacro,
+  irokMg68DecodeMagPageU16,
+  irokMg68DecodeMagPageU8,
+  irokMg68DecodePollingRate,
+  irokMg68DecodeSleep,
+  irokMg68EncodeDksFlag,
+  type IrokMg68Charging,
+  type IrokMg68DksAction,
+  type IrokMg68KeyEntry,
+  type IrokMg68KeyboardInfo,
+  type IrokMg68Lighting,
+  type IrokMg68Macro,
+  type IrokMg68MacroStep,
+  type IrokMg68SleepTime,
 } from "../../attackshark/index.ts";
 
 type Ry5088Settings = NonNullable<KeyboardStatus["attackshark"]>;
 
 interface Ry5088Model {
-  id: Ry5088Settings["model"];
+  id: Ry5088Settings["model"] | "mg68";
+  brand: string;
+  family: string;
   name: string;
   unknownVersionCountsPerMm: number | null;
 }
 
 const RY5088_MODELS = new Map<number, Ry5088Model>([
-  [ATTACK_SHARK_R82_HE_DEVICE_ID, { id: "r82he", name: "Attack Shark R82 HE", unknownVersionCountsPerMm: 200 }],
-  [ATTACK_SHARK_X68_HE_DEVICE_ID, { id: "x68he", name: "Attack Shark X68 HE", unknownVersionCountsPerMm: null }],
+  [ATTACK_SHARK_R82_HE_DEVICE_ID, { id: "r82he", brand: "Attack Shark", family: "ry5088", name: "Attack Shark R82 HE", unknownVersionCountsPerMm: 200 }],
+  [ATTACK_SHARK_X68_HE_DEVICE_ID, { id: "x68he", brand: "Attack Shark", family: "ry5088", name: "Attack Shark X68 HE", unknownVersionCountsPerMm: null }],
+  [IROK_MG68_DEVICE_ID, { id: "mg68", brand: "IROK", family: "irok-mg68", name: "IROK MG68", unknownVersionCountsPerMm: 100 }],
 ]);
 const MIN_SETTINGS_VERSION = 0x0300;
 const ANY_COUNT: Ry5088CountRange = { minCount: 0, maxCount: 0xffff };
@@ -53,6 +108,9 @@ function settingsFor(model: Ry5088Model, version: number | null): Ry5088Settings
   if (version !== null && version < MIN_SETTINGS_VERSION) return null;
   const countsPerMm = version === null ? model.unknownVersionCountsPerMm : ry5088CountsPerMm(version);
   if (countsPerMm === null) return null;
+  if (model.id === "mg68") {
+    return { model: "r82he", countsPerMm, minCount: 1, maxCount: Math.round(countsPerMm * 3.4) };
+  }
   return { model: model.id, countsPerMm, minCount: countsPerMm / 10, maxCount: countsPerMm * 33 / 10 };
 }
 
@@ -119,11 +177,12 @@ export class AttackSharkR82HEKeyboardHidClient {
     const unavailableNote = firmwareVersion === null
       ? "OpenMouse couldn't read this keyboard's firmware version, so it can't change its settings."
       : `OpenMouse can't change this keyboard's settings on firmware ${firmwareVersion} yet.`;
+    const isIrok = model.id === "mg68";
     return {
-      brand: "Attack Shark",
+      brand: model.brand,
       name: model.name,
       ui: {
-        family: "ry5088",
+        family: model.family,
         defaultDisplayName: model.name,
         settingsReady: this.settings !== null,
         statusNote: this.settings ? undefined : unavailableNote,
@@ -137,7 +196,14 @@ export class AttackSharkR82HEKeyboardHidClient {
       activeProfile: null,
       profileCount: null,
       profileNames: [],
-      attackshark: this.settings,
+      attackshark: isIrok ? null : this.settings,
+      irok: isIrok && this.settings ? {
+        model: "mg68",
+        deviceId: identity.deviceId,
+        countsPerMm: this.settings.countsPerMm,
+        minCount: this.settings.minCount,
+        maxCount: this.settings.maxCount,
+      } : null,
     };
   }
 
@@ -242,9 +308,14 @@ export class AttackSharkR82HEKeyboardHidClient {
     return second;
   }
 
+  private async settle(ms: number): Promise<void> {
+    if (this.model?.id === "mg68") await new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
   private async writeMagneticSlot(subop: number, { slot, count }: AttackSharkSlotChange): Promise<number[]> {
     const before = await this.readMagneticTravel(subop);
     await this.device.sendFeatureReport(RY5088_FEATURE_REPORT_ID, ry5088BuildMagneticWriteSlot(subop, slot, count));
+    await this.settle(200);
     const after = await this.readMagneticTravel(subop);
     if (after[slot] !== count) throw new Error(`The ${this.model?.name} did not confirm the selected magnetic value.`);
     if (after.some((value, index) => index !== slot && value !== before[index])) {
@@ -258,6 +329,7 @@ export class AttackSharkR82HEKeyboardHidClient {
       const frame = ry5088BuildMagneticWritePage(subop, page, values, page === RY5088_MAGNETIC_WRITE_PAGE_COUNT - 1, range);
       await this.device.sendFeatureReport(RY5088_FEATURE_REPORT_ID, frame);
     }
+    await this.settle(200);
     const confirmed = await this.readMagneticTravel(subop);
     if (confirmed.some((value, index) => value !== values[index])) {
       throw new Error(`The ${this.model?.name} did not confirm the magnetic values after writing.`);
@@ -278,7 +350,414 @@ export class AttackSharkR82HEKeyboardHidClient {
       return this.writeMagneticColumn(RY5088_MAGNETIC_ACTUATION_SUBOP, snapshot, settings);
     });
   }
+
+  private async xfer(frame: Uint8Array<ArrayBuffer>, waitMs = 15): Promise<Uint8Array> {
+    await this.open();
+    await this.device.sendFeatureReport(RY5088_FEATURE_REPORT_ID, frame);
+    if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+    const view = await this.device.receiveFeatureReport(RY5088_FEATURE_REPORT_ID);
+    return new Uint8Array(view.buffer, view.byteOffset, view.byteLength).slice();
+  }
+
+  async readPollingRate(): Promise<number | null> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      return irokMg68DecodePollingRate(await this.xfer(irokMg68BuildGetPollingRate()));
+    });
+  }
+
+  async setPollingRate(hz: number): Promise<number> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      await this.xfer(irokMg68BuildSetPollingRate(hz), 120);
+      const confirmed = irokMg68DecodePollingRate(await this.xfer(irokMg68BuildGetPollingRate()));
+      if (confirmed !== hz) throw new Error(`The keyboard reported ${confirmed ?? "no"} Hz instead of ${hz} Hz.`);
+      return confirmed;
+    });
+  }
+
+  async readLighting(): Promise<IrokMg68Lighting> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      return irokMg68DecodeLighting(await this.xfer(irokMg68BuildGetLighting()));
+    });
+  }
+
+  async setLighting(lighting: IrokMg68Lighting): Promise<IrokMg68Lighting> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      await this.xfer(irokMg68BuildSetLighting(lighting), 100);
+      const confirmed = irokMg68DecodeLighting(await this.xfer(irokMg68BuildGetLighting()));
+      if (confirmed.effect !== lighting.effect || confirmed.brightness !== lighting.brightness) {
+        throw new Error("The keyboard did not confirm the lighting change.");
+      }
+      return confirmed;
+    });
+  }
+
+  async setCustomKeyColors(colors: ReadonlyMap<number, { r: number; g: number; b: number }>): Promise<IrokMg68Lighting> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      const current = irokMg68DecodeLighting(await this.xfer(irokMg68BuildGetLighting()));
+      if (current.effect !== IROK_MG68_CUSTOM_COLOR_EFFECT) {
+        await this.xfer(irokMg68BuildSetLighting({
+          effect: IROK_MG68_CUSTOM_COLOR_EFFECT,
+          speed: 0,
+          brightness: current.brightness || 4,
+          direction: 0,
+          rainbow: false,
+          rgb: { r: 0, g: 0, b: 0 },
+        }), 80);
+      }
+      const chunks = irokMg68BuildCustomColorChunks(colors);
+      for (let i = 0; i < chunks.length; i += 1) {
+        await this.xfer(chunks[i]!, i === chunks.length - 1 ? 100 : 20);
+      }
+      return irokMg68DecodeLighting(await this.xfer(irokMg68BuildGetLighting()));
+    });
+  }
+
+  async readKeyboardInfo(): Promise<IrokMg68KeyboardInfo> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      return irokMg68DecodeKeyboardInfo(await this.xfer(irokMg68BuildGetKeyboardInfo()));
+    });
+  }
+
+  async setKeyboardInfo(patch: { touchGuard?: boolean; rtStabilization?: number }): Promise<IrokMg68KeyboardInfo> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      const current = irokMg68DecodeKeyboardInfo(await this.xfer(irokMg68BuildGetKeyboardInfo()));
+      await this.xfer(irokMg68BuildSetKeyboardInfo(current.raw, patch), 120);
+      const confirmed = irokMg68DecodeKeyboardInfo(await this.xfer(irokMg68BuildGetKeyboardInfo()));
+      if (patch.touchGuard !== undefined && confirmed.touchGuard !== patch.touchGuard) {
+        throw new Error("The keyboard did not confirm the Touch Guard setting.");
+      }
+      if (patch.rtStabilization !== undefined && confirmed.rtStabilization !== patch.rtStabilization) {
+        throw new Error("The keyboard did not confirm the RT stabilization setting.");
+      }
+      return confirmed;
+    });
+  }
+
+  async readCharging(): Promise<IrokMg68Charging> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      return irokMg68DecodeCharging(await this.xfer(irokMg68BuildGetCharging()));
+    });
+  }
+
+  async readSleepTime(): Promise<IrokMg68SleepTime> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      return irokMg68DecodeSleep(await this.xfer(irokMg68BuildGetSleep()));
+    });
+  }
+
+  async setSleepTime(patch: { bluetooth?: number; wireless24?: number }): Promise<IrokMg68SleepTime> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      const current = irokMg68DecodeSleep(await this.xfer(irokMg68BuildGetSleep()));
+      await this.xfer(irokMg68BuildSetSleep(current.raw, patch));
+      return irokMg68DecodeSleep(await this.xfer(irokMg68BuildGetSleep()));
+    });
+  }
+
+  async readFnKeymap(): Promise<AttackSharkKeymapEntry[]> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      const entries: AttackSharkKeymapEntry[] = [];
+      for (let page = 0; page < RY5088_KEYMAP_PAGE_COUNT; page += 1) {
+        entries.push(...ry5088DecodeKeymapReadPage(await this.xfer(irokMg68BuildFnReadPage(page))));
+      }
+      return entries.slice(0, IROK_MG68_SLOT_COUNT);
+    });
+  }
+
+  async writeFnSlot(slot: number, entry: readonly [number, number, number, number]): Promise<AttackSharkKeymapEntry[]> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      await this.xfer(irokMg68BuildFnWriteSlot(slot, entry), 120);
+      const entries: AttackSharkKeymapEntry[] = [];
+      for (let page = 0; page < RY5088_KEYMAP_PAGE_COUNT; page += 1) {
+        entries.push(...ry5088DecodeKeymapReadPage(await this.xfer(irokMg68BuildFnReadPage(page))));
+      }
+      return entries.slice(0, IROK_MG68_SLOT_COUNT);
+    });
+  }
+
+  async readKeymapSlot(slot: number, layer = 0): Promise<IrokMg68KeyEntry> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      return irokMg68DecodeKeymapSlot(await this.xfer(irokMg68BuildKeymapReadSlot(slot, layer)));
+    });
+  }
+
+  async writeKeymapSlot(slot: number, entry: readonly [number, number, number, number], layer = 0, commit = true): Promise<IrokMg68KeyEntry> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      await this.xfer(irokMg68BuildKeymapWriteSlot(slot, entry, layer, commit), commit ? 150 : 20);
+      if (layer === 0) {
+        const page = Math.floor(slot / RY5088_KEYMAP_ENTRIES_PER_PAGE);
+        const offset = slot % RY5088_KEYMAP_ENTRIES_PER_PAGE;
+        const profile = ry5088DecodeProfile(await this.xfer(ry5088BuildGetProfile()));
+        const decoded = ry5088DecodeKeymapReadPage(await this.xfer(ry5088BuildKeymapReadPage(profile, page, 0)));
+        return decoded[offset]!;
+      }
+      return irokMg68DecodeKeymapSlot(await this.xfer(irokMg68BuildKeymapReadSlot(slot, layer)));
+    });
+  }
+
+  private async readMagU16Internal(subop: number): Promise<number[]> {
+    const out: number[] = [];
+    for (let page = 0; page < IROK_MG68_MAG_READ_PAGES_U16; page += 1) {
+      out.push(...irokMg68DecodeMagPageU16(await this.xfer(irokMg68BuildMagReadPage(subop, page))));
+    }
+    return out.slice(0, IROK_MG68_SLOT_COUNT);
+  }
+
+  private async readMagU8Internal(subop: number): Promise<number[]> {
+    const out: number[] = [];
+    for (let page = 0; page < IROK_MG68_MAG_READ_PAGES_U8; page += 1) {
+      out.push(...irokMg68DecodeMagPageU8(await this.xfer(irokMg68BuildMagReadPage(subop, page))));
+    }
+    return out.slice(0, IROK_MG68_SLOT_COUNT);
+  }
+
+  async readMagnetU16(subop: number): Promise<number[]> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      return this.readMagU16Internal(subop);
+    });
+  }
+
+  async readMagnetU8(subop: number): Promise<number[]> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      return this.readMagU8Internal(subop);
+    });
+  }
+
+  async readMagnetSlot(subop: number, slot: number): Promise<Uint8Array> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      return this.xfer(irokMg68BuildMagReadSlot(subop, slot));
+    });
+  }
+
+  async writeMagnetSlotU16(subop: number, slot: number, value: number, commit = true): Promise<number[]> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      await this.xfer(irokMg68BuildMagWriteSlotU16(subop, slot, value, commit), commit ? 200 : 20);
+      const after = await this.readMagU16Internal(subop);
+      if (after[slot] !== value) throw new Error("The keyboard did not confirm the magnetic value.");
+      return after;
+    });
+  }
+
+  async writeMagnetSlotU8(subop: number, slot: number, bytes: readonly number[], commit = true): Promise<number[]> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      await this.xfer(irokMg68BuildMagWriteSlotU8(subop, slot, bytes, commit), commit ? 200 : 20);
+      return this.readMagU8Internal(subop);
+    });
+  }
+
+  async writeMagnetColumnU16(subop: number, values: readonly number[], commit = true): Promise<number[]> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      const pages = irokMg68BuildMagWritePagesU16(subop, values, commit);
+      for (let i = 0; i < pages.length; i += 1) {
+        await this.xfer(pages[i]!, i === pages.length - 1 && commit ? 200 : 20);
+      }
+      return this.readMagU16Internal(subop);
+    });
+  }
+
+  async writeMagnetColumnU8(subop: number, values: readonly number[], commit = true): Promise<number[]> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      const pages = irokMg68BuildMagWritePagesU8(subop, values, commit);
+      for (let i = 0; i < pages.length; i += 1) {
+        await this.xfer(pages[i]!, i === pages.length - 1 && commit ? 200 : 20);
+      }
+      return this.readMagU8Internal(subop);
+    });
+  }
+
+  async readRapidTriggerPress(): Promise<number[]> { return this.readMagnetU16(IROK_MG68_MAG_SUBOP.rtPressTravel); }
+  async readRapidTriggerRelease(): Promise<number[]> { return this.readMagnetU16(IROK_MG68_MAG_SUBOP.rtReleaseTravel); }
+  async readDeadzone(): Promise<number[]> { return this.readMagnetU16(IROK_MG68_MAG_SUBOP.deadzone); }
+  async readKeyModes(): Promise<number[]> { return this.readMagnetU8(IROK_MG68_MAG_SUBOP.keyMode); }
+  async readLiveTravel(): Promise<number[]> { return this.readMagnetU16(IROK_MG68_MAG_SUBOP.liveTravel); }
+  async readLiveRawValues(): Promise<number[]> { return this.readMagnetU16(IROK_MG68_MAG_SUBOP.liveRawValue); }
+
+  async setDksKey(
+    slot: number,
+    config: {
+      pressCount: number;
+      actions: readonly [readonly [number, number, number, number], readonly [number, number, number, number], readonly [number, number, number, number], readonly [number, number, number, number]];
+      flags: readonly [
+        readonly [IrokMg68DksAction, IrokMg68DksAction, IrokMg68DksAction, IrokMg68DksAction],
+        readonly [IrokMg68DksAction, IrokMg68DksAction, IrokMg68DksAction, IrokMg68DksAction],
+        readonly [IrokMg68DksAction, IrokMg68DksAction, IrokMg68DksAction, IrokMg68DksAction],
+        readonly [IrokMg68DksAction, IrokMg68DksAction, IrokMg68DksAction, IrokMg68DksAction],
+      ];
+    },
+  ): Promise<void> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      const modes = await this.readMagU8Internal(IROK_MG68_MAG_SUBOP.keyMode);
+      const rtBit = (modes[slot] ?? 0) & IROK_MG68_KEY_MODE.rtFlag;
+      modes[slot] = rtBit | IROK_MG68_KEY_MODE.dks;
+      for (let layer = 0; layer < 4; layer += 1) {
+        await this.xfer(irokMg68BuildKeymapWriteSlot(slot, config.actions[layer]!, layer, layer === 3), layer === 3 ? 150 : 20);
+      }
+      await this.xfer(irokMg68BuildMagWriteSlotU16(IROK_MG68_MAG_SUBOP.dynamicPressTravel, slot, config.pressCount, false), 25);
+      const flagBytes = config.flags.map((row) => irokMg68EncodeDksFlag(row));
+      await this.xfer(irokMg68BuildMagWriteSlotU8(IROK_MG68_MAG_SUBOP.dynamicKeyFlag, slot, flagBytes, false), 25);
+      const pages = irokMg68BuildMagWritePagesU8(IROK_MG68_MAG_SUBOP.keyMode, modes, true);
+      for (let i = 0; i < pages.length; i += 1) {
+        await this.xfer(pages[i]!, i === pages.length - 1 ? 200 : 25);
+      }
+    });
+  }
+
+  async readDksFlags(slot: number): Promise<IrokMg68DksAction[][]> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      const raw = await this.xfer(irokMg68BuildMagReadSlot(IROK_MG68_MAG_SUBOP.dynamicKeyFlag, slot));
+      return [0, 1, 2, 3].map((i) => irokMg68DecodeDksFlag(raw[i] ?? 0));
+    });
+  }
+
+  async setMtKey(
+    slot: number,
+    config: {
+      tap: readonly [number, number, number, number];
+      hold: readonly [number, number, number, number];
+      durationSteps: number;
+    },
+  ): Promise<void> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      const modes = await this.readMagU8Internal(IROK_MG68_MAG_SUBOP.keyMode);
+      const rtBit = (modes[slot] ?? 0) & IROK_MG68_KEY_MODE.rtFlag;
+      modes[slot] = rtBit | IROK_MG68_KEY_MODE.mt;
+      await this.xfer(irokMg68BuildKeymapWriteSlot(slot, config.tap, 0, false), 20);
+      await this.xfer(irokMg68BuildKeymapWriteSlot(slot, config.hold, 1, true), 150);
+      await this.xfer(irokMg68BuildMagWriteSlotU8(IROK_MG68_MAG_SUBOP.mtLongPressTime, slot, [config.durationSteps], false), 25);
+      const pages = irokMg68BuildMagWritePagesU8(IROK_MG68_MAG_SUBOP.keyMode, modes, true);
+      for (let i = 0; i < pages.length; i += 1) {
+        await this.xfer(pages[i]!, i === pages.length - 1 ? 200 : 25);
+      }
+    });
+  }
+
+  async setTglKey(slot: number, action: readonly [number, number, number, number], continuous = false): Promise<void> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      const modes = await this.readMagU8Internal(IROK_MG68_MAG_SUBOP.keyMode);
+      const rtBit = (modes[slot] ?? 0) & IROK_MG68_KEY_MODE.rtFlag;
+      modes[slot] = rtBit | (continuous ? IROK_MG68_KEY_MODE.tglContinue : IROK_MG68_KEY_MODE.tgl);
+      await this.xfer(irokMg68BuildKeymapWriteSlot(slot, action, 0, true), 150);
+      const pages = irokMg68BuildMagWritePagesU8(IROK_MG68_MAG_SUBOP.keyMode, modes, true);
+      for (let i = 0; i < pages.length; i += 1) {
+        await this.xfer(pages[i]!, i === pages.length - 1 ? 200 : 25);
+      }
+    });
+  }
+
+  async setKmePair(
+    slotA: number,
+    slotB: number,
+    mode: "off" | "last" | "a-first" | "b-first" | "neutral",
+  ): Promise<void> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      const modes = await this.readMagU8Internal(IROK_MG68_MAG_SUBOP.keyMode);
+      if (mode === "off") {
+        modes[slotA] = (modes[slotA] ?? 0) & IROK_MG68_KEY_MODE.rtFlag;
+        modes[slotB] = (modes[slotB] ?? 0) & IROK_MG68_KEY_MODE.rtFlag;
+      } else {
+        const code = mode === "neutral" ? IROK_MG68_KEY_MODE.kmeNeutral
+          : mode === "a-first" ? IROK_MG68_KEY_MODE.kmeAFirst
+            : mode === "b-first" ? IROK_MG68_KEY_MODE.kmeBFirst
+              : IROK_MG68_KEY_MODE.kme;
+        await this.xfer(irokMg68BuildMagWriteSlotU8(IROK_MG68_MAG_SUBOP.kmePair, slotA, [slotB], false), 25);
+        await this.xfer(irokMg68BuildMagWriteSlotU8(IROK_MG68_MAG_SUBOP.kmePair, slotB, [slotA], false), 25);
+        modes[slotA] = ((modes[slotA] ?? 0) & IROK_MG68_KEY_MODE.rtFlag) | code;
+        modes[slotB] = ((modes[slotB] ?? 0) & IROK_MG68_KEY_MODE.rtFlag) | code;
+      }
+      const pages = irokMg68BuildMagWritePagesU8(IROK_MG68_MAG_SUBOP.keyMode, modes, true);
+      for (let i = 0; i < pages.length; i += 1) {
+        await this.xfer(pages[i]!, i === pages.length - 1 ? 200 : 25);
+      }
+    });
+  }
+
+  async clearAdvancedKey(slot: number, defaultHid: number): Promise<void> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      const modes = await this.readMagU8Internal(IROK_MG68_MAG_SUBOP.keyMode);
+      modes[slot] = (modes[slot] ?? 0) & IROK_MG68_KEY_MODE.rtFlag;
+      await this.xfer(irokMg68BuildKeymapWriteSlot(slot, [0, 0, defaultHid, 0], 0, true), 150);
+      const pages = irokMg68BuildMagWritePagesU8(IROK_MG68_MAG_SUBOP.keyMode, modes, true);
+      for (let i = 0; i < pages.length; i += 1) {
+        await this.xfer(pages[i]!, i === pages.length - 1 ? 200 : 25);
+      }
+    });
+  }
+
+  async readMacro(slot: number): Promise<IrokMg68Macro> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      const pages: Uint8Array[] = [];
+      for (let page = 0; page < 4; page += 1) {
+        pages.push(await this.xfer(irokMg68BuildMacroReadPage(slot, page)));
+      }
+      return irokMg68DecodeMacro(pages);
+    });
+  }
+
+  async writeMacro(slot: number, steps: readonly IrokMg68MacroStep[], repeatMode: 0 | 1 | 2 = 0, repeatCount = 1): Promise<IrokMg68Macro> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      const chunks = irokMg68BuildMacroWriteChunks(slot, steps, repeatMode, repeatCount);
+      for (let i = 0; i < chunks.length; i += 1) {
+        await this.xfer(chunks[i]!, i === chunks.length - 1 ? 200 : 25);
+      }
+      const pages: Uint8Array[] = [];
+      for (let page = 0; page < 4; page += 1) {
+        pages.push(await this.xfer(irokMg68BuildMacroReadPage(slot, page)));
+      }
+      return irokMg68DecodeMacro(pages);
+    });
+  }
+
+  async startCalibration(): Promise<void> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      await this.xfer(irokMg68BuildCalibrationToggle(true), 100);
+    });
+  }
+
+  async endCalibration(): Promise<void> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      await this.xfer(irokMg68BuildCalibrationToggle(false), 150);
+    });
+  }
+
+  async factoryReset(): Promise<void> {
+    return this.serialized(async () => {
+      await this.requireSettings();
+      await this.xfer(irokMg68BuildFactoryReset(), 200);
+    });
+  }
 }
+
+export { IROK_MG68_COMMAND };
 
 /** @deprecated Use AttackSharkR82HEKeyboardHidClient. */
 export { AttackSharkR82HEKeyboardHidClient as Ry5088KeyboardHidClient };

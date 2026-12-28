@@ -1,4 +1,5 @@
 export * from "./yc3121.js";
+export * from "./irok-mg68.js";
 
 /** USB identity observed on the Attack Shark R82 HE (VID:PID 3151:502D). */
 export const ATTACK_SHARK_VENDOR_ID = 0x3151;
