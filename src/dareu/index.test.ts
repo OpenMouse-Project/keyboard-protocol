@@ -16,17 +16,29 @@ import { DareuKeyboardHidClient } from "../drivers/dareu/hid.ts";
 
 function makeMockDevice(opts: {
   productId?: number;
+  pairedPid?: number;
+  dongleStatusByte?: number;
   hasFeature?: boolean;
   failActiveProfile?: boolean;
   failMacroMemoryWriteOnce?: boolean;
-} = {}): HIDDevice & { sent: Uint8Array[] } {
+  corruptMacroReadbackOnce?: boolean;
+  staleSingleKeyOnce?: boolean;
+  initialMacroIds?: number[];
+} = {}): HIDDevice & { sent: Uint8Array[]; macroMem: Uint8Array; macroIds: number[] } {
   const sent: Uint8Array[] = [];
   let lastCmdClass = 0;
   let lastCmd = 0;
   let lastProfile = 2;
   let lastRegion = 1;
+  let lastHdrSize = 0;
+  let lastPayload = new Uint8Array(64);
   let failMemOnce = opts.failMacroMemoryWriteOnce ?? false;
+  let corruptReadbackOnce = opts.corruptMacroReadbackOnce ?? false;
+  let sawMacroWrite = false;
+  let staleKeyOnce = opts.staleSingleKeyOnce ?? false;
+  const macroIds = [...(opts.initialMacroIds ?? [1])];
   let macroMem = new Uint8Array([4, 0x04, 10, 20, 5, 0x04]);
+  let macroName = new TextEncoder().encode("Test");
 
   const dev = {
     vendorId: DAREU_VENDOR_ID,
@@ -44,28 +56,54 @@ function makeMockDevice(opts: {
       },
     ],
     sent,
+    get macroMem() {
+      return macroMem;
+    },
+    get macroIds() {
+      return macroIds;
+    },
     async open() { this.opened = true; },
     async close() { this.opened = false; },
     async sendFeatureReport(_reportId: number, data: BufferSource) {
       const bytes = data instanceof Uint8Array ? new Uint8Array(data) : new Uint8Array((data as ArrayBufferView).buffer);
       sent.push(bytes);
+      lastHdrSize = bytes[1]!;
       lastCmdClass = bytes[2]!;
       lastCmd = bytes[3]!;
       lastProfile = bytes[4]!;
       lastRegion = bytes[6]!;
-      if (lastCmdClass === 6 && lastCmd === 5 && bytes[1] >= 4) {
+      lastPayload = bytes;
+      // Macro SET NAME (class 6, cmd 4): [id, total, offset, data...]
+      if (lastCmdClass === 6 && lastCmd === 4) {
+        const total = bytes[7]!;
+        const offset = bytes[8]!;
+        const chunkLen = Math.min(48, total - offset);
+        if (offset === 0) macroName = new Uint8Array(total);
+        macroName.set(bytes.subarray(9, 9 + chunkLen), offset);
+      }
+      // Macro SET MEMORY (class 6, cmd 5): [id, totalHi, totalLo, offHi, offLo, data...]
+      if (lastCmdClass === 6 && lastCmd === 5) {
         if (failMemOnce) {
           failMemOnce = false;
           throw new Error("Simulated flash write error");
         }
-        const offset = (bytes[7]! << 8) | bytes[8]!;
-        const len = bytes[9]!;
-        const next = new Uint8Array(Math.max(macroMem.length, offset + len));
-        next.set(macroMem);
-        next.set(bytes.subarray(10, 10 + len), offset);
-        macroMem = next;
+        const total = (bytes[7]! << 8) | bytes[8]!;
+        const offset = (bytes[9]! << 8) | bytes[10]!;
+        const chunkLen = Math.min(48, total - offset);
+        if (offset === 0) macroMem = new Uint8Array(total);
+        macroMem.set(bytes.subarray(11, 11 + chunkLen), offset);
+        sawMacroWrite = true;
       }
+      // Macro CREATE (class 6, cmd 2)
+      if (lastCmdClass === 6 && lastCmd === 2) {
+        const id = bytes[6]!;
+        if (!macroIds.includes(id)) macroIds.push(id);
+      }
+      // Macro DELETE (class 6, cmd 3)
       if (lastCmdClass === 6 && lastCmd === 3) {
+        const id = bytes[6]!;
+        const idx = macroIds.indexOf(id);
+        if (idx >= 0) macroIds.splice(idx, 1);
         macroMem = new Uint8Array(0);
       }
     },
@@ -77,7 +115,7 @@ function makeMockDevice(opts: {
         rx[3] = lastCmd;
         return new DataView(rx.buffer);
       }
-      rx[0] = 0x02;
+      rx[0] = opts.productId === DAREU_EK75_PRO_DONGLE_PID ? (opts.dongleStatusByte ?? 0x12) : 0x02;
       rx[2] = lastCmdClass;
       rx[3] = lastCmd;
       rx[4] = lastProfile;
@@ -88,8 +126,29 @@ function makeMockDevice(opts: {
         for (let i = 0; i < sn.length; i++) rx[6 + i] = sn.charCodeAt(i);
       } else if (lastCmdClass === 0 && lastCmd === 0x84) {
         rx[6] = 0; rx[7] = 1;
+      } else if (lastCmdClass === 0 && lastCmd === 0xa0) {
+        // GetWirelessConnectState: [count=1, status=1, pidHi, pidLo]
+        const pid = opts.pairedPid ?? DAREU_EK75_PRO_USB_PID;
+        rx[6] = 1;
+        rx[7] = 1;
+        rx[8] = (pid >> 8) & 0xff;
+        rx[9] = pid & 0xff;
       } else if (lastCmdClass === 5 && lastCmd === 0x83) {
         rx[4] = 2;
+      } else if (lastCmdClass === 1 && lastCmd === 0x83) {
+        const keyId = lastPayload[6]!;
+        const layer = lastPayload[7]!;
+        if (staleKeyOnce) {
+          staleKeyOnce = false;
+          rx[6] = keyId + 1;
+          rx[7] = layer;
+          rx[8] = 99;
+        } else {
+          rx[6] = keyId;
+          rx[7] = layer;
+          rx[8] = 2;
+          rx[9] = 0x04;
+        }
       } else if (lastCmdClass === 7 && lastCmd === 0x80) {
         rx[6] = 1; rx[7] = 80; rx[8] = 100; rx[9] = 0;
       } else if (lastCmdClass === 7 && lastCmd === 0x82) {
@@ -99,16 +158,55 @@ function makeMockDevice(opts: {
       } else if (lastCmdClass === 3 && lastCmd === 0x83) {
         rx[6] = lastRegion; rx[7] = 120;
       } else if (lastCmdClass === 6 && lastCmd === 0x81) {
-        rx[6] = 1; rx[7] = 1;
+        // ID_LIST GetMultiPacketCmd (lenBytes=1, prefix=[])
+        if (lastHdrSize === 1) {
+          rx[6] = macroIds.length;
+        } else {
+          const total = lastPayload[6]!;
+          const offset = lastPayload[7]!;
+          const chunk = Math.min(48, total - offset);
+          rx[6] = total;
+          rx[7] = offset;
+          for (let i = 0; i < chunk; i++) rx[8 + i] = macroIds[offset + i] ?? 0;
+        }
+      } else if (lastCmdClass === 6 && lastCmd === 0x84) {
+        // NAME GetMultiPacketCmd (lenBytes=1, prefix=[id])
+        rx[6] = lastPayload[6]!;
+        if (lastHdrSize === 1) {
+          rx[7] = macroName.length;
+        } else {
+          const total = lastPayload[7]!;
+          const offset = lastPayload[8]!;
+          const chunk = Math.min(48, total - offset);
+          rx[7] = total;
+          rx[8] = offset;
+          rx.set(macroName.subarray(offset, offset + chunk), 9);
+        }
       } else if (lastCmdClass === 6 && lastCmd === 0x85) {
-        rx[6] = 1;
-        rx[7] = (macroMem.length >> 8) & 0xff;
-        rx[8] = macroMem.length & 0xff;
+        // MEMORY GetMultiPacketCmd (lenBytes=2, prefix=[id])
+        rx[6] = lastPayload[6]!;
+        if (lastHdrSize === 1) {
+          rx[7] = (macroMem.length >> 8) & 0xff;
+          rx[8] = macroMem.length & 0xff;
+        } else {
+          const total = (lastPayload[7]! << 8) | lastPayload[8]!;
+          const offset = (lastPayload[9]! << 8) | lastPayload[10]!;
+          const chunk = Math.min(48, total - offset);
+          rx[7] = (total >> 8) & 0xff;
+          rx[8] = total & 0xff;
+          rx[9] = (offset >> 8) & 0xff;
+          rx[10] = offset & 0xff;
+          rx.set(macroMem.subarray(offset, offset + chunk), 11);
+          if (corruptReadbackOnce && sawMacroWrite && offset === 0 && chunk > 0) {
+            corruptReadbackOnce = false;
+            rx[11] = (rx[11]! ^ 0xff) & 0xff;
+          }
+        }
       }
       return new DataView(rx.buffer);
     },
   };
-  return dev as unknown as HIDDevice & { sent: Uint8Array[] };
+  return dev as unknown as HIDDevice & { sent: Uint8Array[]; macroMem: Uint8Array; macroIds: number[] };
 }
 
 test("Win Lock functionId 44 is removed and labeled Factory Reset", () => {
@@ -139,14 +237,83 @@ test("DareuKeyboardHidClient refuses profile writes when active profile cannot b
   await assert.rejects(() => client.writeLightingRegion(1, 1, 0, 0, 120, []));
 });
 
-test("DareuKeyboardHidClient keeps targetId 0x10 on the 2.4G dongle", async () => {
-  const dev = makeMockDevice({ productId: DAREU_EK75_PRO_DONGLE_PID });
-  const client = new DareuKeyboardHidClient(dev);
-  await client.readIdentity();
-  assert.ok(dev.sent.length > 0);
-  for (const pkt of dev.sent) {
+test("DareuKeyboardHidClient verifies paired PID on 2.4G dongle and accepts 0x12 status", async () => {
+  const okDev = makeMockDevice({
+    productId: DAREU_EK75_PRO_DONGLE_PID,
+    pairedPid: DAREU_EK75_PRO_USB_PID,
+    dongleStatusByte: 0x12,
+  });
+  const okClient = new DareuKeyboardHidClient(okDev);
+  const id = await okClient.readIdentity();
+  assert.equal(id.firmwareVersion, "v1.0.6");
+  // First command queries receiver (0xA0) with target 0; subsequent commands use dongle target 0x10.
+  assert.equal(okDev.sent[0]![0], 0x00);
+  assert.equal(okDev.sent[0]![3], 0xa0);
+  for (const pkt of okDev.sent.slice(1)) {
     assert.equal(pkt[0], DAREU_TARGET_DONGLE);
   }
+
+  const badDev = makeMockDevice({
+    productId: DAREU_EK75_PRO_DONGLE_PID,
+    pairedPid: 0x0101,
+  });
+  const badClient = new DareuKeyboardHidClient(badDev);
+  await assert.rejects(() => badClient.readIdentity(), /unsupported keyboard PID/i);
+});
+
+test("setActiveProfile accepts zero-based slot (0..2) and writes one-based profileId (1..3)", async () => {
+  const dev = makeMockDevice();
+  const client = new DareuKeyboardHidClient(dev);
+  await assert.rejects(() => client.setActiveProfile(-1), RangeError);
+  await assert.rejects(() => client.setActiveProfile(3), RangeError);
+  await client.setActiveProfile(0);
+  const setPkt = dev.sent.find((p) => p[2] === 5 && p[3] === 3);
+  assert.ok(setPkt);
+  assert.equal(setPkt![4], 1);
+});
+
+test("createMacro refuses an already-used slot ID", async () => {
+  const dev = makeMockDevice({ initialMacroIds: [1, 3] });
+  const client = new DareuKeyboardHidClient(dev);
+  await assert.rejects(() => client.createMacro(1, "Duplicate"), /already in use/i);
+});
+
+test("saveMacroData uses [id, total, offset, data] framing and rolls back on read-back mismatch", async () => {
+  const dev = makeMockDevice({ initialMacroIds: [1] });
+  const client = new DareuKeyboardHidClient(dev);
+  const nextEvents = [
+    { kind: "keyDown" as const, usage: 0x05 },
+    { kind: "delay" as const, ms: 25 },
+    { kind: "keyUp" as const, usage: 0x05 },
+  ];
+  const macros = await client.saveMacroData(1, nextEvents);
+  assert.deepEqual(macros[0]?.events, nextEvents);
+
+  const memSet = dev.sent.find((p) => p[2] === 6 && p[3] === 5);
+  assert.ok(memSet);
+  const expected = encodeDareuMacroEvents(nextEvents);
+  assert.equal(memSet![1], expected.length + 1 + 4);
+  assert.equal(memSet![6], 1);
+  assert.equal(memSet![7], (expected.length >> 8) & 0xff);
+  assert.equal(memSet![8], expected.length & 0xff);
+  assert.equal(memSet![9], 0);
+  assert.equal(memSet![10], 0);
+  assert.deepEqual(Array.from(memSet!.subarray(11, 11 + expected.length)), Array.from(expected));
+
+  const badDev = makeMockDevice({ initialMacroIds: [1], corruptMacroReadbackOnce: true });
+  const original = new Uint8Array(badDev.macroMem);
+  const badClient = new DareuKeyboardHidClient(badDev);
+  await assert.rejects(() => badClient.saveMacroData(1, nextEvents), /read-back verification failed/i);
+  assert.deepEqual(badDev.macroMem, original);
+});
+
+test("readSingleKey skips stale reply with mismatched key ID", async () => {
+  const dev = makeMockDevice({ staleSingleKeyOnce: true });
+  const client = new DareuKeyboardHidClient(dev);
+  await client.readWorkspace();
+  const binding = await client.readSingleKey(10, 0);
+  assert.equal(binding.keyId, 10);
+  assert.equal(binding.functionId, 2);
 });
 
 test("DareuKeyboardHidClient rejects unsupported input-only devices", () => {

@@ -45,6 +45,7 @@ export const DAREU_DEV_CMD = {
   FW_VER: 0,
   SN: 2,
   POLLING_PERIOD: 4,
+  WIRELESS_CONNECT_STATUS: 32,
 } as const;
 
 export const DAREU_KEY_CMD = {

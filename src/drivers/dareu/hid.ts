@@ -56,7 +56,8 @@ export class DareuKeyboardHidClient {
   readonly brand = "Dareu";
   readonly device: HIDDevice;
   readonly isDongle: boolean;
-  private readonly targetId: number;
+  private targetId: number;
+  private dongleTargetVerified = false;
   private activeProfileId: number | null = null;
   private profileEpoch = 0;
   private identityConfirmed = false;
@@ -88,6 +89,7 @@ export class DareuKeyboardHidClient {
 
   async close(): Promise<void> {
     this.closed = true;
+    this.dongleTargetVerified = false;
     this.profileEpoch += 1;
     this.activeProfileId = null;
     if (this.device.opened) await this.device.close();
@@ -118,8 +120,9 @@ export class DareuKeyboardHidClient {
     cmd: number,
     profileId = 0,
     payload: readonly number[] = [],
+    options?: { targetOverride?: number; verifyReply?: (rx: Uint8Array) => boolean },
   ): Promise<Uint8Array> {
-    const run = () => this.transactUnlocked(hdrSize, cmdClass, cmd, profileId, payload);
+    const run = () => this.transactUnlocked(hdrSize, cmdClass, cmd, profileId, payload, options);
     const next = this.txChain.then(run, run);
     this.txChain = next.catch(() => undefined);
     return next;
@@ -131,15 +134,17 @@ export class DareuKeyboardHidClient {
     cmd: number,
     profileId = 0,
     payload: readonly number[] = [],
+    options?: { targetOverride?: number; verifyReply?: (rx: Uint8Array) => boolean },
   ): Promise<Uint8Array> {
     if (this.closed) {
       throw new Error("Dareu HID device was closed.");
     }
     if (!this.device.opened) await this.device.open();
     const pkt = new Uint8Array(DAREU_REPORT_SIZE).fill(0);
-    // Always use this.targetId (0x10 on 2.4G dongle, 0x00 on wired USB).
-    // Never fall back to target 0x00 on the dongle when the keyboard is asleep or off.
-    pkt[DAREU_DATA_INDEX.HDR_STATUS] = this.targetId;
+    // Always use this.targetId (0x10+ on 2.4G dongle, 0x00 on wired USB) unless explicitly querying
+    // the dongle receiver itself (targetOverride = 0 for GetWirelessConnectState).
+    const txTarget = options?.targetOverride ?? this.targetId;
+    pkt[DAREU_DATA_INDEX.HDR_STATUS] = txTarget;
     pkt[DAREU_DATA_INDEX.HDR_SIZE] = hdrSize;
     pkt[DAREU_DATA_INDEX.HDR_CLASS] = cmdClass;
     pkt[DAREU_DATA_INDEX.HDR_COMMAND] = cmd;
@@ -149,8 +154,16 @@ export class DareuKeyboardHidClient {
     }
 
     await this.device.sendFeatureReport(0, pkt);
-    const pollDelay = this.isDongle ? 15 : 4;
-    const maxAttempts = this.isDongle ? 45 : 35;
+    const isBulk = cmdClass === DAREU_CMD_CLASS.KEY && (cmd & 0x7f) === DAREU_KEY_CMD.BULK_ASSIGN;
+    if (txTarget !== 0) {
+      await wait((cmd & DAREU_GET_CMD) === 0 ? 100 : isBulk ? 80 : 50);
+    } else {
+      await wait(6);
+    }
+
+    const pollDelay = txTarget !== 0 ? 15 : 4;
+    const maxAttempts = isBulk ? 45 : 30;
+    const verifyReply = options?.verifyReply;
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       if (this.closed) {
@@ -159,21 +172,70 @@ export class DareuKeyboardHidClient {
       await wait(pollDelay);
       const view = await this.device.receiveFeatureReport(0);
       const rx = normalizeDareuReport(view);
-      const status = rx[DAREU_DATA_INDEX.HDR_STATUS] ?? 0;
+      const rawStatus = rx[DAREU_DATA_INDEX.HDR_STATUS] ?? 0;
+      const status = rawStatus & 0x0f;
       const rxClass = rx[DAREU_DATA_INDEX.HDR_CLASS] ?? 0;
       const rxCmd = rx[DAREU_DATA_INDEX.HDR_COMMAND] ?? 0;
       if (status === 0x01) continue; // busy
-      if (status === 0x02 && rxClass === cmdClass && rxCmd === cmd) {
-        return rx;
-      }
-      if (status !== 0 && rxClass === cmdClass && rxCmd === cmd) {
-        throw new Error(`Dareu HID error status 0x${status.toString(16)} for cmd 0x${cmdClass.toString(16)}/0x${cmd.toString(16)}.`);
+      if (rxClass === cmdClass && (rxCmd & 0x7f) === (cmd & 0x7f)) {
+        if (status === 0x02) {
+          if (verifyReply && !verifyReply(rx)) continue; // stale/mismatched reply
+          return rx;
+        }
+        if (status !== 0) {
+          throw new Error(
+            `Dareu HID error status 0x${rawStatus.toString(16)} for cmd 0x${cmdClass.toString(16)}/0x${cmd.toString(16)}.`,
+          );
+        }
       }
     }
     throw new Error(`Dareu HID command 0x${cmdClass.toString(16)}/0x${cmd.toString(16)} timed out.`);
   }
 
+  private async verifyWirelessReceiverTarget(): Promise<void> {
+    if (!this.isDongle) return;
+    const raw = await this.transact(
+      7,
+      DAREU_CMD_CLASS.DEVICE,
+      DAREU_DEV_CMD.WIRELESS_CONNECT_STATUS | DAREU_GET_CMD,
+      0,
+      [],
+      { targetOverride: 0 },
+    );
+    const count = raw[DAREU_DATA_INDEX.PAYLOAD_BASE] ?? 0;
+    let pos = DAREU_DATA_INDEX.PAYLOAD_BASE + 1;
+    const connectedPids: string[] = [];
+    for (let i = 0; i < count && pos + 2 < raw.length; i++) {
+      const status = raw[pos] ?? 0;
+      const slotTargetId = (i + 1) << 4;
+      const pid = ((raw[pos + 1] ?? 0) << 8) | (raw[pos + 2] ?? 0);
+      pos += 3;
+      if (status === 1) {
+        connectedPids.push(`0x${pid.toString(16).padStart(4, "0")}`);
+        if (pid === DAREU_EK75_PRO_USB_PID) {
+          this.targetId = slotTargetId;
+          this.dongleTargetVerified = true;
+          return;
+        }
+      }
+    }
+    this.dongleTargetVerified = false;
+    if (connectedPids.length === 0) {
+      throw new Error("Dareu 2.4 GHz receiver reports no connected keyboard.");
+    }
+    throw new Error(
+      `Dareu 2.4 GHz receiver is paired to an unsupported keyboard PID (${connectedPids.join(", ")}); expected 0x${DAREU_EK75_PRO_USB_PID.toString(16).padStart(4, "0")}.`,
+    );
+  }
+
+  private async ensureDongleTarget(): Promise<void> {
+    if (this.isDongle && !this.dongleTargetVerified) {
+      await this.verifyWirelessReceiverTarget();
+    }
+  }
+
   async readIdentity(): Promise<DareuIdentity> {
+    await this.verifyWirelessReceiverTarget();
     const fwRaw = await this.transact(0, DAREU_CMD_CLASS.DEVICE, DAREU_DEV_CMD.FW_VER | DAREU_GET_CMD);
     const fw = `v${fwRaw[DAREU_DATA_INDEX.PAYLOAD_BASE] ?? 0}.${fwRaw[DAREU_DATA_INDEX.PAYLOAD_BASE + 1] ?? 0}.${fwRaw[DAREU_DATA_INDEX.PAYLOAD_BASE + 2] ?? 0}`;
     const snRaw = await this.transact(0, DAREU_CMD_CLASS.DEVICE, DAREU_DEV_CMD.SN | DAREU_GET_CMD).catch(() => null);
@@ -275,7 +337,16 @@ export class DareuKeyboardHidClient {
     ]);
   }
 
-  async setActiveProfile(profileId: number): Promise<DareuWorkspace> {
+  /**
+   * Switches the active onboard profile.
+   * Accepts a zero-based slot index (0..2) matching `KeyboardStatus.activeProfile`.
+   */
+  async setActiveProfile(slot: number): Promise<DareuWorkspace> {
+    if (!Number.isInteger(slot) || slot < 0 || slot > 2) {
+      throw new RangeError(`Unsupported Dareu profile slot: ${slot} (expected 0..2).`);
+    }
+    await this.ensureDongleTarget();
+    const profileId = slot + 1;
     this.profileEpoch += 1;
     this.activeProfileId = null;
     await this.transact(0, DAREU_CMD_CLASS.PROFILE, DAREU_PROFILE_CMD.ACTIVE | DAREU_SET_CMD, profileId);
@@ -367,6 +438,11 @@ export class DareuKeyboardHidClient {
       DAREU_KEY_CMD.ASSIGN | DAREU_GET_CMD,
       profileId,
       [keyId, layer, 0, 0, 0, 0, 0, 0],
+      {
+        verifyReply: (rx) =>
+          (rx[DAREU_DATA_INDEX.PAYLOAD_BASE] ?? -1) === keyId &&
+          (rx[DAREU_DATA_INDEX.PAYLOAD_BASE + 1] ?? -1) === layer,
+      },
     );
     return {
       keyId,
@@ -404,10 +480,16 @@ export class DareuKeyboardHidClient {
             DAREU_KEY_CMD.BULK_ASSIGN | DAREU_GET_CMD,
             profileId,
             payload,
+            {
+              verifyReply: (rx) =>
+                (rx[DAREU_DATA_INDEX.PAYLOAD_BASE] ?? -1) === chunk.length &&
+                (rx[DAREU_DATA_INDEX.PAYLOAD_BASE + 1] ?? -1) === chunk[0] &&
+                (rx[DAREU_DATA_INDEX.PAYLOAD_BASE + 2] ?? -1) === layer,
+            },
           );
           break;
         } catch {
-          await wait(this.isDongle ? 45 : 15);
+          await wait(120);
         }
       }
 
@@ -466,7 +548,11 @@ export class DareuKeyboardHidClient {
     prefix: readonly number[],
     lenBytes: 1 | 2,
   ): Promise<Uint8Array> {
-    const query = await this.transact(1, cmdClass, cmd | DAREU_GET_CMD, profileId, prefix);
+    const matchesPrefix = (rx: Uint8Array): boolean =>
+      prefix.every((b, idx) => (rx[DAREU_DATA_INDEX.PAYLOAD_BASE + idx] ?? -1) === (b & 0xff));
+    const query = await this.transact(1, cmdClass, cmd | DAREU_GET_CMD, profileId, prefix, {
+      verifyReply: prefix.length > 0 ? matchesPrefix : undefined,
+    });
     const base = DAREU_DATA_INDEX.PAYLOAD_BASE + prefix.length;
     const total =
       lenBytes === 1
@@ -474,16 +560,36 @@ export class DareuKeyboardHidClient {
         : ((query[base] ?? 0) << 8) | (query[base + 1] ?? 0);
     const out = new Uint8Array(total);
     let offset = 0;
-    const blockSize = 48;
     while (offset < total) {
-      const len = Math.min(blockSize, total - offset);
-      const args = [...prefix, (offset >> 8) & 0xff, offset & 0xff, len];
-      const rx = await this.transact(args.length, cmdClass, cmd | DAREU_GET_CMD, profileId, args);
-      const dataBase = DAREU_DATA_INDEX.PAYLOAD_BASE + args.length;
-      for (let i = 0; i < len && dataBase + i < rx.length; i++) {
-        out[offset + i] = rx[dataBase + i]!;
+      const chunk = Math.min(48, total - offset);
+      const header =
+        lenBytes === 1
+          ? [total & 0xff, offset & 0xff]
+          : [(total >> 8) & 0xff, total & 0xff, (offset >> 8) & 0xff, offset & 0xff];
+      const payload = [...prefix, ...header];
+      const rx = await this.transact(
+        chunk + prefix.length + 2 * lenBytes,
+        cmdClass,
+        cmd | DAREU_GET_CMD,
+        profileId,
+        payload,
+        {
+          verifyReply: (reply) => {
+            if (!matchesPrefix(reply)) return false;
+            const hdrBase = DAREU_DATA_INDEX.PAYLOAD_BASE + prefix.length;
+            const rxOffset =
+              lenBytes === 1
+                ? (reply[hdrBase + 1] ?? -1)
+                : ((reply[hdrBase + 2] ?? -1) << 8) | (reply[hdrBase + 3] ?? -1);
+            return rxOffset === offset;
+          },
+        },
+      );
+      const dataStart = DAREU_DATA_INDEX.PAYLOAD_BASE + prefix.length + 2 * lenBytes;
+      for (let i = 0; i < chunk; i++) {
+        out[offset + i] = rx[dataStart + i] ?? 0;
       }
-      offset += len;
+      offset += chunk;
     }
     return out;
   }
@@ -496,30 +602,39 @@ export class DareuKeyboardHidClient {
     data: Uint8Array,
     lenBytes: 1 | 2,
   ): Promise<void> {
-    const header =
-      lenBytes === 1
-        ? [...prefix, data.length & 0xff]
-        : [...prefix, (data.length >> 8) & 0xff, data.length & 0xff];
-    await this.transact(header.length, cmdClass, cmd | DAREU_SET_CMD, profileId, header);
+    const total = data.length;
     let offset = 0;
-    const blockSize = 48;
-    while (offset < data.length) {
-      const len = Math.min(blockSize, data.length - offset);
-      const chunk = data.subarray(offset, offset + len);
-      const payload = [...prefix, (offset >> 8) & 0xff, offset & 0xff, len, ...chunk];
-      await this.transact(payload.length, cmdClass, cmd | DAREU_SET_CMD, profileId, payload);
-      offset += len;
+    while (offset < total) {
+      const chunk = Math.min(48, total - offset);
+      const header =
+        lenBytes === 1
+          ? [total & 0xff, offset & 0xff]
+          : [(total >> 8) & 0xff, total & 0xff, (offset >> 8) & 0xff, offset & 0xff];
+      const payload: number[] = [...prefix, ...header];
+      for (let i = 0; i < chunk; i++) {
+        payload.push(data[offset + i] ?? 0);
+      }
+      await this.transact(
+        chunk + prefix.length + 2 * lenBytes,
+        cmdClass,
+        cmd | DAREU_SET_CMD,
+        profileId,
+        payload,
+      );
+      offset += chunk;
     }
   }
 
+  private async readMacroIdListUnlocked(): Promise<number[]> {
+    const idsRaw = await this.getMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.ID_LIST, [], 1);
+    return Array.from(idsRaw).filter((id) => id !== 0);
+  }
+
   private async readMacrosUnlocked(): Promise<DareuMacroInfo[]> {
-    const idRaw = await this.transact(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.ID_LIST | DAREU_GET_CMD);
-    const count = idRaw[DAREU_DATA_INDEX.PAYLOAD_BASE] ?? 0;
+    const ids = await this.readMacroIdListUnlocked();
     const list: DareuMacroInfo[] = [];
     const decoder = new TextDecoder();
-    for (let i = 0; i < count && DAREU_DATA_INDEX.PAYLOAD_BASE + 1 + i < idRaw.length; i++) {
-      const id = idRaw[DAREU_DATA_INDEX.PAYLOAD_BASE + 1 + i]!;
-      if (id === 0) continue;
+    for (const id of ids) {
       let name = `Macro ${id}`;
       let nameKnown = false;
       try {
@@ -548,16 +663,22 @@ export class DareuKeyboardHidClient {
   }
 
   async readMacros(): Promise<DareuMacroInfo[]> {
+    await this.ensureDongleTarget();
     return this.withMacroLock(() => this.readMacrosUnlocked());
   }
 
   async createMacro(id: number, name: string): Promise<DareuMacroInfo[]> {
+    await this.ensureDongleTarget();
     const macroId = Math.max(1, Math.min(255, Math.round(id)));
     const encoded = new TextEncoder().encode(name.trim() || `Macro ${macroId}`);
     if (encoded.length > 255) {
       throw new RangeError(`Dareu macro name too long (${encoded.length} UTF-8 bytes; max 255).`);
     }
     return this.withMacroLock(async () => {
+      const existingIds = await this.readMacroIdListUnlocked();
+      if (existingIds.includes(macroId)) {
+        throw new Error(`Dareu macro slot #${macroId} is already in use.`);
+      }
       this.markMacrosStale();
       await this.transact(3, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.CREATE | DAREU_SET_CMD, 0, [macroId, 0x01, 0x00]);
       if (encoded.length > 0) {
@@ -568,6 +689,7 @@ export class DareuKeyboardHidClient {
   }
 
   async renameMacro(id: number, name: string): Promise<DareuMacroInfo[]> {
+    await this.ensureDongleTarget();
     const cleanName = name.trim() || `Macro ${id}`;
     const encoded = new TextEncoder().encode(cleanName);
     if (encoded.length > 255) {
@@ -587,24 +709,19 @@ export class DareuKeyboardHidClient {
 
   /**
    * Saves macro event data to onboard flash. Captures raw device bytes and name
-   * directly from the keyboard before DELETE so partial-write rollback is lossless.
+   * directly from the keyboard before DELETE so partial-write rollback is lossless,
+   * and reads back macro memory after writing to confirm byte-for-byte integrity.
    */
   async saveMacroData(id: number, events: readonly DareuMacroEvent[]): Promise<DareuMacroInfo[]> {
+    await this.ensureDongleTarget();
     const encoded = encodeDareuMacroEvents(events);
     if (encoded.length > 0xffff) {
       throw new RangeError(`Dareu macro payload too large (${encoded.length} bytes; max 65535).`);
     }
 
     return this.withMacroLock(async () => {
-      const idRaw = await this.transact(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.ID_LIST | DAREU_GET_CMD);
-      const count = idRaw[DAREU_DATA_INDEX.PAYLOAD_BASE] ?? 0;
-      let existsOnDevice = false;
-      for (let i = 0; i < count && DAREU_DATA_INDEX.PAYLOAD_BASE + 1 + i < idRaw.length; i++) {
-        if (idRaw[DAREU_DATA_INDEX.PAYLOAD_BASE + 1 + i] === id) {
-          existsOnDevice = true;
-          break;
-        }
-      }
+      const existingIds = await this.readMacroIdListUnlocked();
+      const existsOnDevice = existingIds.includes(id);
 
       let backupBytes: Uint8Array | null = null;
       let backupNameBytes: Uint8Array | null = null;
@@ -632,6 +749,12 @@ export class DareuKeyboardHidClient {
         }
         if (encoded.length > 0) {
           await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.MEMORY, [id], encoded, 2);
+          const verify = await this.getMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.MEMORY, [id], 2);
+          const matches =
+            verify.length >= encoded.length && encoded.every((byte, idx) => verify[idx] === byte);
+          if (!matches) {
+            throw new Error(`Dareu macro #${id} read-back verification failed after saving.`);
+          }
         }
       } catch (err) {
         if (backupBytes !== null) {
@@ -665,6 +788,7 @@ export class DareuKeyboardHidClient {
   }
 
   async deleteMacro(id: number): Promise<DareuMacroInfo[]> {
+    await this.ensureDongleTarget();
     return this.withMacroLock(async () => {
       this.markMacrosStale();
       await this.transact(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.DELETE | DAREU_SET_CMD, 0, [id]);
@@ -673,6 +797,7 @@ export class DareuKeyboardHidClient {
   }
 
   async readWorkspace(): Promise<DareuWorkspace> {
+    await this.ensureDongleTarget();
     const profileId = await this.readActiveProfile();
     const polling = await this.readPolling().catch(() => ({ currentHz: null, supportedHz: [] }));
     const modeRaw = await this.transact(2, DAREU_CMD_CLASS.KEY, DAREU_KEY_CMD.WIN_LOCK_MAC_STATUS | DAREU_GET_CMD, profileId).catch(() => null);
