@@ -690,6 +690,57 @@ test("F75 USB retries empty and stale replies, checks identity and serializes ve
   assert.equal(device.opened, false);
 });
 
+test("F75 USB rereads an all-zero page before it changes one key color", async () => {
+  const { device, requests } = fakeF75Usb();
+  const client = new AulaF75WiredHidClient(device);
+  await client.setCustomRgb([{ slot: 3, r: 10, g: 20, b: 30 }, { slot: 90, r: 40, g: 50, b: 60 }]);
+  const receive = device.receiveFeatureReport;
+  let empty = 2;
+  device.receiveFeatureReport = async (id) => {
+    const view = await receive(id);
+    if (requests.at(-1) !== 0x86 || empty === 0) return view;
+    empty--;
+    const bytes = new Uint8Array(view.byteLength);
+    bytes.set(new Uint8Array(view.buffer, view.byteOffset, 7));
+    return new DataView(bytes.buffer);
+  };
+  requests.length = 0;
+  const colors = await client.setCustomRgb([{ slot: 14, r: 0, g: 85, b: 0 }]);
+  assert.deepEqual(requests, [0x82, 0x86, 0x86, 0x86, 6, 0x86]);
+  assert.deepEqual(colors[3], { slot: 3, r: 10, g: 20, b: 30 });
+  assert.deepEqual(colors[14], { slot: 14, r: 0, g: 85, b: 0 });
+  assert.deepEqual(colors[90], { slot: 90, r: 40, g: 50, b: 60 });
+  await client.close();
+});
+
+test("F75 USB still accepts a page that is really all zero, after waiting longer each time", async (t) => {
+  const { device, requests } = fakeF75Usb();
+  const client = new AulaF75WiredHidClient(device);
+  const delays: number[] = [];
+  const timeout = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", (run: () => void, ms: number) => {
+    delays.push(ms);
+    return timeout(run, ms);
+  });
+  const colors = await client.readCustomRgb();
+  assert.deepEqual(delays, [30, 30, 80, 320]);
+  assert.deepEqual(requests, [0x82, 0x86, 0x86, 0x86]);
+  assert.ok(colors.every(({ r, g, b }) => r === 0 && g === 0 && b === 0));
+  await client.close();
+});
+
+test("F75 USB reports no brightness while the lighting is off", async () => {
+  const { device } = fakeF75Usb();
+  const client = new AulaF75WiredHidClient(device);
+  await client.setLightingEffect("0");
+  const off = await client.readStatus();
+  assert.equal(off.lightingEffect, "0");
+  assert.equal(off.brightness, null);
+  await client.setLightingEffect("8");
+  assert.deepEqual((await client.readStatus()).brightness, { value: 3, min: 0, max: 9 });
+  await client.close();
+});
+
 test("F75 USB hides 0% battery when external power is active", async () => {
   const { device, power } = fakeF75Usb();
   power[0] = 0;

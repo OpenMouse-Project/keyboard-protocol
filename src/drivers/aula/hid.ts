@@ -944,7 +944,7 @@ export class AulaKeyboardHidClient {
   }
 }
 
-const F75_READ_DELAY_MS = 30;
+const F75_READ_DELAYS_MS = [30, 80, 320];
 const F75_WRITE_POLL_MS = 80;
 const F75_WRITE_SETTLE_MS = 320;
 const F75_EFFECTS = Object.entries(AULA_F75_LIGHTING_EFFECTS).map(([id, label]) => ({ id, label }));
@@ -976,7 +976,7 @@ function f75Status(state: AulaF75State, wired: boolean): KeyboardStatus {
     profileNames: [],
     batteryPercent,
     batteryState: batteryPercent === 100 ? "Full" : state.externalPower ? "Unknown" : "Discharging",
-    brightness: { value: state.brightness, min: 0, max: AULA_F75_LIGHTING_BRIGHTNESS_MAX },
+    brightness: state.effect === 0 ? null : { value: state.brightness, min: 0, max: AULA_F75_LIGHTING_BRIGHTNESS_MAX },
     lightingEffects: F75_EFFECTS,
     lightingEffect: String(state.effect),
     aulaF75: state,
@@ -1095,11 +1095,12 @@ export class AulaF75WiredHidClient implements KeyboardCommonControls {
 
   private async readPage(command: number, param = 0): Promise<Uint8Array> {
     const request = encodeAulaF75WiredRequest(command, param);
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (const [attempt, delay] of F75_READ_DELAYS_MS.entries()) {
       await this.device.sendFeatureReport(AULA_F75_WIRED_REPORT_ID, request);
-      await new Promise(resolve => setTimeout(resolve, F75_READ_DELAY_MS));
+      await new Promise(resolve => setTimeout(resolve, delay));
       const reply = decodeAulaF75WiredFrame(await this.device.receiveFeatureReport(AULA_F75_WIRED_REPORT_ID));
-      if (reply?.command === command && reply.param === param) return reply.payload;
+      if (reply?.command !== command || reply.param !== param) continue;
+      if (attempt === F75_READ_DELAYS_MS.length - 1 || reply.payload.some(byte => byte !== 0)) return reply.payload;
     }
     throw new Error(`AULA F75 did not return a valid reply to 0x${command.toString(16)}.`);
   }

@@ -30,7 +30,9 @@ The following captures include the report ID. Commands and parameters are hex.
 
 The identity and power replies were 14 and 10 bytes including the ID.
 `AulaF75WiredHidClient` waits 30 ms before reading and retries invalid or
-stale replies up to twice. It checks all six identity bytes before each
+stale replies up to twice, after 80 ms and then 320 ms. An all-zero page is
+also read again, because the board may hand back the unanswered request.
+It checks all six identity bytes before each
 transaction. Writes patch a fresh page, poll read-back after 80 ms (falling back to an
 additional 320 ms settle window if the board still reports the pre-write page)
 and verify every byte.
@@ -74,7 +76,8 @@ Offsets below are decimal and exclude the header.
   34. The first byte holds brightness, the second packs speed above color.
   Static changed `37` to `30` at 59. Twinkle brightness changed `03` to
   `04` at 72. Custom brightness changed `04` to `05` at 120, leaving 117
-  unchanged. Off has no editable slot.
+  unchanged. Off has no editable slot, so `readStatus()` reports no
+  brightness while it is active.
 - **Settings** changed Win lock at 15, side mode at 18, sleep at 24
   (30-second units, tested at 120 and 300 seconds), knob mode at 26 and
   OS mode at 27. Sleep writes allow 60 to 1200 seconds in 30-second steps.
