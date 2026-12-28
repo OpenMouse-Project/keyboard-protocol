@@ -42,6 +42,17 @@ export interface DareuIdentity {
   connectionMode: "usb" | "2.4g";
 }
 
+function profileIdFromSlot(slot: number): number {
+  if (!Number.isInteger(slot) || slot < 0 || slot > 2) {
+    throw new RangeError(`Unsupported Dareu profile slot: ${slot} (expected 0..2).`);
+  }
+  return slot + 1;
+}
+
+function decodeMacroName(bytes: Uint8Array): string {
+  return new TextDecoder().decode(bytes).replace(/\0+$/, "").trim();
+}
+
 /**
  * WebHID / Bridge transport client for the Dareu EK75 PRO.
  *
@@ -188,12 +199,12 @@ export class DareuKeyboardHidClient {
         }
         if (status !== 0) {
           throw new Error(
-            `Dareu HID error status 0x${rawStatus.toString(16)} for cmd 0x${cmdClass.toString(16)}/0x${cmd.toString(16)}.`,
+            `Dareu HID error status 0x${status.toString(16).padStart(2, "0")} for cmd 0x${cmdClass.toString(16)}/0x${cmd.toString(16)}.`,
           );
         }
       }
     }
-    throw new Error(`Dareu HID command 0x${cmdClass.toString(16)}/0x${cmd.toString(16)} timed out.`);
+    throw new Error(`The Dareu keyboard did not answer command 0x${cmdClass.toString(16)}/0x${cmd.toString(16)}.`);
   }
 
   private async verifyWirelessReceiverTarget(): Promise<void> {
@@ -224,8 +235,10 @@ export class DareuKeyboardHidClient {
       }
     }
     this.dongleTargetVerified = false;
+    this.profileEpoch += 1;
+    this.activeProfileId = null;
     if (connectedPids.length === 0) {
-      throw new Error("Dareu 2.4 GHz receiver reports no connected keyboard.");
+      throw new Error("The Dareu keyboard is switched off or out of range.");
     }
     throw new Error(
       `Dareu 2.4 GHz receiver is paired to an unsupported keyboard PID (${connectedPids.join(", ")}); expected 0x${DAREU_EK75_PRO_USB_PID.toString(16).padStart(4, "0")}.`,
@@ -240,9 +253,9 @@ export class DareuKeyboardHidClient {
 
   async readIdentity(): Promise<DareuIdentity> {
     await this.verifyWirelessReceiverTarget();
-    const fwRaw = await this.transact(0, DAREU_CMD_CLASS.DEVICE, DAREU_DEV_CMD.FW_VER | DAREU_GET_CMD);
+    const fwRaw = await this.transact(3, DAREU_CMD_CLASS.DEVICE, DAREU_DEV_CMD.FW_VER | DAREU_GET_CMD);
     const fw = `v${fwRaw[DAREU_DATA_INDEX.PAYLOAD_BASE] ?? 0}.${fwRaw[DAREU_DATA_INDEX.PAYLOAD_BASE + 1] ?? 0}.${fwRaw[DAREU_DATA_INDEX.PAYLOAD_BASE + 2] ?? 0}`;
-    const snRaw = await this.transact(0, DAREU_CMD_CLASS.DEVICE, DAREU_DEV_CMD.SN | DAREU_GET_CMD).catch(() => null);
+    const snRaw = await this.transact(3, DAREU_CMD_CLASS.DEVICE, DAREU_DEV_CMD.SN | DAREU_GET_CMD).catch(() => null);
     this.identityConfirmed = true;
     return {
       brand: "Dareu",
@@ -260,13 +273,6 @@ export class DareuKeyboardHidClient {
     const batteryPercent = bat
       ? Math.max(0, Math.min(100, Math.round(bat.maxLevel > 0 ? (bat.level / bat.maxLevel) * 100 : bat.level)))
       : null;
-    const batteryState: KeyboardStatus["batteryState"] = !bat
-      ? "Unknown"
-      : bat.status === 2
-        ? "Charging"
-        : bat.status === 3
-          ? "Full"
-          : "Discharging";
     const mainRegion = ws.regions.find((r) => r.regionId === 1) ?? null;
     return {
       brand: "Dareu",
@@ -286,7 +292,7 @@ export class DareuKeyboardHidClient {
       profileCount: 3,
       profileNames: ["Profile 1", "Profile 2", "Profile 3"],
       batteryPercent,
-      batteryState,
+      batteryState: "Unknown",
       brightness: mainRegion
         ? { value: Math.round((mainRegion.brightness / 255) * 100), min: 0, max: 100 }
         : null,
@@ -317,7 +323,8 @@ export class DareuKeyboardHidClient {
 
   async readPolling(): Promise<{ currentHz: number | null; supportedHz: number[] }> {
     await this.ensureDongleTarget();
-    const raw = await this.transact(0, DAREU_CMD_CLASS.DEVICE, DAREU_DEV_CMD.POLLING_PERIOD | DAREU_GET_CMD);
+    const profileId = this.requireActiveProfile();
+    const raw = await this.transact(2, DAREU_CMD_CLASS.DEVICE, DAREU_DEV_CMD.POLLING_PERIOD | DAREU_GET_CMD, profileId);
     const period = raw[DAREU_DATA_INDEX.PAYLOAD_BASE + 1] ?? 0;
     const match = DAREU_POLLING_MAP.find(([p]) => p === period);
     return {
@@ -330,7 +337,8 @@ export class DareuKeyboardHidClient {
     const entry = DAREU_POLLING_MAP.find(([, rate]) => rate === hz);
     if (!entry) throw new RangeError(`Unsupported Dareu polling rate: ${hz} Hz.`);
     await this.ensureDongleTarget();
-    await this.transact(2, DAREU_CMD_CLASS.DEVICE, DAREU_DEV_CMD.POLLING_PERIOD | DAREU_SET_CMD, 0, [0, entry[0]]);
+    const profileId = this.requireActiveProfile();
+    await this.transact(2, DAREU_CMD_CLASS.DEVICE, DAREU_DEV_CMD.POLLING_PERIOD | DAREU_SET_CMD, profileId, [0, entry[0]]);
   }
 
   async setSleep(enabled: boolean, seconds: number): Promise<void> {
@@ -348,11 +356,8 @@ export class DareuKeyboardHidClient {
    * Accepts a zero-based slot index (0..2) matching `KeyboardStatus.activeProfile`.
    */
   async setActiveProfile(slot: number): Promise<DareuWorkspace> {
-    if (!Number.isInteger(slot) || slot < 0 || slot > 2) {
-      throw new RangeError(`Unsupported Dareu profile slot: ${slot} (expected 0..2).`);
-    }
+    const profileId = profileIdFromSlot(slot);
     await this.ensureDongleTarget();
-    const profileId = slot + 1;
     this.profileEpoch += 1;
     this.activeProfileId = null;
     await this.transact(0, DAREU_CMD_CLASS.PROFILE, DAREU_PROFILE_CMD.ACTIVE | DAREU_SET_CMD, profileId);
@@ -363,8 +368,9 @@ export class DareuKeyboardHidClient {
     return this.readWorkspace();
   }
 
-  async resetProfile(profileId: number): Promise<DareuWorkspace> {
-    await this.ensureDongleTarget();
+  async resetProfile(slot: number): Promise<DareuWorkspace> {
+    const profileId = profileIdFromSlot(slot);
+    await this.verifyWirelessReceiverTarget();
     await this.transact(0, DAREU_CMD_CLASS.PROFILE, DAREU_PROFILE_CMD.RESET | DAREU_SET_CMD, profileId);
     await wait(this.isDongle ? 600 : 200);
     if (this.lastWorkspace) {
@@ -640,13 +646,12 @@ export class DareuKeyboardHidClient {
   private async readMacrosUnlocked(): Promise<DareuMacroInfo[]> {
     const ids = await this.readMacroIdListUnlocked();
     const list: DareuMacroInfo[] = [];
-    const decoder = new TextDecoder();
     for (const id of ids) {
       let name = `Macro ${id}`;
       let nameKnown = false;
       try {
         const nameBytes = await this.getMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.NAME, [id], 1);
-        const decoded = decoder.decode(nameBytes).replace(/\0+$/, "").trim();
+        const decoded = decodeMacroName(nameBytes);
         if (decoded) {
           name = decoded;
           nameKnown = true;
@@ -736,11 +741,14 @@ export class DareuKeyboardHidClient {
         backupBytes = await this.getMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.MEMORY, [id], 2);
         try {
           const rawName = await this.getMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.NAME, [id], 1);
-          if (rawName.length > 0) backupNameBytes = rawName;
+          if (decodeMacroName(rawName)) backupNameBytes = rawName;
         } catch {
           // Leave backupNameBytes null if firmware does not return name bytes.
         }
       }
+
+      const knownName = this.lastWorkspace?.macros.find((macro) => macro.id === id && macro.nameKnown)?.name;
+      const fallbackNameBytes = new TextEncoder().encode(knownName ?? `Macro ${id}`);
 
       this.markMacrosStale();
       const allocLen = Math.max(encoded.length, 1);
@@ -751,8 +759,10 @@ export class DareuKeyboardHidClient {
           (allocLen >> 8) & 0xff,
           allocLen & 0xff,
         ]);
-        if (backupNameBytes && backupNameBytes.length > 0) {
+        if (backupNameBytes) {
           await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.NAME, [id], backupNameBytes, 1);
+        } else {
+          await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.NAME, [id], fallbackNameBytes, 1).catch(() => undefined);
         }
         if (encoded.length > 0) {
           await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.MEMORY, [id], encoded, 2);
@@ -773,12 +783,10 @@ export class DareuKeyboardHidClient {
               (restoreLen >> 8) & 0xff,
               restoreLen & 0xff,
             ]);
-            if (backupNameBytes && backupNameBytes.length > 0) {
-              try {
-                await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.NAME, [id], backupNameBytes, 1);
-              } catch {
-                // Still restore macro events even if restoring the name fails; keep macrosStale = true.
-              }
+            try {
+              await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.NAME, [id], backupNameBytes ?? fallbackNameBytes, 1);
+            } catch {
+              // Still restore macro events even if restoring the name fails; keep macrosStale = true.
             }
             if (backupBytes.length > 0) {
               await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.MEMORY, [id], backupBytes, 2);
