@@ -107,7 +107,6 @@ export class DareuKeyboardHidClient {
   async close(): Promise<void> {
     this.profileEpoch += 1;
     this.activeProfileId = null;
-    this.dongleTargetVerified = false;
     await this.macroOpChain;
     this.profileEpoch += 1;
     this.activeProfileId = null;

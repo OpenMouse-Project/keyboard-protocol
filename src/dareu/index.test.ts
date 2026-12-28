@@ -361,6 +361,30 @@ test("saveMacroData keeps a macro name when the stored name cannot be read", asy
   assert.deepEqual(macros.map((m) => [m.id, m.nameKnown, m.events]), [[5, false, events]]);
 });
 
+test("closing at any point of a macro save never leaves a damaged macro", async () => {
+  const events = Array.from({ length: 35 }, (_, i) => ({ kind: i % 2 ? "keyUp" as const : "keyDown" as const, usage: 0x09 }));
+  const saved = encodeDareuMacroEvents(events);
+  for (const productId of [DAREU_EK75_PRO_USB_PID, DAREU_EK75_PRO_DONGLE_PID]) {
+    for (let closeAt = 1; closeAt <= 24; closeAt += 1) {
+      const dev = makeMockDevice({ productId, pairedPid: DAREU_EK75_PRO_USB_PID });
+      const before = new Uint8Array(dev.macroMem);
+      const client = new DareuKeyboardHidClient(dev);
+      let closing: Promise<void> | null = null;
+      const send = dev.sendFeatureReport.bind(dev);
+      dev.sendFeatureReport = async (reportId, data) => {
+        await send(reportId, data);
+        if (dev.sent.length === closeAt) closing = client.close();
+      };
+      const wrote = await client.saveMacroData(1, events).then(() => true, () => false);
+      await closing;
+      const where = `0x${productId.toString(16)} closed at packet ${closeAt}`;
+      assert.deepEqual(dev.macroIds, [1], where);
+      assert.deepEqual(Array.from(dev.macroMem), Array.from(wrote ? saved : before), where);
+      assert.equal(new TextDecoder().decode(dev.macroName), "Test", where);
+    }
+  }
+});
+
 test("macro changes refuse IDs outside 1..255 before anything is sent", async () => {
   const dev = makeMockDevice();
   const client = new DareuKeyboardHidClient(dev);
