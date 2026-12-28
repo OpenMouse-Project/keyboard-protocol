@@ -58,6 +58,7 @@ export class DareuKeyboardHidClient {
   readonly isDongle: boolean;
   private readonly targetId: number;
   private activeProfileId: number | null = null;
+  private profileEpoch = 0;
   private identityConfirmed = false;
   private lastWorkspace: DareuWorkspace | null = null;
   private txChain: Promise<unknown> = Promise.resolve();
@@ -87,6 +88,7 @@ export class DareuKeyboardHidClient {
 
   async close(): Promise<void> {
     this.closed = true;
+    this.profileEpoch += 1;
     this.activeProfileId = null;
     if (this.device.opened) await this.device.close();
   }
@@ -228,13 +230,16 @@ export class DareuKeyboardHidClient {
   }
 
   private async readActiveProfile(): Promise<number> {
+    const epoch = ++this.profileEpoch;
     this.activeProfileId = null;
     const profRaw = await this.transact(0, DAREU_CMD_CLASS.PROFILE, DAREU_PROFILE_CMD.ACTIVE | DAREU_GET_CMD);
     const id = profRaw[DAREU_DATA_INDEX.HDR_PROFILE] ?? 0;
     if (id <= 0) {
       throw new Error("Dareu keyboard returned an invalid active profile ID.");
     }
-    this.activeProfileId = id;
+    if (epoch === this.profileEpoch && !this.closed) {
+      this.activeProfileId = id;
+    }
     return id;
   }
 
@@ -265,6 +270,7 @@ export class DareuKeyboardHidClient {
   }
 
   async setActiveProfile(profileId: number): Promise<DareuWorkspace> {
+    this.profileEpoch += 1;
     this.activeProfileId = null;
     await this.transact(0, DAREU_CMD_CLASS.PROFILE, DAREU_PROFILE_CMD.ACTIVE | DAREU_SET_CMD, profileId);
     await wait(this.isDongle ? 600 : 150);
