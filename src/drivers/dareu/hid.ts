@@ -88,10 +88,11 @@ export class DareuKeyboardHidClient {
   }
 
   async close(): Promise<void> {
-    this.closed = true;
-    this.dongleTargetVerified = false;
     this.profileEpoch += 1;
     this.activeProfileId = null;
+    this.dongleTargetVerified = false;
+    await this.macroOpChain;
+    this.closed = true;
     if (this.device.opened) await this.device.close();
   }
 
@@ -312,6 +313,7 @@ export class DareuKeyboardHidClient {
   }
 
   async readPolling(): Promise<{ currentHz: number | null; supportedHz: number[] }> {
+    await this.ensureDongleTarget();
     const raw = await this.transact(0, DAREU_CMD_CLASS.DEVICE, DAREU_DEV_CMD.POLLING_PERIOD | DAREU_GET_CMD);
     const period = raw[DAREU_DATA_INDEX.PAYLOAD_BASE + 1] ?? 0;
     const match = DAREU_POLLING_MAP.find(([p]) => p === period);
@@ -324,6 +326,7 @@ export class DareuKeyboardHidClient {
   async setPollingRate(hz: number): Promise<void> {
     const entry = DAREU_POLLING_MAP.find(([, rate]) => rate === hz);
     if (!entry) throw new RangeError(`Unsupported Dareu polling rate: ${hz} Hz.`);
+    await this.ensureDongleTarget();
     await this.transact(2, DAREU_CMD_CLASS.DEVICE, DAREU_DEV_CMD.POLLING_PERIOD | DAREU_SET_CMD, 0, [0, entry[0]]);
   }
 
@@ -358,6 +361,7 @@ export class DareuKeyboardHidClient {
   }
 
   async resetProfile(profileId: number): Promise<DareuWorkspace> {
+    await this.ensureDongleTarget();
     await this.transact(0, DAREU_CMD_CLASS.PROFILE, DAREU_PROFILE_CMD.RESET | DAREU_SET_CMD, profileId);
     await wait(this.isDongle ? 600 : 200);
     if (this.lastWorkspace) {
@@ -751,7 +755,7 @@ export class DareuKeyboardHidClient {
           await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.MEMORY, [id], encoded, 2);
           const verify = await this.getMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.MEMORY, [id], 2);
           const matches =
-            verify.length >= encoded.length && encoded.every((byte, idx) => verify[idx] === byte);
+            verify.length === encoded.length && encoded.every((byte, idx) => verify[idx] === byte);
           if (!matches) {
             throw new Error(`Dareu macro #${id} read-back verification failed after saving.`);
           }
