@@ -1,5 +1,6 @@
 export * from "./transport.js";
 import {
+  AULA_F75_IDENTITY,
   AULA_HERO_68_XS_RECEIVER_PID,
   AULA_HERO_68_XS_USB_PID,
   AULA_VENDOR_ID,
@@ -12,6 +13,7 @@ import {
   AULA_HFD_USB_USAGE,
   AULA_HFD_USB_USAGE_PAGE,
   AULA_HFD_VENDOR_ID,
+  type AulaF99ProFrame,
   type AulaHfdTransportKind,
 } from "./transport.js";
 
@@ -899,6 +901,248 @@ export const AULA_HERO_68_XS_KEYS: ReadonlyArray<{ row: number; label: string; k
   { row: 5, label: "Down", keyId: 0x004b, defaultKeycode: 0x00000051 },
   { row: 5, label: "Right", keyId: 0x004d, defaultKeycode: 0x0000004f },
 ];
+
+/** F75 tri-mode. See docs/aula-f75-support.md for measured page layouts. */
+export function isAulaF75Identity(bytes: ArrayLike<number>): boolean {
+  // The receiver appends four bytes after the model ID.
+  return AULA_F75_IDENTITY.every((byte, index) => bytes[index] === byte);
+}
+
+export interface AulaF75Power {
+  batteryPercent: number;
+  externalPower: boolean;
+  batteryPresent: boolean;
+  rawFlags: number;
+}
+
+export function decodeAulaF75Power(bytes: Uint8Array): AulaF75Power {
+  if (bytes.length !== 2 || bytes[0]! > 100) throw new RangeError("Invalid AULA F75 power reply.");
+  const rawFlags = bytes[1]!;
+  return {
+    batteryPercent: bytes[0]!,
+    externalPower: (rawFlags & 0x10) !== 0,
+    batteryPresent: (rawFlags & 1) !== 0,
+    rawFlags,
+  };
+}
+
+export function decodeAulaF75BatteryPush(frame: AulaF99ProFrame): AulaF75Power | null {
+  const { payload } = frame;
+  if (frame.rejected || frame.command !== 0x0a || frame.sub !== 0 || frame.total !== 1
+    || payload.length !== 4 || payload[0] !== 5 || payload[1]! > 100 || payload[3] !== 0) return null;
+  return decodeAulaF75Power(payload.subarray(1, 3));
+}
+
+export const AULA_F75_LIGHTING_EFFECTS = {
+  0: "Off", 1: "Static", 2: "Breathing", 3: "Spectrum", 4: "Ripple Row",
+  5: "Raindrops", 6: "Wave", 7: "Ripple", 8: "Twinkle", 10: "Snake",
+  11: "Stream", 12: "Reactive", 13: "Center Wave", 15: "Rainbow Wheel",
+  16: "Waterfall", 17: "Center Flash", 32: "Custom",
+} as const;
+
+export const AULA_F75_LIGHTING_BRIGHTNESS_MAX = 9;
+
+export interface AulaF75Led {
+  effect: number;
+  brightness: number;
+  speed: number;
+  color: number;
+  winLock: boolean;
+  sideMode: number;
+  sleepSeconds: number;
+  knobMode: number;
+  osMode: number;
+  wirelessFlag: number;
+}
+
+export interface AulaF75State extends AulaF75Led, AulaF75Power {}
+export type AulaF75LedPatch = Partial<Omit<AulaF75Led, "wirelessFlag">>;
+
+function f75Range(value: number, label: string, min: number, max: number): number {
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new RangeError(`AULA F75 ${label} must be ${min}..${max}.`);
+  }
+  return value;
+}
+
+function checkF75Marker(page: Uint8Array, size: number, offset: number): void {
+  if (page.length !== size || page[offset] !== 0x5a || page[offset + 1] !== 0xa5) {
+    throw new Error(`Invalid AULA F75 page size or marker at offset ${offset}.`);
+  }
+}
+
+function f75EffectSlot(effect: number): number | null {
+  if (effect === 0) return null;
+  return 58 + 2 * (f75Range(effect, "effect", 1, 34) - 1);
+}
+
+export function decodeAulaF75Led(page: Uint8Array): AulaF75Led {
+  checkF75Marker(page, 128, 126);
+  const effect = page[10]!;
+  const slot = f75EffectSlot(effect);
+  const packed = slot === null ? 0 : page[slot + 1]!;
+  return {
+    effect,
+    brightness: slot === null ? 0 : page[slot]!,
+    speed: packed >> 4,
+    color: packed & 0x0f,
+    wirelessFlag: page[14]!,
+    winLock: page[15] !== 0,
+    sideMode: page[18]!,
+    sleepSeconds: page[24]! * 30,
+    knobMode: page[26]!,
+    osMode: page[27]!,
+  };
+}
+
+export function applyAulaF75LedPatch(page: Uint8Array, patch: AulaF75LedPatch): Uint8Array<ArrayBuffer> {
+  const current = decodeAulaF75Led(page);
+  const next = new Uint8Array(page);
+  if (patch.effect !== undefined) {
+    if (!Number.isInteger(patch.effect) || !Object.hasOwn(AULA_F75_LIGHTING_EFFECTS, patch.effect)) {
+      throw new RangeError("Unsupported AULA F75 lighting effect.");
+    }
+    next[10] = patch.effect;
+  }
+  const slot = f75EffectSlot(patch.effect ?? current.effect);
+  if (slot === null) {
+    if (patch.brightness !== undefined || patch.speed !== undefined || patch.color !== undefined) {
+      throw new RangeError("AULA F75 Off has no brightness, speed or color slot.");
+    }
+  } else {
+    if (patch.brightness !== undefined) next[slot] = f75Range(patch.brightness, "brightness", 0, AULA_F75_LIGHTING_BRIGHTNESS_MAX);
+    if (patch.speed !== undefined) next[slot + 1] = (f75Range(patch.speed, "speed", 0, 4) << 4) | (next[slot + 1]! & 0x0f);
+    if (patch.color !== undefined) next[slot + 1] = (next[slot + 1]! & 0xf0) | f75Range(patch.color, "color", 0, 7);
+  }
+  if (patch.winLock !== undefined) {
+    if (typeof patch.winLock !== "boolean") throw new TypeError("AULA F75 Win lock must be boolean.");
+    next[15] = Number(patch.winLock);
+  }
+  if (patch.sideMode !== undefined) next[18] = f75Range(patch.sideMode, "side mode", 0, 3);
+  if (patch.sleepSeconds !== undefined) {
+    if (patch.sleepSeconds % 30 !== 0) throw new RangeError("AULA F75 sleep must be a multiple of 30 seconds.");
+    next[24] = f75Range(patch.sleepSeconds, "sleep seconds", 60, 1200) / 30;
+  }
+  if (patch.knobMode !== undefined) next[26] = f75Range(patch.knobMode, "knob mode", 0, 1);
+  if (patch.osMode !== undefined) next[27] = f75Range(patch.osMode, "OS mode", 0, 2);
+  return next;
+}
+
+export const AULA_F75_SLOT_COUNT = 126;
+/** ANSI keys only. The map also includes ISO positions 75/76 and knob press 84. */
+export const AULA_F75_KEY_COUNT = 80;
+export const AULA_F75_MATRIX_SLOTS = {
+  0: "Esc", 1: "Grave", 2: "Tab", 3: "CapsLock", 4: "LShift", 5: "LCtrl",
+  7: "1", 8: "Q", 9: "A", 10: "Z", 11: "LWin",
+  12: "F1", 13: "2", 14: "W", 15: "S", 16: "X", 17: "LAlt",
+  18: "F2", 19: "3", 20: "E", 21: "D", 22: "C",
+  24: "F3", 25: "4", 26: "R", 27: "F", 28: "V",
+  30: "F4", 31: "5", 32: "T", 33: "G", 34: "B", 35: "Space",
+  36: "F5", 37: "6", 38: "Y", 39: "H", 40: "N",
+  42: "F6", 43: "7", 44: "U", 45: "J", 46: "M",
+  48: "F7", 49: "8", 50: "I", 51: "K", 52: ",", 53: "Fn",
+  54: "F8", 55: "9", 56: "O", 57: "L", 58: ".", 59: "RCtrl",
+  60: "F9", 61: "0", 62: "P", 63: ";", 64: "/",
+  66: "F10", 67: "-", 68: "[", 69: "Quote", 70: "RShift",
+  72: "F11", 73: "=", 74: "]", 75: "NonUS#", 76: "NonUS\\", 77: "Left",
+  78: "F12", 79: "Backspace", 80: "Backslash", 81: "Enter", 82: "Up", 83: "Down",
+  84: "Knob", 85: "Delete", 86: "PageUp", 87: "PageDown", 88: "End", 89: "Right",
+} as const;
+
+export type AulaF75Layer = 0 | 1;
+export interface AulaF75Color {
+  r: number;
+  g: number;
+  b: number;
+}
+
+export interface AulaF75RgbEntry extends AulaF75Color {
+  slot: number;
+}
+
+export interface AulaF75PaletteColor extends AulaF75Color {
+  palette: number;
+  color: number;
+}
+
+export interface AulaF75KeymapEntry {
+  slot: number;
+  /** Raw four-byte record in wire order, e.g. Fn is 0x0d000000. */
+  keycode: number;
+}
+
+function checkF75Color({ r, g, b }: AulaF75Color): void {
+  f75Range(r, "red", 0, 255);
+  f75Range(g, "green", 0, 255);
+  f75Range(b, "blue", 0, 255);
+}
+
+export function decodeAulaF75Rgb(bytes: Uint8Array): AulaF75RgbEntry[] {
+  if (bytes.length !== 378) throw new RangeError("AULA F75 RGB must be 378 bytes.");
+  return Array.from({ length: AULA_F75_SLOT_COUNT }, (_, slot) => ({
+    slot, r: bytes[slot]!, g: bytes[126 + slot]!, b: bytes[252 + slot]!,
+  }));
+}
+
+export function encodeAulaF75Rgb(colors: readonly AulaF75Color[]): Uint8Array<ArrayBuffer> {
+  if (colors.length !== AULA_F75_SLOT_COUNT) throw new RangeError("AULA F75 RGB requires 126 colors.");
+  return applyAulaF75RgbPatch(new Uint8Array(378), colors.map((color, slot) => ({ ...color, slot })));
+}
+
+export function applyAulaF75RgbPatch(current: Uint8Array, patches: readonly AulaF75RgbEntry[]): Uint8Array<ArrayBuffer> {
+  if (current.length !== 378) throw new RangeError("AULA F75 RGB must be 378 bytes.");
+  const next = new Uint8Array(current);
+  for (const patch of patches) {
+    const slot = f75Range(patch.slot, "slot", 0, AULA_F75_SLOT_COUNT - 1);
+    checkF75Color(patch);
+    next[slot] = patch.r;
+    next[126 + slot] = patch.g;
+    next[252 + slot] = patch.b;
+  }
+  return next;
+}
+
+export function decodeAulaF75Palettes(bytes: Uint8Array): AulaF75PaletteColor[] {
+  if (bytes.length !== 490) checkF75Marker(bytes, 512, 506);
+  return Array.from({ length: 23 * 7 }, (_, index) => ({
+    palette: Math.floor(index / 7), color: index % 7,
+    r: bytes[index * 3]!, g: bytes[index * 3 + 1]!, b: bytes[index * 3 + 2]!,
+  }));
+}
+
+export function applyAulaF75PalettePatch(current: Uint8Array, patches: readonly AulaF75PaletteColor[]): Uint8Array<ArrayBuffer> {
+  checkF75Marker(current, 512, 506);
+  const next = new Uint8Array(current);
+  for (const patch of patches) {
+    const palette = f75Range(patch.palette, "palette", 0, 22);
+    const color = f75Range(patch.color, "palette color", 0, 6);
+    checkF75Color(patch);
+    next.set([patch.r, patch.g, patch.b], (palette * 7 + color) * 3);
+  }
+  return next;
+}
+
+function checkF75Keymap(bytes: Uint8Array): void {
+  checkF75Marker(bytes, 512, 510);
+  if (bytes.subarray(504, 510).some(byte => byte !== 0)) throw new Error("Invalid AULA F75 keymap tail.");
+}
+
+export function decodeAulaF75Keymap(bytes: Uint8Array): AulaF75KeymapEntry[] {
+  if (bytes.length !== 504) checkF75Keymap(bytes);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return Array.from({ length: AULA_F75_SLOT_COUNT }, (_, slot) => ({ slot, keycode: view.getUint32(slot * 4) }));
+}
+
+export function applyAulaF75KeymapPatch(current: Uint8Array, patches: readonly AulaF75KeymapEntry[]): Uint8Array<ArrayBuffer> {
+  checkF75Keymap(current);
+  const next = new Uint8Array(current);
+  const view = new DataView(next.buffer);
+  for (const { slot, keycode } of patches) {
+    f75Range(slot, "slot", 0, AULA_F75_SLOT_COUNT - 1);
+    view.setUint32(slot * 4, f75Range(keycode, "keycode", 0, 0xffffffff));
+  }
+  return next;
+}
 
 export const AULA_F99_PRO_COMMAND = {
   readIdentity: 0x05,

@@ -10,7 +10,7 @@ import { KeychronHidClient } from "./keychron/hid.ts";
 import { ArbiterKeyboardHidClient } from "./arbiter/hid.ts";
 import { AtkKeyboardHidClient } from "./atk/hid.ts";
 import { AulaKeyboardHidClient } from "./aula/hid.ts";
-import { AulaF99ProHidClient } from "./aula/hid.ts";
+import { AulaF75WiredHidClient, AulaF99ProHidClient } from "./aula/hid.ts";
 import { AulaHfdKeyboardHidClient } from "./aula/hid.ts";
 import { HoltekKeyboardHidClient } from "./holtek/hid.ts";
 import { ViaHidClient } from "./via/hid.ts";
@@ -19,6 +19,7 @@ import {
   ARBITER_HID_FILTERS,
   ATK_HID_FILTERS,
   AULA_HID_FILTERS,
+  AULA_F75_HID_FILTERS,
   AULA_F99_PRO_HID_FILTERS,
   AULA_HFD_HID_FILTERS,
   MCHOSE_HID_FILTERS,
@@ -103,7 +104,7 @@ const LOGITECH_RECEIVER_DEVICE = (): HIDDevice =>
 test("DEVICE_DRIVERS lists one branded entry per supported protocol", () => {
   assert.deepEqual(
     DEVICE_DRIVERS.map((driver) => driver.brand),
-    ["Kochi", "Wooting", "Wuque Studio", "Razer", "Logitech", "SteelSeries", "Keychron", "Arbiter Studio", "ATK", "MCHOSE", "Redragon", "Attack Shark", "AULA", "AULA", "AULA", "Cosmic Byte", "AJAZZ", "Dareu", "Glorious", "VIA"],
+    ["Kochi", "Wooting", "Wuque Studio", "Razer", "Logitech", "SteelSeries", "Keychron", "Arbiter Studio", "ATK", "MCHOSE", "Redragon", "Attack Shark", "AULA", "AULA", "AULA", "AULA", "Cosmic Byte", "AJAZZ", "Dareu", "Glorious", "VIA"],
   );
 });
 
@@ -144,6 +145,22 @@ test("the wired AULA HERO 68 XS configuration interface goes to the AULA driver 
   ));
   const keyboard = fakeDevice({ ...ids, collections: [collection(1, 6)] });
   assert.equal(AulaKeyboardHidClient.isSupported(keyboard), false);
+});
+
+test("F75 USB discovery accepts native adapters and checks advertised WebHID feature reports", () => {
+  const ids = { vendorId: 0x258a, productId: 0x010c };
+  assert.deepEqual(AULA_F75_HID_FILTERS, [{ ...ids, usagePage: 0xff00, usage: 1 }]);
+  const config = collection(0xff00, 1);
+  const withReport = (reportId: number) => ({ ...config, featureReports: [{ reportId, items: [] }] });
+  for (const collections of [[], [config], [collection(1, 6, [withReport(6)])]]) {
+    const client = createSupportedClient(fakeDevice({ ...ids, collections }));
+    assert.ok(client instanceof AulaF75WiredHidClient);
+    assert.equal(deviceBrand(client), "AULA");
+  }
+  for (const item of [collection(1, 6), collection(0xff00, 2), withReport(5)]) {
+    assert.equal(AulaF75WiredHidClient.isSupported(fakeDevice({ ...ids, collections: [item] })), false);
+  }
+  assert.equal(AulaF75WiredHidClient.isSupported(fakeDevice({ ...ids, productId: 0x010d, collections: [] })), false);
 });
 
 test("an AULA F99 Pro 2.4 GHz receiver goes to its driver", () => {
@@ -316,6 +333,7 @@ test("SUPPORTED_HID_FILTERS concatenates the vendor filter sets with no duplicat
     ...MCHOSE_HID_FILTERS,
     ...ATTACK_SHARK_HID_FILTERS,
     ...AULA_HID_FILTERS,
+    ...AULA_F75_HID_FILTERS,
     ...AULA_F99_PRO_HID_FILTERS,
     ...AULA_HFD_HID_FILTERS,
     ...GLORIOUS_HID_FILTERS,

@@ -42,7 +42,7 @@ import type { AtkKeyboardState } from "./atk/hid.ts";
 import type { MchoseKeyboardState } from "@openmouse/keyboard-protocol/mchose";
 import type { GloriousModel } from "@openmouse/keyboard-protocol/glorious";
 import type { AulaKeyboardState } from "@openmouse/keyboard-protocol/aula";
-import type { AulaF99ProState } from "@openmouse/keyboard-protocol/aula";
+import type { AulaF75State, AulaF99ProState } from "@openmouse/keyboard-protocol/aula";
 import type { AulaHfdKeyboardState } from "@openmouse/keyboard-protocol/aula";
 
 import type { M484Capability, M484Configuration, M484Identification } from "../redragon/index.ts";
@@ -306,6 +306,8 @@ export interface KeyboardStatus {
   attackshark?: { model: "r82he" | "x68he"; countsPerMm: number; minCount: number; maxCount: number } | null;
   /** AULA Bytech V3 / Wireless8K magnetic keyboard state (HERO 68 XS). */
   aula?: AulaKeyboardState | null;
+  /** AULA F75 over USB or its read-only 2.4 GHz receiver. */
+  aulaF75?: AulaF75State | null;
   /** AULA F99 Pro status from its 2.4 GHz receiver. */
   aulaF99Pro?: AulaF99ProState | null;
   /** AULA / SONiX HFD magnetic keyboard state (MINI60HE MAX). */

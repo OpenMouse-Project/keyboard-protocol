@@ -76,6 +76,10 @@ import {
   AULA_VENDOR_ID,
 } from "@openmouse/keyboard-protocol/aula";
 import {
+  AULA_F75_WIRED_PRODUCT_ID,
+  AULA_F75_WIRED_USAGE,
+  AULA_F75_WIRED_USAGE_PAGE,
+  AULA_F75_WIRED_VENDOR_ID,
   AULA_F99_PRO_RECEIVER_PID,
   AULA_F99_PRO_USAGE,
   AULA_F99_PRO_USAGE_PAGE,
@@ -115,6 +119,7 @@ export const VENDOR_ID = {
   arbiterAlt: ARBITER_VENDOR_ID_ALT,
   mchose: MCHOSE_KEYBOARD_VENDOR_ID,
   aula: AULA_VENDOR_ID,
+  aulaF75: AULA_F75_WIRED_VENDOR_ID,
   aulaHfd: AULA_HFD_VENDOR_ID,
   holtek: HOLTEK_VENDOR_ID,
   ajazz: AJAZZ_AK820_PRO_VENDOR_ID,
@@ -256,7 +261,15 @@ export const AULA_HID_FILTERS: HIDDeviceFilter[] = AULA_PRODUCTS.map(({ vendorId
   usage: AULA_CONFIG_USAGE,
 }));
 
-/** AULA F99 Pro 2.4 GHz receiver configuration collection (0xFF02:0x0002). */
+/** Shared USB IDs. The feature report identifies the F75 before use. */
+export const AULA_F75_HID_FILTERS: HIDDeviceFilter[] = [{
+  vendorId: AULA_F75_WIRED_VENDOR_ID,
+  productId: AULA_F75_WIRED_PRODUCT_ID,
+  usagePage: AULA_F75_WIRED_USAGE_PAGE,
+  usage: AULA_F75_WIRED_USAGE,
+}];
+
+/** AULA F99 Pro / F75 2.4 GHz receiver configuration collection (0xFF02:0x0002). */
 export const AULA_F99_PRO_HID_FILTERS: HIDDeviceFilter[] = [{
   vendorId: AULA_F99_PRO_VENDOR_ID,
   productId: AULA_F99_PRO_RECEIVER_PID,
@@ -335,6 +348,7 @@ export const SUPPORTED_HID_FILTERS: HIDDeviceFilter[] = [
   ...MCHOSE_HID_FILTERS,
   ...ATTACK_SHARK_HID_FILTERS,
   ...AULA_HID_FILTERS,
+  ...AULA_F75_HID_FILTERS,
   ...AULA_F99_PRO_HID_FILTERS,
   ...AULA_HFD_HID_FILTERS,
   ...GLORIOUS_HID_FILTERS,
