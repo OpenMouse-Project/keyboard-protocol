@@ -165,6 +165,9 @@ export class DareuKeyboardHidClient {
     // Always use this.targetId (0x10+ on 2.4G dongle, 0x00 on wired USB) unless explicitly querying
     // the dongle receiver itself (targetOverride = 0 for GetWirelessConnectState).
     const txTarget = options?.targetOverride ?? this.targetId;
+    if (this.isDongle && options?.targetOverride === undefined && !this.dongleTargetVerified) {
+      throw new Error("Dareu 2.4 GHz receiver target is not verified; refusing to send command.");
+    }
     pkt[DAREU_DATA_INDEX.HDR_STATUS] = txTarget;
     pkt[DAREU_DATA_INDEX.HDR_SIZE] = hdrSize;
     pkt[DAREU_DATA_INDEX.HDR_CLASS] = cmdClass;
@@ -215,14 +218,22 @@ export class DareuKeyboardHidClient {
 
   private async verifyWirelessReceiverTarget(): Promise<void> {
     if (!this.isDongle) return;
-    const raw = await this.transact(
-      7,
-      DAREU_CMD_CLASS.DEVICE,
-      DAREU_DEV_CMD.WIRELESS_CONNECT_STATUS | DAREU_GET_CMD,
-      0,
-      [],
-      { targetOverride: 0 },
-    );
+    let raw: Uint8Array;
+    try {
+      raw = await this.transact(
+        7,
+        DAREU_CMD_CLASS.DEVICE,
+        DAREU_DEV_CMD.WIRELESS_CONNECT_STATUS | DAREU_GET_CMD,
+        0,
+        [],
+        { targetOverride: 0 },
+      );
+    } catch (err) {
+      this.dongleTargetVerified = false;
+      this.profileEpoch += 1;
+      this.activeProfileId = null;
+      throw err;
+    }
     const count = raw[DAREU_DATA_INDEX.PAYLOAD_BASE] ?? 0;
     let pos = DAREU_DATA_INDEX.PAYLOAD_BASE + 1;
     const connectedPids: string[] = [];
@@ -390,7 +401,11 @@ export class DareuKeyboardHidClient {
   }
 
   private async readRegionForProfile(regionId: number, profileId: number): Promise<DareuLedRegionState> {
-    const attrRaw = await this.transact(1, DAREU_CMD_CLASS.LIGHTING, DAREU_LED_CMD.ATTRIBUTE | DAREU_GET_CMD, 0, [regionId]).catch(() => null);
+    const matchesRegion = (rx: Uint8Array): boolean =>
+      (rx[DAREU_DATA_INDEX.PAYLOAD_BASE] ?? -1) === (regionId & 0xff);
+    const attrRaw = await this.transact(1, DAREU_CMD_CLASS.LIGHTING, DAREU_LED_CMD.ATTRIBUTE | DAREU_GET_CMD, 0, [regionId], {
+      verifyReply: matchesRegion,
+    }).catch(() => null);
     const attrIds: number[] = [];
     if (attrRaw) {
       const count = attrRaw[DAREU_DATA_INDEX.PAYLOAD_BASE + 5] ?? 0;
@@ -399,8 +414,12 @@ export class DareuKeyboardHidClient {
         if (id < 13 || id > 18) attrIds.push(id);
       }
     }
-    const effRaw = await this.transact(1, DAREU_CMD_CLASS.LIGHTING, DAREU_LED_CMD.EFFECT | DAREU_GET_CMD, profileId, [regionId]);
-    const briRaw = await this.transact(2, DAREU_CMD_CLASS.LIGHTING, DAREU_LED_CMD.BRIGHTNESS | DAREU_GET_CMD, profileId, [regionId]);
+    const effRaw = await this.transact(1, DAREU_CMD_CLASS.LIGHTING, DAREU_LED_CMD.EFFECT | DAREU_GET_CMD, profileId, [regionId], {
+      verifyReply: matchesRegion,
+    });
+    const briRaw = await this.transact(2, DAREU_CMD_CLASS.LIGHTING, DAREU_LED_CMD.BRIGHTNESS | DAREU_GET_CMD, profileId, [regionId], {
+      verifyReply: matchesRegion,
+    });
     const colorCount = effRaw[DAREU_DATA_INDEX.PAYLOAD_BASE + 4] ?? 0;
     const colorList: [number, number, number][] = [];
     for (let i = 0; i < colorCount && DAREU_DATA_INDEX.PAYLOAD_BASE + 5 + 3 * i + 2 < effRaw.length; i++) {
@@ -686,8 +705,9 @@ export class DareuKeyboardHidClient {
   }
 
   async createMacro(id: number, name: string): Promise<DareuMacroInfo[]> {
+    assertMacroId(id);
     await this.ensureDongleTarget();
-    const macroId = Math.max(1, Math.min(255, Math.round(id)));
+    const macroId = id;
     const encoded = new TextEncoder().encode(name.trim() || `Macro ${macroId}`);
     if (encoded.length > 255) {
       throw new RangeError(`Dareu macro name too long (${encoded.length} UTF-8 bytes; max 255).`);
@@ -802,6 +822,8 @@ export class DareuKeyboardHidClient {
           } catch {
             // Keep macrosStale = true
           }
+        } else {
+          await this.transact(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.DELETE | DAREU_SET_CMD, 0, [id]).catch(() => undefined);
         }
         throw err;
       }
