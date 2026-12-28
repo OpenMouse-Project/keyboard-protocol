@@ -282,8 +282,86 @@ export function decodeAulaV3Event(packet: AulaV3Packet): AulaV3Event | null {
   }
 }
 
+/** F75 USB feature report. WebHID passes the report ID separately. */
+export const AULA_F75_WIRED_VENDOR_ID = 0x258a;
+export const AULA_F75_WIRED_PRODUCT_ID = 0x010c;
+export const AULA_F75_WIRED_USAGE_PAGE = 0xff00;
+export const AULA_F75_WIRED_USAGE = 0x0001;
+export const AULA_F75_WIRED_REPORT_ID = 0x06;
+export const AULA_F75_WIRED_PAYLOAD_SIZE = 519;
+export const AULA_F75_WIRED_HEADER_SIZE = 7;
+export const AULA_F75_IDENTITY = [0x03, 0x00, 0x00, 0x00, 0x00, 0xcd] as const;
+
+export const AULA_F75_WIRED_COMMAND = {
+  readInfo: 0x82, readPower: 0x87,
+  readLed: 0x84, writeLed: 0x04,
+  readKeymap: 0x83, writeKeymap: 0x03,
+  readRgb: 0x86, writeRgb: 0x06,
+  readPalette: 0x8a, writePalette: 0x0a,
+  readMacro: 0x85,
+} as const;
+
+export const AULA_F75_WIRELESS_COMMAND = {
+  readIdentity: 0x05,
+  readBattery: 0x4a,
+  readLed: 0x44,
+  readKeymap: 0x41,
+  readRgb: 0x42,
+  readPalette: 0x49,
+  readMacro: 0x43,
+} as const;
+
+export interface AulaF75WiredFrame {
+  command: number;
+  param: number;
+  payload: Uint8Array;
+}
+
+// Only single-page transfers have been verified. Macro block 0 is read-only.
+function f75TransferSize(command: number, param: number): number | null {
+  const cmd = AULA_F75_WIRED_COMMAND;
+  if (command === cmd.readInfo && param === 1) return 6;
+  if (command === cmd.readPower && param === 2) return 2;
+  if (command === cmd.readKeymap || command === cmd.writeKeymap) return param === 0 || param === 1 ? 512 : null;
+  if (param !== 0) return null;
+  switch (command) {
+    case cmd.readLed: case cmd.writeLed: return 128;
+    case cmd.readRgb: case cmd.writeRgb: return 378;
+    case cmd.readPalette: case cmd.writePalette: case cmd.readMacro: return 512;
+    default: return null;
+  }
+}
+
+/** Read requests carry the expected length and zero padding. Writes require a complete page. */
+export function encodeAulaF75WiredRequest(command: number, param = 0, data?: Uint8Array): Uint8Array<ArrayBuffer> {
+  const length = f75TransferSize(command, param);
+  if (length === null) throw new RangeError("Unsupported AULA F75 command or parameter.");
+  if (command & 0x80 ? data !== undefined : data?.length !== length) {
+    throw new RangeError("Invalid AULA F75 request payload.");
+  }
+  const frame = new Uint8Array(AULA_F75_WIRED_PAYLOAD_SIZE);
+  frame.set([command, param, 0, 1, 0, length & 0xff, length >> 8]);
+  if (data) frame.set(data, AULA_F75_WIRED_HEADER_SIZE);
+  return frame;
+}
+
+/** Accept short hidraw replies and padded WebHID reports, with or without the ID. */
+export function decodeAulaF75WiredFrame(source: DataView | Uint8Array): AulaF75WiredFrame | null {
+  const bytes = new Uint8Array(source.buffer, source.byteOffset, source.byteLength);
+  // 0x06 is also the RGB write command, whose parameter is always zero.
+  const frame = bytes[0] === AULA_F75_WIRED_REPORT_ID && bytes[1] !== 0 ? bytes.subarray(1) : bytes;
+  if (frame.length < AULA_F75_WIRED_HEADER_SIZE || frame.length > AULA_F75_WIRED_PAYLOAD_SIZE) return null;
+  const command = frame[0]!;
+  const param = frame[1]!;
+  const length = frame[5]! | (frame[6]! << 8);
+  const end = AULA_F75_WIRED_HEADER_SIZE + length;
+  if (frame[2] !== 0 || frame[3] !== 1 || frame[4] !== 0 || length !== f75TransferSize(command, param)
+    || frame.length < end) return null;
+  return { command, param, payload: frame.slice(AULA_F75_WIRED_HEADER_SIZE, end) };
+}
+
 /**
- * AULA F99 Pro 2.4 GHz receiver protocol (HID report 0x13).
+ * Shared AULA F99 Pro / F75 2.4 GHz receiver protocol (HID report 0x13).
  *
  * The receiver sends 20-byte frames containing up to 14 data bytes. This
  * transport is separate from the wired feature-report protocol and the AULA
@@ -303,6 +381,7 @@ export type AulaF99ProOperation = "read" | "write";
 export interface AulaF99ProFrame {
   command: number;
   operation: AulaF99ProOperation;
+  sub?: number;
   total: number;
   index: number;
   payload: Uint8Array;
@@ -318,12 +397,14 @@ export function aulaF99ProChecksum(bytes: ArrayLike<number>, length = bytes.leng
 /** Encodes a full 20-byte frame, including its report ID and checksum. */
 export function encodeAulaF99ProFrame(options: {
   command: number;
-  operation: AulaF99ProOperation;
+  operation?: AulaF99ProOperation;
+  sub?: number;
   total: number;
   index: number;
   payload?: ArrayLike<number>;
 }): Uint8Array<ArrayBuffer> {
-  const { command, operation, total, index, payload = [] } = options;
+  const { command, operation, total, index, payload = [], sub = operation === "write" ? 1 : 0 } = options;
+  if (!Number.isInteger(sub) || sub < 0 || sub > 15) throw new RangeError("Invalid AULA receiver sub-index.");
   if (!Number.isInteger(command) || command < 0 || command > 0x7f) throw new RangeError("Invalid AULA F99 Pro command.");
   if (!Number.isInteger(total) || total < 1 || total > 0xff) throw new RangeError("Invalid AULA F99 Pro fragment count.");
   if (!Number.isInteger(index) || index < 0 || index >= total) throw new RangeError("Invalid AULA F99 Pro fragment index.");
@@ -334,7 +415,7 @@ export function encodeAulaF99ProFrame(options: {
   frame[1] = command;
   frame[2] = total;
   frame[3] = index;
-  frame[4] = ((operation === "write" ? 1 : 0) << 4) | payload.length;
+  frame[4] = (sub << 4) | payload.length;
   for (let i = 0; i < payload.length; i += 1) frame[5 + i] = payload[i]! & 0xff;
   frame[19] = aulaF99ProChecksum(frame, 19);
   return frame;
@@ -357,23 +438,29 @@ export function decodeAulaF99ProFrame(source: DataView | Uint8Array): AulaF99Pro
   }
   if (frame[19] !== aulaF99ProChecksum(frame, 19)) return null;
 
-  const operation: AulaF99ProOperation = (frame[4]! >> 4) & 0x0f ? "write" : "read";
+  // The same nibble selects the F75 layer and represents the legacy F99 Pro operation.
+  const sub = (frame[4]! >> 4) & 0x0f;
   const length = frame[4]! & 0x0f;
-  const total = frame[2]!;
+  // Only F75 read commands use bit 7 of the count as a rejection flag.
+  // Legacy writes can use the full 255-fragment range.
+  const command = frame[1]! & 0x7f;
+  const countError = (frame[2]! & 0x80) !== 0 && Object.values(AULA_F75_WIRELESS_COMMAND).some(id => id === command);
+  const total = countError ? frame[2]! & 0x7f : frame[2]!;
   const index = frame[3]!;
   if (length > AULA_F99_PRO_FRAME_DATA_SIZE || total < 1 || index >= total) return null;
   return {
-    command: frame[1]! & 0x7f,
-    operation,
+    command,
+    operation: sub ? "write" : "read",
+    sub,
     total,
     index,
     payload: frame.slice(5, 5 + length),
-    rejected: (frame[1]! & 0x80) !== 0,
+    rejected: (frame[1]! & 0x80) !== 0 || countError,
   };
 }
 
-export function encodeAulaF99ProReadRequest(command: number): Uint8Array<ArrayBuffer> {
-  return encodeAulaF99ProFrame({ command, operation: "read", total: 1, index: 0 });
+export function encodeAulaF99ProReadRequest(command: number, sub = 0): Uint8Array<ArrayBuffer> {
+  return encodeAulaF99ProFrame({ command, operation: "read", sub, total: 1, index: 0 });
 }
 
 /** Splits a write into the receiver's 14-byte HID frames (zero-based indexes). */

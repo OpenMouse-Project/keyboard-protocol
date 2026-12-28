@@ -37,6 +37,27 @@ import {
   encodeAulaTravelRecords,
   encodeAulaV3Request,
   fragmentAulaPacket,
+  AULA_F75_KEY_COUNT,
+  AULA_F75_MATRIX_SLOTS,
+  applyAulaF75KeymapPatch,
+  applyAulaF75LedPatch,
+  applyAulaF75PalettePatch,
+  applyAulaF75RgbPatch,
+  decodeAulaF75BatteryPush,
+  decodeAulaF75Keymap,
+  decodeAulaF75Led,
+  decodeAulaF75Palettes,
+  decodeAulaF75Power,
+  decodeAulaF75Rgb,
+  decodeAulaF75WiredFrame,
+  encodeAulaF75Rgb,
+  encodeAulaF75WiredRequest,
+  isAulaF75Identity,
+  aulaF99ProChecksum,
+  decodeAulaF99ProFrame,
+  encodeAulaF99ProFrame,
+  encodeAulaF99ProReadRequest,
+  fragmentAulaF99ProWrite,
   AULA_F99_PRO_LIGHTING_PAGE_SIZE,
   applyAulaF99ProLightingPatch,
   decodeAulaF99ProLightingPage,
@@ -301,6 +322,160 @@ function lightingPage(): Uint8Array {
   page[127] = 0xa5;
   return page;
 }
+
+test("F75 feature reports accept short and padded replies with either report ID convention", () => {
+  for (const [hex, command, param, length] of [
+    ["06 82 01 00 01 00 06 00 03 00 00 00 00 cd", 0x82, 1, 6],
+    ["06 87 02 00 01 00 02 00 64 11", 0x87, 2, 2],
+  ] as const) {
+    const captured = fromHex(hex);
+    const request = encodeAulaF75WiredRequest(command, param);
+    assert.equal(request.length, 519);
+    assert.deepEqual(request.slice(0, 7), captured.slice(1, 8));
+    const padded = new Uint8Array(520);
+    padded.set(captured);
+    for (const reply of [captured, padded]) {
+      for (const offset of [0, 1]) {
+        const frame = decodeAulaF75WiredFrame(new DataView(reply.buffer, offset));
+        assert.deepEqual(frame, { command, param, payload: captured.slice(8) });
+        assert.equal(frame?.payload.length, length);
+      }
+    }
+    assert.equal(decodeAulaF75WiredFrame(captured.slice(0, -1)), null);
+    for (const index of [0, 2, 3, 4, 5, 6, 7]) {
+      const invalid = captured.slice();
+      invalid[index] ^= 1;
+      assert.equal(decodeAulaF75WiredFrame(invalid), null);
+    }
+  }
+  const rgb = new Uint8Array(378).fill(7);
+  const write = encodeAulaF75WiredRequest(6, 0, rgb);
+  assert.deepEqual(decodeAulaF75WiredFrame(write)?.payload, rgb);
+  assert.deepEqual(decodeAulaF75WiredFrame(Uint8Array.of(6, ...write))?.payload, rgb);
+  assert.throws(() => encodeAulaF75WiredRequest(3, 0, rgb));
+  assert.throws(() => encodeAulaF75WiredRequest(0x83, 2));
+  for (const command of [0x11, 0x08, 0x05]) assert.throws(() => encodeAulaF75WiredRequest(command));
+});
+
+test("F75 matches the entire identity prefix, and power flags do not imply active charging", () => {
+  const identity = fromHex("03 00 00 00 00 cd 01 00 00 00");
+  assert.ok(isAulaF75Identity(identity));
+  assert.ok(isAulaF75Identity(identity.slice(0, 6)));
+  assert.equal(isAulaF75Identity(identity.slice(0, 5)), false);
+  for (let i = 0; i < 6; i++) {
+    const wrong = identity.slice();
+    wrong[i] ^= 1;
+    assert.equal(isAulaF75Identity(wrong), false);
+  }
+  assert.deepEqual(decodeAulaF75Power(fromHex("64 11")), {
+    batteryPercent: 100, externalPower: true, batteryPresent: true, rawFlags: 17,
+  });
+  assert.throws(() => decodeAulaF75Power(fromHex("65 01")));
+  assert.throws(() => decodeAulaF75Power(fromHex("64")));
+});
+
+test("shared receiver handles sub-indexes, legacy writes, both rejection bits and unsolicited power", () => {
+  assert.deepEqual(encodeAulaF99ProReadRequest(0x41, 1),
+    fromHex("13 41 01 00 10 00 00 00 00 00 00 00 00 00 00 00 00 00 00 65"));
+  const fn = encodeAulaF99ProFrame({ command: 0x41, sub: 1, operation: "read", total: 36, index: 35, payload: new Uint8Array(14) });
+  assert.equal(fn[4], 0x1e);
+  assert.equal(decodeAulaF99ProFrame(fn.subarray(1))?.sub, 1);
+  assert.equal(decodeAulaF99ProFrame(encodeAulaF99ProReadRequest(0x41, 15))?.sub, 15);
+  assert.throws(() => encodeAulaF99ProReadRequest(0x41, 16));
+  const legacy = fragmentAulaF99ProWrite(4, new Uint8Array(128));
+  assert.equal(legacy.length, 10);
+  assert.equal(decodeAulaF99ProFrame(legacy[0]!)?.operation, "write");
+  const large = fragmentAulaF99ProWrite(4, new Uint8Array(255 * 14));
+  const last = decodeAulaF99ProFrame(large[254]!);
+  assert.equal(last?.total, 255);
+  assert.equal(last?.rejected, false);
+  for (const index of [1, 2]) {
+    const rejected = fn.slice();
+    rejected[index] |= 0x80;
+    rejected[19] = aulaF99ProChecksum(rejected, 19);
+    const reply = decodeAulaF99ProFrame(rejected);
+    assert.equal(reply?.rejected, true);
+    assert.equal(reply?.command, 0x41);
+    assert.equal(reply?.total, 36);
+  }
+  const push = fromHex("13 0a 01 00 04 05 64 01 00 00 00 00 00 00 00 00 00 00 00 8c");
+  assert.deepEqual(decodeAulaF75BatteryPush(decodeAulaF99ProFrame(push)!), {
+    batteryPercent: 100, externalPower: false, batteryPresent: true, rawFlags: 1,
+  });
+  push[6] = 0;
+  assert.equal(decodeAulaF99ProFrame(push), null);
+});
+
+test("F75 LED writes touch only requested fields and use the selected effect's own slot", () => {
+  const page = fromHex(`
+    00 03 03 02 00 00 04 04 07 00 08 20 01 00 00 00 00 00 01 00 02 01 00 ff 02 00 00 00 01 00 03 01
+    00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ff ff 09 37 09 37 09 37
+    09 37 09 07 09 37 09 37 03 07 09 37 09 37 05 14 09 37 09 37 09 37 09 37 09 37 09 37 09 37 09 37
+    09 37 07 47 07 47 07 44 07 44 07 44 07 44 07 44 07 44 07 44 04 09 04 04 04 04 04 04 04 04 5a a5
+  `);
+  assert.deepEqual(decodeAulaF75Led(page), {
+    effect: 8, brightness: 3, speed: 0, color: 7, winLock: false, sideMode: 1,
+    sleepSeconds: 60, knobMode: 0, osMode: 0, wirelessFlag: 0,
+  });
+  const expected = page.slice();
+  expected[10] = 32;
+  expected[120] = 5;
+  assert.deepEqual(applyAulaF75LedPatch(page, { effect: 32, brightness: 5 }), expected);
+  assert.equal(applyAulaF75LedPatch(page, { effect: 1, color: 0 })[59], 0x30);
+  assert.equal(applyAulaF75LedPatch(page, { speed: 4 })[73], 0x47);
+  const off = applyAulaF75LedPatch(page, { effect: 0 });
+  assert.equal(off[58], 9);
+  assert.equal(decodeAulaF75Led(off).brightness, 0);
+  assert.throws(() => applyAulaF75LedPatch(off, { brightness: 3 }), /Off/);
+  const settings = applyAulaF75LedPatch(page, { sleepSeconds: 300, winLock: true, knobMode: 1, osMode: 2, sideMode: 3 });
+  assert.deepEqual([14, 15, 18, 24, 26, 27].map(i => settings[i]), [0, 1, 3, 10, 1, 2]);
+  for (const patch of [{ effect: 9 }, { effect: 35 }, { brightness: 10 }, { color: 8 }, { speed: -1 },
+    { sideMode: 4 }, { osMode: 3 }, { knobMode: 2 }, ...[0, 30, 61, 1230].map(sleepSeconds => ({ sleepSeconds }))]) {
+    assert.throws(() => applyAulaF75LedPatch(page, patch), RangeError);
+  }
+  assert.equal(page[10], 8);
+  page[126] = 0;
+  assert.throws(() => applyAulaF75LedPatch(page, {}), /marker/);
+});
+
+test("F75 RGB planes, palettes and both keymap formats preserve unrelated bytes", () => {
+  const rgb = new Uint8Array(378);
+  rgb[261] = 255;
+  const colors = decodeAulaF75Rgb(rgb);
+  assert.deepEqual(colors[9], { slot: 9, r: 0, g: 0, b: 255 });
+  assert.deepEqual(encodeAulaF75Rgb(colors), rgb);
+  const patched = applyAulaF75RgbPatch(rgb, [
+    { slot: 0, r: 0xaa, g: 0, b: 0 }, { slot: 14, r: 0, g: 0x55, b: 0 }, { slot: 9, r: 0, g: 0, b: 0xcc },
+  ]);
+  assert.deepEqual([patched[0], patched[140], patched[261]], [0xaa, 0x55, 0xcc]);
+  assert.throws(() => applyAulaF75RgbPatch(rgb, [{ slot: 1, r: 256, g: 2, b: 3 }]));
+  const palette = new Uint8Array(512);
+  palette.set(fromHex("03 00 00 00 00 cd 01"), 483);
+  palette.set(fromHex("5a a5 00 10 00 00"), 506);
+  const entry = { palette: 1, color: 0, r: 254, g: 1, b: 2 };
+  const next = applyAulaF75PalettePatch(palette, [entry]);
+  assert.deepEqual(next.slice(21, 24), fromHex("fe 01 02"));
+  assert.deepEqual(next.slice(483), palette.slice(483));
+  assert.deepEqual(decodeAulaF75Palettes(next)[7], entry);
+  assert.deepEqual(decodeAulaF75Palettes(next.slice(0, 490)), decodeAulaF75Palettes(next));
+  assert.throws(() => applyAulaF75PalettePatch(palette, [{ ...entry, palette: 23 }]));
+  assert.throws(() => applyAulaF75PalettePatch(palette.slice(0, 490), []));
+  const map = new Uint8Array(512);
+  map[53 * 4] = 0x0d;
+  map.set([0x5a, 0xa5], 510);
+  const changed = applyAulaF75KeymapPatch(map, [{ slot: 120, keycode: 4 }, { slot: 125, keycode: 0xffffffff }]);
+  assert.equal(changed[483], 4);
+  assert.deepEqual(changed.slice(504), map.slice(504));
+  assert.equal(decodeAulaF75Keymap(changed)[53]?.keycode, 0x0d000000);
+  assert.deepEqual(decodeAulaF75Keymap(changed.slice(0, 504)), decodeAulaF75Keymap(changed));
+  assert.equal(Object.keys(AULA_F75_MATRIX_SLOTS).length, AULA_F75_KEY_COUNT + 3);
+  assert.equal(AULA_F75_MATRIX_SLOTS[53], "Fn");
+  assert.equal(AULA_F75_MATRIX_SLOTS[59], "RCtrl");
+  assert.equal(AULA_F75_MATRIX_SLOTS[84], "Knob");
+  assert.throws(() => applyAulaF75KeymapPatch(map, [{ slot: 126, keycode: 0 }]));
+  map[504] = 1;
+  assert.throws(() => applyAulaF75KeymapPatch(map, []), /tail/);
+});
 
 test("F99 Pro lighting pages require the exact fixed page size and marker", () => {
   const page = lightingPage();
