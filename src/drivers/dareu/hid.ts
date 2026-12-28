@@ -224,7 +224,12 @@ export class DareuKeyboardHidClient {
       brightness: mainRegion
         ? { value: Math.round((mainRegion.brightness / 255) * 100), min: 0, max: 100 }
         : null,
-      lightingEffects: DAREU_LIGHT_EFFECTS.map(({ id, name }) => ({ id: String(id), label: name })),
+      lightingEffects: mainRegion
+        ? mainRegion.effectList.map((id) => ({
+            id: String(id),
+            label: DAREU_LIGHT_EFFECTS.find((e) => e.id === id)?.name ?? `Effect ${id}`,
+          }))
+        : DAREU_LIGHT_EFFECTS.map(({ id, name }) => ({ id: String(id), label: name })),
       lightingEffect: mainRegion ? String(mainRegion.effect) : null,
     };
   }
@@ -237,9 +242,10 @@ export class DareuKeyboardHidClient {
     if (id <= 0) {
       throw new Error("Dareu keyboard returned an invalid active profile ID.");
     }
-    if (epoch === this.profileEpoch && !this.closed) {
-      this.activeProfileId = id;
+    if (epoch !== this.profileEpoch || this.closed) {
+      throw new Error("Dareu active profile read was invalidated.");
     }
+    this.activeProfileId = id;
     return id;
   }
 
@@ -289,8 +295,11 @@ export class DareuKeyboardHidClient {
     return this.readWorkspace();
   }
 
-  async readRegion(regionId: number, explicitProfileId?: number): Promise<DareuLedRegionState> {
-    const profileId = explicitProfileId ?? this.requireActiveProfile();
+  async readRegion(regionId: number): Promise<DareuLedRegionState> {
+    return this.readRegionForProfile(regionId, this.requireActiveProfile());
+  }
+
+  private async readRegionForProfile(regionId: number, profileId: number): Promise<DareuLedRegionState> {
     const attrRaw = await this.transact(1, DAREU_CMD_CLASS.LIGHTING, DAREU_LED_CMD.ATTRIBUTE | DAREU_GET_CMD, 0, [regionId]).catch(() => null);
     const attrIds: number[] = [];
     if (attrRaw) {
@@ -635,7 +644,11 @@ export class DareuKeyboardHidClient {
               restoreLen & 0xff,
             ]);
             if (backupNameBytes && backupNameBytes.length > 0) {
-              await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.NAME, [id], backupNameBytes, 1);
+              try {
+                await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.NAME, [id], backupNameBytes, 1);
+              } catch {
+                // Still restore macro events even if restoring the name fails; keep macrosStale = true.
+              }
             }
             if (backupBytes.length > 0) {
               await this.setMultiPacket(0, DAREU_CMD_CLASS.MACRO, DAREU_MACRO_CMD.MEMORY, [id], backupBytes, 2);
@@ -666,8 +679,8 @@ export class DareuKeyboardHidClient {
     const winMacMode: 0 | 1 | null = modeRaw ? (modeRaw[DAREU_DATA_INDEX.PAYLOAD_BASE + 1] === 1 ? 1 : 0) : null;
     const batRaw = await this.transact(3, DAREU_CMD_CLASS.POWER, DAREU_POWER_CMD.BAT_STATUS | DAREU_GET_CMD).catch(() => null);
     const sleepRaw = await this.transact(3, DAREU_CMD_CLASS.POWER, DAREU_POWER_CMD.TIME_2_SLEEP | DAREU_GET_CMD, profileId).catch(() => null);
-    const r1 = await this.readRegion(1, profileId).catch(() => null);
-    const r4 = await this.readRegion(4, profileId).catch(() => null);
+    const r1 = await this.readRegionForProfile(1, profileId).catch(() => null);
+    const r4 = await this.readRegionForProfile(4, profileId).catch(() => null);
 
     const regions: DareuLedRegionState[] = [];
     if (r1) regions.push(r1);
