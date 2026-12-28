@@ -522,10 +522,11 @@ export function irokMg68BuildCalibrationToggle(enable: boolean): Uint8Array<Arra
   return irokMg68BuildFrame(IROK_MG68_COMMAND.calibration, [enable ? 1 : 0]);
 }
 
-export function irokMg68BuildKeymapReadSlot(slot: number, layer = 0): Uint8Array<ArrayBuffer> {
+export function irokMg68BuildKeymapReadSlot(slot: number, layer = 0, profile = 0): Uint8Array<ArrayBuffer> {
   assertSlot(slot);
   if (!Number.isInteger(layer) || layer < 0 || layer > 3) throw new RangeError("IROK MG68 keymap layer must be 0-3.");
-  return irokMg68BuildFrame(IROK_MG68_COMMAND.getKeymap, [0, slot, 0, layer]);
+  if (!Number.isInteger(profile) || profile < 0 || profile > 3) throw new RangeError("IROK MG68 profile must be 0-3.");
+  return irokMg68BuildFrame(IROK_MG68_COMMAND.getKeymap, [profile, slot, 0, layer]);
 }
 
 export function irokMg68DecodeKeymapSlot(frame: Uint8Array): IrokMg68KeyEntry {
@@ -543,12 +544,15 @@ export function irokMg68BuildKeymapWriteSlot(
   entry: readonly [number, number, number, number],
   layer = 0,
   commit = false,
+  profile = 0,
 ): Uint8Array<ArrayBuffer> {
   assertSlot(slot);
   if (!Number.isInteger(layer) || layer < 0 || layer > 3) throw new RangeError("IROK MG68 keymap layer must be 0-3.");
+  if (!Number.isInteger(profile) || profile < 0 || profile > 3) throw new RangeError("IROK MG68 profile must be 0-3.");
+  for (const b of entry) assertByte(b, "keymap entry byte");
   const frame = new Uint8Array(IROK_MG68_REPORT_SIZE);
   frame[0] = IROK_MG68_COMMAND.setKeymap;
-  frame[1] = 0;
+  frame[1] = profile;
   frame[2] = slot;
   frame[5] = commit ? 1 : 0;
   frame[6] = layer;
@@ -690,28 +694,29 @@ function buildMagPagesFromBytes(subop: number, flat: Uint8Array, commit: boolean
   return pages;
 }
 
-/** Encode four DKS stage actions (`0`=none, `1`=down, `2`=tap/down, `3`=up) into one byte. */
+/** Encode four DKS stage wire codes (`0`=none, `1`=tap, `2`=release/end-hold, `3`=hold/continue) into one byte. */
 export function irokMg68EncodeDksFlag(stages: readonly [IrokMg68DksAction, IrokMg68DksAction, IrokMg68DksAction, IrokMg68DksAction]): number {
   let byte = 0;
   for (let i = 0; i < 4; i += 1) {
-    const a = stages[i]!;
-    const next = i < 3 ? stages[i + 1]! : 0;
-    const encoded = a === 0 ? 0 : a === 1 ? 1 : next === 2 ? 3 : 2;
-    byte |= encoded << (i * 2);
+    const a = stages[i];
+    if (!Number.isInteger(a) || a! < 0 || a! > 3) {
+      throw new RangeError("IROK MG68 DKS stage action must be 0-3.");
+    }
+    byte |= a! << (i * 2);
   }
   return byte;
 }
 
 export function irokMg68DecodeDksFlag(byte: number): [IrokMg68DksAction, IrokMg68DksAction, IrokMg68DksAction, IrokMg68DksAction] {
-  const out: IrokMg68DksAction[] = [0, 0, 0, 0];
-  let prev = -1;
-  for (let i = 0; i < 4; i += 1) {
-    const code = (byte >> (i * 2)) & 0x03;
-    out[i] = code === 0 ? 0 : code === 1 ? 1 : prev === 2 ? 3 : 2;
-    prev = code;
-  }
-  return out as [IrokMg68DksAction, IrokMg68DksAction, IrokMg68DksAction, IrokMg68DksAction];
+  return [
+    (byte & 0x03) as IrokMg68DksAction,
+    ((byte >> 2) & 0x03) as IrokMg68DksAction,
+    ((byte >> 4) & 0x03) as IrokMg68DksAction,
+    ((byte >> 6) & 0x03) as IrokMg68DksAction,
+  ];
 }
+
+export const IROK_MG68_MACRO_MAX_BYTES = 256;
 
 export function irokMg68BuildMacroReadPage(slot: number, page: number): Uint8Array<ArrayBuffer> {
   assertByte(slot, "macro slot");
@@ -722,13 +727,13 @@ export function irokMg68BuildMacroReadPage(slot: number, page: number): Uint8Arr
 export function irokMg68DecodeMacro(pages: readonly Uint8Array[]): IrokMg68Macro {
   const buf: number[] = [];
   for (const p of pages) buf.push(...p.subarray(0, IROK_MG68_REPORT_SIZE));
-  if (buf.length < 2) return { repeatCount: 1, steps: [] };
+  if (buf.length < 2 || (buf[0] === 0xff && buf[1] === 0xff)) return { repeatCount: 1, steps: [] };
   const repeatCount = (buf[0] ?? 0) | ((buf[1] ?? 0) << 8);
   const steps: IrokMg68MacroStep[] = [];
   for (let i = 2; i < buf.length - 1;) {
     const hid = buf[i] ?? 0;
     const ctrl = buf[i + 1] ?? 0;
-    if ((hid === 0 && ctrl === 0) || hid === 0xfa) break;
+    if ((hid === 0 && ctrl === 0) || (hid === 0xff && ctrl === 0xff) || hid === 0xfa) break;
     const low = ctrl & 0x7f;
     let delayMs: number;
     let stepLen = 2;
@@ -752,25 +757,40 @@ export function irokMg68BuildMacroWriteChunks(
   repeatCount = 1,
 ): Uint8Array<ArrayBuffer>[] {
   assertByte(slot, "macro slot");
+  if (!Number.isInteger(repeatMode) || repeatMode < 0 || repeatMode > 2) {
+    throw new RangeError("IROK MG68 macro repeat mode must be 0, 1, or 2.");
+  }
+  if (!Number.isInteger(repeatCount) || repeatCount < 1 || repeatCount > 0xffff) {
+    throw new RangeError("IROK MG68 macro repeat count must be 1-65535.");
+  }
   const payload: number[] = [];
   for (const step of steps) {
     assertByte(step.hid, "macro HID usage");
+    if (step.hid === 0 || step.hid === 0xfa || step.hid === 0xff) {
+      throw new RangeError("IROK MG68 macro HID usage cannot be 0x00, 0xFA, or 0xFF.");
+    }
     if (!Number.isInteger(step.delayMs) || step.delayMs < 0 || step.delayMs > 60000) {
       throw new RangeError("IROK MG68 macro delay must be 0-60000 ms.");
     }
     payload.push(step.hid);
     const pressBit = step.press ? 0x80 : 0;
-    if (step.delayMs > 127) {
+    if (step.delayMs === 0 || step.delayMs > 127) {
       payload.push(pressBit, step.delayMs & 0xff, (step.delayMs >> 8) & 0xff);
     } else {
-      // Zero in bits 0..6 signals the 4-byte extended-delay form on decode.
-      payload.push(pressBit | Math.max(1, step.delayMs));
+      payload.push(pressBit | step.delayMs);
     }
   }
-  const chunks: number[][] = [];
-  for (let i = 0; i < payload.length || chunks.length === 0; i += 54) {
-    chunks.push(payload.slice(i, i + 54));
-    if (i + 54 >= payload.length) break;
+  if (2 + payload.length > IROK_MG68_MACRO_MAX_BYTES) {
+    throw new RangeError(`IROK MG68 macro exceeds the ${IROK_MG68_MACRO_MAX_BYTES}-byte storage limit.`);
+  }
+  const count = repeatMode === 1 ? repeatCount : 1;
+  const stream = new Uint8Array(2 + payload.length);
+  stream[0] = count & 0xff;
+  stream[1] = (count >>> 8) & 0xff;
+  stream.set(payload, 2);
+  const chunks: Uint8Array[] = [];
+  for (let offset = 0; offset < stream.length; offset += IROK_MG68_WRITE_CHUNK_U8) {
+    chunks.push(stream.subarray(offset, Math.min(offset + IROK_MG68_WRITE_CHUNK_U8, stream.length)));
   }
   return chunks.map((chunk, index) => {
     const isLast = index === chunks.length - 1;
@@ -780,9 +800,7 @@ export function irokMg68BuildMacroWriteChunks(
     frame[2] = index;
     frame[3] = IROK_MG68_WRITE_CHUNK_U8;
     frame[4] = isLast ? 1 : 0;
-    frame[8] = repeatMode === 1 ? Math.max(1, Math.min(255, repeatCount)) : 1;
-    frame[9] = 0;
-    frame.set(chunk, index === 0 ? 10 : 8);
+    frame.set(chunk, 8);
     irokMg68ChecksumAt(frame, 7);
     return frame;
   });

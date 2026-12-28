@@ -99,17 +99,39 @@ test("IROK MG68 polling rate, keyboard info, deadzone LE order, custom RGB, DKS,
   assert.equal(rgbChunks[0]![8 + 5], 64);
   assert.equal(rgbChunks[6]![5], 1);
 
-  const flag = irokMg68EncodeDksFlag([1, 2, 2, 0]);
-  assert.deepEqual(irokMg68DecodeDksFlag(flag), [1, 2, 2, 0]);
+  const flag = irokMg68EncodeDksFlag([1, 3, 2, 0]);
+  assert.deepEqual(irokMg68DecodeDksFlag(flag), [1, 3, 2, 0]);
+  assert.notEqual(irokMg68EncodeDksFlag([1, 0, 3, 0]), irokMg68EncodeDksFlag([1, 0, 2, 0]));
+  assert.deepEqual(irokMg68DecodeDksFlag(irokMg68EncodeDksFlag([1, 0, 3, 0])), [1, 0, 3, 0]);
 
   const chunks = irokMg68BuildMacroWriteChunks(0, [
-    { hid: 0x04, press: true, delayMs: 25 },
+    { hid: 0x04, press: true, delayMs: 0 },
     { hid: 0x04, press: false, delayMs: 200 },
-  ], 1, 2);
+  ], 1, 300);
   assert.equal(chunks.length, 1);
   assert.equal(chunks[0]![0], 0x0b);
   assert.equal(chunks[0]![4], 1);
-  assert.equal(chunks[0]![8], 2);
+  assert.equal(chunks[0]![8], 300 & 0xff);
+  assert.equal(chunks[0]![9], 300 >> 8);
+  const reassembled = new Uint8Array(256);
+  reassembled.set(chunks[0]!.subarray(8, 64), 0);
+  const rtZero = irokMg68DecodeMacro([reassembled.subarray(0, 64)]);
+  assert.equal(rtZero.repeatCount, 300);
+  assert.deepEqual(rtZero.steps, [
+    { hid: 0x04, press: true, delayMs: 0 },
+    { hid: 0x04, press: false, delayMs: 200 },
+  ]);
+
+  const manySteps = Array.from({ length: 60 }, (_, i) => ({ hid: 0x04 + (i % 10), press: i % 2 === 0, delayMs: 20 }));
+  const multiChunks = irokMg68BuildMacroWriteChunks(0, manySteps, 1, 2);
+  assert.equal(multiChunks.length, 3);
+  const flat = new Uint8Array(256);
+  multiChunks.forEach((c, idx) => flat.set(c.subarray(8, 64), idx * 56));
+  const multiDec = irokMg68DecodeMacro([flat.subarray(0, 64), flat.subarray(64, 128), flat.subarray(128, 192), flat.subarray(192, 256)]);
+  assert.equal(multiDec.steps.length, 60);
+  assert.deepEqual(multiDec.steps, manySteps);
+  assert.deepEqual(irokMg68DecodeMacro([new Uint8Array(64).fill(0xff)]), { repeatCount: 1, steps: [] });
+  assert.throws(() => irokMg68BuildMacroWriteChunks(0, Array.from({ length: 130 }, () => ({ hid: 0x04, press: true, delayMs: 20 }))), RangeError);
 
   const decoded = irokMg68DecodeMacro([new Uint8Array([2, 0, 0x04, 0x80 | 20, 0x04, 0x00, 0xc8, 0x00, 0, 0])]);
   assert.equal(decoded.repeatCount, 2);
@@ -117,6 +139,42 @@ test("IROK MG68 polling rate, keyboard info, deadzone LE order, custom RGB, DKS,
     { hid: 0x04, press: true, delayMs: 20 },
     { hid: 0x04, press: false, delayMs: 200 },
   ]);
+});
+
+test("AttackSharkR82HEKeyboardHidClient gates MG68 methods on model and validates before writing", async () => {
+  const sent: Uint8Array[] = [];
+  const makeFake = (deviceId: number): any => ({
+    vendorId: 0x3151,
+    productId: 0x502d,
+    opened: false,
+    collections: [{ usagePage: 0xffff, usage: 0x0002, children: [] }],
+    open: async function () { this.opened = true; },
+    close: async function () { this.opened = false; },
+    sendFeatureReport: async (_id: number, data: Uint8Array) => { sent.push(data.slice()); },
+    receiveFeatureReport: async () => {
+      const last = sent[sent.length - 1] ?? new Uint8Array(64);
+      const r = new Uint8Array(64);
+      if (last[0] === 0x8f) r.set([0x8f, deviceId & 0xff, deviceId >> 8, 0, 0, 0, 0, 0x02, 0x03]);
+      else if (last[0] === 0x84) { r[0] = 0x84; r[1] = 2; r[7] = (0xff - 0x84 - 2) & 0xff; }
+      return new DataView(r.buffer);
+    },
+  });
+  const r82 = new AttackSharkR82HEKeyboardHidClient(makeFake(2844));
+  await assert.rejects(() => r82.writeMagnetColumnU16(0, Array(126).fill(100)), /only supported on the IROK MG68/);
+
+  sent.length = 0;
+  const mg68 = new AttackSharkR82HEKeyboardHidClient(makeFake(IROK_MG68_DEVICE_ID));
+  await assert.rejects(() => mg68.setDksKey(9, {
+    pressCount: -1,
+    actions: [[0, 0, 4, 0], [0, 0, 5, 0], [0, 0, 0, 0], [0, 0, 0, 0]],
+    flags: [[1, 0, 0, 1], [0, 1, 1, 0], [0, 0, 0, 0], [0, 0, 0, 0]],
+  }), RangeError);
+  assert.equal(sent.some((f) => f[0] === 0x0a), false);
+
+  sent.length = 0;
+  await mg68.writeKeymapSlot(9, [0, 0, 4, 0], 0, true);
+  const kmWrite = sent.find((f) => f[0] === 0x0a);
+  assert.equal(kmWrite?.[1], 2);
 });
 
 test("AttackSharkR82HEKeyboardHidClient identifies device id 2504 as IROK MG68", async () => {
