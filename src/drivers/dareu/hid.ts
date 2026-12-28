@@ -49,6 +49,12 @@ function profileIdFromSlot(slot: number): number {
   return slot + 1;
 }
 
+function assertMacroId(id: number): void {
+  if (!Number.isInteger(id) || id < 1 || id > 255) {
+    throw new RangeError(`Unsupported Dareu macro ID: ${id} (expected 1..255).`);
+  }
+}
+
 function decodeMacroName(bytes: Uint8Array): string {
   return new TextDecoder().decode(bytes).replace(/\0+$/, "").trim();
 }
@@ -701,6 +707,7 @@ export class DareuKeyboardHidClient {
   }
 
   async renameMacro(id: number, name: string): Promise<DareuMacroInfo[]> {
+    assertMacroId(id);
     await this.ensureDongleTarget();
     const cleanName = name.trim() || `Macro ${id}`;
     const encoded = new TextEncoder().encode(cleanName);
@@ -725,6 +732,7 @@ export class DareuKeyboardHidClient {
    * and reads back macro memory after writing to confirm byte-for-byte integrity.
    */
   async saveMacroData(id: number, events: readonly DareuMacroEvent[]): Promise<DareuMacroInfo[]> {
+    assertMacroId(id);
     await this.ensureDongleTarget();
     const encoded = encodeDareuMacroEvents(events);
     if (encoded.length > 0xffff) {
@@ -803,6 +811,7 @@ export class DareuKeyboardHidClient {
   }
 
   async deleteMacro(id: number): Promise<DareuMacroInfo[]> {
+    assertMacroId(id);
     await this.ensureDongleTarget();
     return this.withMacroLock(async () => {
       this.markMacrosStale();

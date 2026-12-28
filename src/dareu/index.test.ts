@@ -361,6 +361,17 @@ test("saveMacroData keeps a macro name when the stored name cannot be read", asy
   assert.deepEqual(macros.map((m) => [m.id, m.nameKnown, m.events]), [[5, false, events]]);
 });
 
+test("macro changes refuse IDs outside 1..255 before anything is sent", async () => {
+  const dev = makeMockDevice();
+  const client = new DareuKeyboardHidClient(dev);
+  for (const id of [0, -1, 1.5, 256, 257]) {
+    await assert.rejects(() => client.saveMacroData(id, []), RangeError);
+    await assert.rejects(() => client.renameMacro(id, "Name"), RangeError);
+    await assert.rejects(() => client.deleteMacro(id), RangeError);
+  }
+  assert.equal(dev.sent.length, 0);
+});
+
 test("createMacro refuses an already-used slot ID", async () => {
   const dev = makeMockDevice({ initialMacroIds: [1, 3] });
   const client = new DareuKeyboardHidClient(dev);
