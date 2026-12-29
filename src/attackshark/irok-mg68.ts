@@ -81,9 +81,6 @@ export const IROK_MG68_KEY_MODE = {
   tgl: 4,
   tglContinue: 5,
   kme: 7,
-  kmeNeutral: 8,
-  kmeAFirst: 9,
-  kmeBFirst: 10,
   rtFlag: 0x80,
 } as const;
 

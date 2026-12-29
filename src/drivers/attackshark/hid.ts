@@ -445,7 +445,7 @@ export class AttackSharkR82HEKeyboardHidClient {
     const all = [...changes];
     const opposing = (slot: number) => {
       const mode = (wanted[slot] ?? 0) & 0x0f;
-      return mode >= IROK_MG68_KEY_MODE.kme && mode <= IROK_MG68_KEY_MODE.kmeBFirst;
+      return mode >= IROK_MG68_KEY_MODE.kme && mode <= 10;
     };
     if (changes.some(([slot]) => opposing(slot))) {
       const partners = await this.readSettled(() => this.readMagU8Internal(IROK_MG68_MAG_SUBOP.kmePair));
@@ -740,7 +740,11 @@ export class AttackSharkR82HEKeyboardHidClient {
       await this.xfer(pressFrame, 25);
       await this.xfer(flagFrame, 25);
       await writeModes();
-      await this.confirmMagSlot(IROK_MG68_MAG_SUBOP.dynamicPressTravel, slot, [config.pressCount & 0xff, config.pressCount >>> 8], "the dynamic key travel");
+      await this.confirm("the dynamic key travel", async () => {
+        const page = Math.floor(slot / 32);
+        const values = irokMg68DecodeMagPageU16(await this.readMagFrame(irokMg68BuildMagReadPage(IROK_MG68_MAG_SUBOP.dynamicPressTravel, page)));
+        return values[slot % 32] === config.pressCount;
+      });
       await this.confirmMagSlot(IROK_MG68_MAG_SUBOP.dynamicKeyFlag, slot, flagBytes, "the dynamic key actions");
     });
   }
@@ -789,21 +793,15 @@ export class AttackSharkR82HEKeyboardHidClient {
   async setKmePair(
     slotA: number,
     slotB: number,
-    mode: "off" | "last" | "a-first" | "b-first" | "neutral",
+    mode: "off" | "last",
   ): Promise<void> {
     return this.serialized(async () => {
       if (slotA === slotB) throw new RangeError("Opposing keys must be two different keys.");
+      if (mode !== "off" && mode !== "last") throw new RangeError("IROK MG68 opposing keys only support 'off' or 'last'.");
       await this.requireMg68();
-      const code = mode === "off" ? IROK_MG68_KEY_MODE.normal
-        : mode === "neutral" ? IROK_MG68_KEY_MODE.kmeNeutral
-          : mode === "a-first" ? IROK_MG68_KEY_MODE.kmeAFirst
-            : mode === "b-first" ? IROK_MG68_KEY_MODE.kmeBFirst
-              : IROK_MG68_KEY_MODE.kme;
-      const partnerCode = mode === "a-first" ? IROK_MG68_KEY_MODE.kmeBFirst
-        : mode === "b-first" ? IROK_MG68_KEY_MODE.kmeAFirst
-          : code;
+      const code = mode === "off" ? IROK_MG68_KEY_MODE.normal : IROK_MG68_KEY_MODE.kme;
       const pairs = mode === "off" ? [] : [[slotA, slotB], [slotB, slotA]] as const;
-      const writeModes = await this.planKeyModes([[slotA, code], [slotB, partnerCode]]);
+      const writeModes = await this.planKeyModes([[slotA, code], [slotB, code]]);
       const pairFrames = pairs.map(([slot, partner]) => irokMg68BuildMagWriteSlotU8(IROK_MG68_MAG_SUBOP.kmePair, slot, [partner], false));
       for (const frame of pairFrames) await this.xfer(frame, 25);
       await writeModes();

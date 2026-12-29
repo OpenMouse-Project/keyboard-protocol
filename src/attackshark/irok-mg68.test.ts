@@ -275,8 +275,6 @@ const SPECIAL_KEYS: [string, (client: Mg68Client) => Promise<void>, [slot: numbe
     flags: [[1, 0, 0, 1], [0, 1, 1, 0], [0, 0, 0, 0], [0, 0, 0, 0]],
   }), [[45, 2]]],
   ["opposing", (c) => c.setKmePair(9, 21, "last"), [[9, 0x87], [21, 0x87]]],
-  ["opposing, first key wins", (c) => c.setKmePair(9, 21, "a-first"), [[9, 0x89], [21, 0x8a]]],
-  ["opposing, second key wins", (c) => c.setKmePair(9, 21, "b-first"), [[9, 0x8a], [21, 0x89]]],
   ["opposing off", (c) => c.setKmePair(33, 39, "off"), [[33, 0], [39, 0]]],
   ["cleared", (c) => c.clearAdvancedKey(33, 10), [[33, 0]]],
 ];
@@ -355,6 +353,7 @@ test("IROK MG68 macros end where they should and reject values the keyboard can'
   assert.throws(() => irokMg68BuildMacroWriteChunks(0, events(2), 1, 65535), RangeError);
   assert.throws(() => irokMg68BuildFnWriteSlot(1, [0, 0, 300, 0]), RangeError);
   await assert.rejects(() => client.setKmePair(9, 9, "last"), RangeError);
+  await assert.rejects(() => client.setKmePair(9, 21, "a-first" as any), RangeError);
 });
 
 test("IROK MG68 key changes survive one bad reply after the save", async () => {
