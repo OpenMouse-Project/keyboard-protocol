@@ -151,3 +151,24 @@ six speeds (0-5), which matches the values observed on this K85. OpenRGB's
 legacy effect table also matches the K85's `LightList`, and the custom-colour
 slot is effect `0x42` (66). The K85 key layout follows the vendor's
 `Common82_SG9000` definition: 82 keys plus a three-action knob.
+
+## IROK MG68 (RY5088, device id 2504)
+
+The IROK MG68 shares the Rongyuan RY5088 USB identity (`3151:502D`, usage
+`FFFF:0002`, 64-byte feature reports on report ID 0) and identifies itself via
+`GET_INFOR` (`0x8F`) with device ID `2504` (`0x09C8`) and firmware `0x0302`
+(`3.02`) on the reference unit. At `0x0302` the travel scale is 100 counts/mm
+(`0.01 mm` steps) from `0.01 mm` to `3.40 mm` across 126 slots (68 physical
+keys, with slot 65 as inoperable `Fn` and slot 69 confirmed as `'` / `0x34`).
+
+The command set matches the official `https://hid.irok.cc/` web configurator
+(`XIt` / `jIt` classes) and was verified live on hardware:
+
+- Polling rate (`0x83`/`0x03`): 8000, 4000, 2000, 1000, 500, 250, 125 Hz (codes 0–6).
+- Keyboard info (`0x89`/`0x09`): Touch Guard (`byte[3]`) and RT stabilization (`byte[4]`: 0/25/50/75/100).
+- Lighting (`0x87`/`0x07`, checksum at byte 8): 20 effects plus off, brightness 0–4, inverted speed 0–4, direction with 2↔3 swap, rainbow flag (`0x08`/`0x07`), RGB.
+- Per-key RGB (`0x0C`): effect 13, 126 × 3 RGB bytes in 56-byte chunks.
+- Base keymap (`0x8A`/`0x0A`) and Fn layer (`0x90`/`0x10`).
+- Magnetism (`0xE5`/`0x65`): press (0), release (1), RT press (2), RT release (3), DKS press (4), MT duration (5), dead zone (6, little-endian u16), key mode (7, bit 7 = RT, low nibble = DKS/MT/TGL/KME), DKS flags (8), KME pair (9), live travel (254), and live raw ADC (255). A 200 ms settle wait after `0x65` commit prevents stale zero reads from `0xE5`.
+- Macros (`0x8B`/`0x0B`): repeat count and extended delays > 127 ms are little-endian `u16` on hardware (live-confirmed on `3.02`).
+- Calibration (`0x1E`), sleep timers (`0x91`/`0x11`), power (`0x82`), and factory reset (`0x01`).
