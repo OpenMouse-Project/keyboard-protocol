@@ -96,10 +96,12 @@ export class BeeX80MaxHidClient {
   }
 
   async close(): Promise<void> {
-    this.identityVerified = false;
-    this.activeProfile = null;
-    this.lastMainLed = null;
-    if (this.device.opened) await this.device.close();
+    return this.serialized(async () => {
+      this.identityVerified = false;
+      this.activeProfile = null;
+      this.lastMainLed = null;
+      if (this.device.opened) await this.device.close();
+    });
   }
 
   private async getFeature(): Promise<Uint8Array> {
