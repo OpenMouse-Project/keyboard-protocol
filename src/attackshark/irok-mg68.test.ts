@@ -370,6 +370,37 @@ test("IROK MG68 key changes survive one bad reply after the save", async () => {
   }
 });
 
+test("IROK MG68 key changes go to the active profile even when its first reply is late", async () => {
+  let left = 0;
+  const { client, keymap } = simulatedMg68({ bad: (f) => f[0] === 0x84 && left-- > 0 });
+  await client.readStatus();
+  left = 1;
+  await client.writeKeymapSlot(9, [0, 0, 5, 0]);
+  assert.deepEqual([0, 1].map((profile) => keymap[profile * 2048 + 9 * 4 + 2]), [0, 5]);
+});
+
+test("IROK MG68 special keys confirm again after one empty reply", async () => {
+  for (const [name, change] of SPECIAL_KEYS) {
+    let committed = false;
+    let left = 1;
+    const { client } = simulatedMg68({
+      badReply: "zero",
+      ignore: (f) => { committed ||= f[0] === 0x65 && f[4] === 1; return false; },
+      bad: (f) => committed && f[0] === 0xe5 && f[1] !== IROK_MG68_MAG_SUBOP.keyMode && left-- > 0,
+    });
+    await assert.doesNotReject(() => change(client), name);
+
+    committed = false;
+    left = 1;
+    const modes = simulatedMg68({
+      badReply: "zero",
+      ignore: (f) => { committed ||= f[0] === 0x65 && f[4] === 1; return false; },
+      bad: (f) => committed && f[0] === 0xe5 && f[1] === IROK_MG68_MAG_SUBOP.keyMode && left-- > 0,
+    });
+    await assert.doesNotReject(() => change(modes.client), name);
+  }
+});
+
 test("IROK MG68 travel changes never write an echoed page to other keys", async () => {
   for (const badReads of [2, 99]) {
     let left = badReads;

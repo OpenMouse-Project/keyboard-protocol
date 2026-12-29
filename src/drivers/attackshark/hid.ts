@@ -379,7 +379,11 @@ export class AttackSharkR82HEKeyboardHidClient {
   }
 
   private async readActiveProfile(): Promise<number> {
-    return ry5088DecodeProfile(await this.xfer(ry5088BuildGetProfile()));
+    for (const waitMs of [15, 40, 100]) {
+      const profile = ry5088DecodeProfile(await this.xfer(ry5088BuildGetProfile(), waitMs));
+      if (profile !== 0) return profile;
+    }
+    return 0;
   }
 
   private async xfer(frame: Uint8Array<ArrayBuffer>, waitMs = 15): Promise<Uint8Array> {
@@ -402,9 +406,19 @@ export class AttackSharkR82HEKeyboardHidClient {
     return new Error(`The ${this.model?.name} did not confirm ${what}.`);
   }
 
-  private async confirmMagSlot(subop: number, slot: number, bytes: readonly number[], what: string): Promise<void> {
-    const stored = await this.readMagFrame(irokMg68BuildMagReadSlot(subop, slot));
-    if (bytes.some((byte, index) => stored[index] !== byte)) throw this.notConfirmed(what);
+  private async confirm(what: string, stored: () => Promise<boolean>): Promise<void> {
+    for (const waitMs of [0, 40, 100]) {
+      await this.settle(waitMs);
+      if (await stored()) return;
+    }
+    throw this.notConfirmed(what);
+  }
+
+  private confirmMagSlot(subop: number, slot: number, bytes: readonly number[], what: string): Promise<void> {
+    return this.confirm(what, async () => {
+      const stored = await this.readMagFrame(irokMg68BuildMagReadSlot(subop, slot));
+      return bytes.every((byte, index) => stored[index] === byte);
+    });
   }
 
   private async readKeymapEntry(slot: number, layer: number, profile: number, waitMs = 15): Promise<IrokMg68KeyEntry> {
@@ -451,8 +465,10 @@ export class AttackSharkR82HEKeyboardHidClient {
     });
     return async () => {
       for (const [index, frame] of frames.entries()) await this.xfer(frame, index === frames.length - 1 ? 200 : 25);
-      const stored = await this.readMagU8Internal(IROK_MG68_MAG_SUBOP.keyMode);
-      if (stored.some((value, slot) => value !== wanted[slot])) throw this.notConfirmed("the key modes");
+      await this.confirm("the key modes", async () => {
+        const stored = await this.readMagU8Internal(IROK_MG68_MAG_SUBOP.keyMode);
+        return stored.every((value, slot) => value === wanted[slot]);
+      });
     };
   }
 
