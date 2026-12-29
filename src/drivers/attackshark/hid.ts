@@ -83,6 +83,11 @@ import {
 } from "../../attackshark/index.ts";
 
 type Ry5088Settings = NonNullable<KeyboardStatus["attackshark"]>;
+type Mg68Entry = readonly [number, number, number, number];
+
+function sameEntry(stored: AttackSharkKeymapEntry | undefined, [kind, modifier, usage, extra]: Mg68Entry): boolean {
+  return stored?.kind === kind && stored.modifier === modifier && stored.usage === usage && stored.extra === extra;
+}
 
 interface Ry5088Model {
   id: Ry5088Settings["model"] | "mg68";
@@ -297,10 +302,14 @@ export class AttackSharkR82HEKeyboardHidClient {
     });
   }
 
-  private async readSettledColumn(subop: number): Promise<number[]> {
-    const first = await this.readMagneticTravel(subop);
+  private readSettledColumn(subop: number): Promise<number[]> {
+    return this.readSettled(() => this.readMagneticTravel(subop));
+  }
+
+  private async readSettled(read: () => Promise<number[]>): Promise<number[]> {
+    const first = await read();
     await this.readStatusInternal();
-    const second = await this.readMagneticTravel(subop);
+    const second = await read();
     await this.readStatusInternal();
     if (second.some((value, index) => value !== first[index])) {
       throw new Error(`The ${this.model?.name} gave different values on two reads, so nothing was changed. Try again.`);
@@ -373,6 +382,51 @@ export class AttackSharkR82HEKeyboardHidClient {
     if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
     const view = await this.device.receiveFeatureReport(RY5088_FEATURE_REPORT_ID);
     return new Uint8Array(view.buffer, view.byteOffset, view.byteLength).slice();
+  }
+
+  private async readMagFrame(request: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
+    for (const waitMs of [15, 40, 100]) {
+      const reply = await this.xfer(request, waitMs);
+      if (reply.subarray(0, 4).some((byte, index) => byte !== request[index])) return reply;
+    }
+    throw new Error(`The ${this.model?.name} did not answer with its magnetic values. Try again.`);
+  }
+
+  private notConfirmed(what: string): Error {
+    return new Error(`The ${this.model?.name} did not confirm ${what}.`);
+  }
+
+  private async confirmMagSlot(subop: number, slot: number, bytes: readonly number[], what: string): Promise<void> {
+    const stored = await this.readMagFrame(irokMg68BuildMagReadSlot(subop, slot));
+    if (bytes.some((byte, index) => stored[index] !== byte)) throw this.notConfirmed(what);
+  }
+
+  private async readKeymapEntry(slot: number, layer: number, profile: number): Promise<AttackSharkKeymapEntry> {
+    const page = Math.floor(slot / RY5088_KEYMAP_ENTRIES_PER_PAGE);
+    return ry5088DecodeKeymapReadPage(await this.xfer(ry5088BuildKeymapReadPage(profile, page, layer)))[slot % RY5088_KEYMAP_ENTRIES_PER_PAGE]!;
+  }
+
+  private async writeKeymapLayers(slot: number, entries: readonly Mg68Entry[], frames: readonly Uint8Array<ArrayBuffer>[], profile: number): Promise<void> {
+    for (const [layer, frame] of frames.entries()) await this.xfer(frame, layer === frames.length - 1 ? 150 : 20);
+    for (const [layer, entry] of entries.entries()) {
+      if (!sameEntry(await this.readKeymapEntry(slot, layer, profile), entry)) throw this.notConfirmed("the key assignment");
+    }
+  }
+
+  private async planKeyModes(changes: readonly (readonly [slot: number, mode: number])[]): Promise<() => Promise<void>> {
+    const wanted = await this.readSettled(() => this.readMagU8Internal(IROK_MG68_MAG_SUBOP.keyMode));
+    await this.requireMg68();
+    const frames = changes.map(([slot, mode], index) => {
+      const value = ((wanted[slot] ?? 0) & IROK_MG68_KEY_MODE.rtFlag) | mode;
+      const frame = irokMg68BuildMagWriteSlotU8(IROK_MG68_MAG_SUBOP.keyMode, slot, [value], index === changes.length - 1);
+      wanted[slot] = value;
+      return frame;
+    });
+    return async () => {
+      for (const [index, frame] of frames.entries()) await this.xfer(frame, index === frames.length - 1 ? 200 : 25);
+      const stored = await this.readMagU8Internal(IROK_MG68_MAG_SUBOP.keyMode);
+      if (stored.some((value, slot) => value !== wanted[slot])) throw this.notConfirmed("the key modes");
+    };
   }
 
   async readPollingRate(): Promise<number | null> {
@@ -474,8 +528,12 @@ export class AttackSharkR82HEKeyboardHidClient {
     return this.serialized(async () => {
       await this.requireMg68();
       const current = irokMg68DecodeSleep(await this.xfer(irokMg68BuildGetSleep()));
-      await this.xfer(irokMg68BuildSetSleep(current.raw, patch));
-      return irokMg68DecodeSleep(await this.xfer(irokMg68BuildGetSleep()));
+      await this.xfer(irokMg68BuildSetSleep(current.raw, patch), 100);
+      const confirmed = irokMg68DecodeSleep(await this.xfer(irokMg68BuildGetSleep()));
+      if ((patch.bluetooth ?? confirmed.bluetooth) !== confirmed.bluetooth || (patch.wireless24 ?? confirmed.wireless24) !== confirmed.wireless24) {
+        throw this.notConfirmed("the sleep timer");
+      }
+      return confirmed;
     });
   }
 
@@ -498,6 +556,7 @@ export class AttackSharkR82HEKeyboardHidClient {
       for (let page = 0; page < RY5088_KEYMAP_PAGE_COUNT; page += 1) {
         entries.push(...ry5088DecodeKeymapReadPage(await this.xfer(irokMg68BuildFnReadPage(page))));
       }
+      if (!sameEntry(entries[slot], entry)) throw this.notConfirmed("the Fn key assignment");
       return entries.slice(0, IROK_MG68_SLOT_COUNT);
     });
   }
@@ -516,20 +575,16 @@ export class AttackSharkR82HEKeyboardHidClient {
       const profile = await this.readActiveProfile();
       const frame = irokMg68BuildKeymapWriteSlot(slot, entry, layer, commit, profile);
       await this.xfer(frame, commit ? 150 : 20);
-      if (layer === 0) {
-        const page = Math.floor(slot / RY5088_KEYMAP_ENTRIES_PER_PAGE);
-        const offset = slot % RY5088_KEYMAP_ENTRIES_PER_PAGE;
-        const decoded = ry5088DecodeKeymapReadPage(await this.xfer(ry5088BuildKeymapReadPage(profile, page, 0)));
-        return decoded[offset]!;
-      }
-      return irokMg68DecodeKeymapSlot(await this.xfer(irokMg68BuildKeymapReadSlot(slot, layer, profile)));
+      const stored = await this.readKeymapEntry(slot, layer, profile);
+      if (commit && !sameEntry(stored, entry)) throw this.notConfirmed("the key assignment");
+      return stored;
     });
   }
 
   private async readMagU16Internal(subop: number): Promise<number[]> {
     const out: number[] = [];
     for (let page = 0; page < IROK_MG68_MAG_READ_PAGES_U16; page += 1) {
-      out.push(...irokMg68DecodeMagPageU16(await this.xfer(irokMg68BuildMagReadPage(subop, page))));
+      out.push(...irokMg68DecodeMagPageU16(await this.readMagFrame(irokMg68BuildMagReadPage(subop, page))));
     }
     return out.slice(0, IROK_MG68_SLOT_COUNT);
   }
@@ -537,7 +592,7 @@ export class AttackSharkR82HEKeyboardHidClient {
   private async readMagU8Internal(subop: number): Promise<number[]> {
     const out: number[] = [];
     for (let page = 0; page < IROK_MG68_MAG_READ_PAGES_U8; page += 1) {
-      out.push(...irokMg68DecodeMagPageU8(await this.xfer(irokMg68BuildMagReadPage(subop, page))));
+      out.push(...irokMg68DecodeMagPageU8(await this.readMagFrame(irokMg68BuildMagReadPage(subop, page))));
     }
     return out.slice(0, IROK_MG68_SLOT_COUNT);
   }
@@ -545,21 +600,22 @@ export class AttackSharkR82HEKeyboardHidClient {
   async readMagnetU16(subop: number): Promise<number[]> {
     return this.serialized(async () => {
       await this.requireMg68();
-      return this.readMagU16Internal(subop);
+      const read = () => this.readMagU16Internal(subop);
+      return subop === IROK_MG68_MAG_SUBOP.liveTravel || subop === IROK_MG68_MAG_SUBOP.liveRawValue ? read() : this.readSettled(read);
     });
   }
 
   async readMagnetU8(subop: number): Promise<number[]> {
     return this.serialized(async () => {
       await this.requireMg68();
-      return this.readMagU8Internal(subop);
+      return this.readSettled(() => this.readMagU8Internal(subop));
     });
   }
 
   async readMagnetSlot(subop: number, slot: number): Promise<Uint8Array> {
     return this.serialized(async () => {
       await this.requireMg68();
-      return this.xfer(irokMg68BuildMagReadSlot(subop, slot));
+      return this.readMagFrame(irokMg68BuildMagReadSlot(subop, slot));
     });
   }
 
@@ -579,6 +635,7 @@ export class AttackSharkR82HEKeyboardHidClient {
       await this.requireMg68();
       const frame = irokMg68BuildMagWriteSlotU8(subop, slot, bytes, commit);
       await this.xfer(frame, commit ? 200 : 20);
+      if (commit) await this.confirmMagSlot(subop, slot, bytes, "the magnetic value");
       return this.readMagU8Internal(subop);
     });
   }
@@ -590,7 +647,9 @@ export class AttackSharkR82HEKeyboardHidClient {
       for (let i = 0; i < pages.length; i += 1) {
         await this.xfer(pages[i]!, i === pages.length - 1 && commit ? 200 : 20);
       }
-      return this.readMagU16Internal(subop);
+      const stored = await this.readMagU16Internal(subop);
+      if (commit && stored.some((value, slot) => value !== values[slot])) throw this.notConfirmed("the magnetic values");
+      return stored;
     });
   }
 
@@ -601,7 +660,9 @@ export class AttackSharkR82HEKeyboardHidClient {
       for (let i = 0; i < pages.length; i += 1) {
         await this.xfer(pages[i]!, i === pages.length - 1 && commit ? 200 : 20);
       }
-      return this.readMagU8Internal(subop);
+      const stored = await this.readMagU8Internal(subop);
+      if (commit && stored.some((value, slot) => value !== values[slot])) throw this.notConfirmed("the magnetic values");
+      return stored;
     });
   }
 
@@ -628,30 +689,25 @@ export class AttackSharkR82HEKeyboardHidClient {
     return this.serialized(async () => {
       await this.requireMg68();
       const profile = await this.readActiveProfile();
-      const modes = await this.readMagU8Internal(IROK_MG68_MAG_SUBOP.keyMode);
-      const rtBit = (modes[slot] ?? 0) & IROK_MG68_KEY_MODE.rtFlag;
-      modes[slot] = rtBit | IROK_MG68_KEY_MODE.dks;
+      const writeModes = await this.planKeyModes([[slot, IROK_MG68_KEY_MODE.dks]]);
       const keymapFrames = [0, 1, 2, 3].map((layer) =>
         irokMg68BuildKeymapWriteSlot(slot, config.actions[layer]!, layer, layer === 3, profile));
       const pressFrame = irokMg68BuildMagWriteSlotU16(IROK_MG68_MAG_SUBOP.dynamicPressTravel, slot, config.pressCount, false);
       const flagBytes = config.flags.map((row) => irokMg68EncodeDksFlag(row));
       const flagFrame = irokMg68BuildMagWriteSlotU8(IROK_MG68_MAG_SUBOP.dynamicKeyFlag, slot, flagBytes, false);
-      const modePages = irokMg68BuildMagWritePagesU8(IROK_MG68_MAG_SUBOP.keyMode, modes, true);
-      for (let layer = 0; layer < 4; layer += 1) {
-        await this.xfer(keymapFrames[layer]!, layer === 3 ? 150 : 20);
-      }
+      await this.writeKeymapLayers(slot, config.actions, keymapFrames, profile);
       await this.xfer(pressFrame, 25);
       await this.xfer(flagFrame, 25);
-      for (let i = 0; i < modePages.length; i += 1) {
-        await this.xfer(modePages[i]!, i === modePages.length - 1 ? 200 : 25);
-      }
+      await writeModes();
+      await this.confirmMagSlot(IROK_MG68_MAG_SUBOP.dynamicPressTravel, slot, [config.pressCount & 0xff, config.pressCount >>> 8], "the dynamic key travel");
+      await this.confirmMagSlot(IROK_MG68_MAG_SUBOP.dynamicKeyFlag, slot, flagBytes, "the dynamic key actions");
     });
   }
 
   async readDksFlags(slot: number): Promise<IrokMg68DksAction[][]> {
     return this.serialized(async () => {
       await this.requireMg68();
-      const raw = await this.xfer(irokMg68BuildMagReadSlot(IROK_MG68_MAG_SUBOP.dynamicKeyFlag, slot));
+      const raw = await this.readMagFrame(irokMg68BuildMagReadSlot(IROK_MG68_MAG_SUBOP.dynamicKeyFlag, slot));
       return [0, 1, 2, 3].map((i) => irokMg68DecodeDksFlag(raw[i] ?? 0));
     });
   }
@@ -667,19 +723,14 @@ export class AttackSharkR82HEKeyboardHidClient {
     return this.serialized(async () => {
       await this.requireMg68();
       const profile = await this.readActiveProfile();
-      const modes = await this.readMagU8Internal(IROK_MG68_MAG_SUBOP.keyMode);
-      const rtBit = (modes[slot] ?? 0) & IROK_MG68_KEY_MODE.rtFlag;
-      modes[slot] = rtBit | IROK_MG68_KEY_MODE.mt;
+      const writeModes = await this.planKeyModes([[slot, IROK_MG68_KEY_MODE.mt]]);
       const tapFrame = irokMg68BuildKeymapWriteSlot(slot, config.tap, 0, false, profile);
       const holdFrame = irokMg68BuildKeymapWriteSlot(slot, config.hold, 1, true, profile);
       const durFrame = irokMg68BuildMagWriteSlotU8(IROK_MG68_MAG_SUBOP.mtLongPressTime, slot, [config.durationSteps], false);
-      const modePages = irokMg68BuildMagWritePagesU8(IROK_MG68_MAG_SUBOP.keyMode, modes, true);
-      await this.xfer(tapFrame, 20);
-      await this.xfer(holdFrame, 150);
+      await this.writeKeymapLayers(slot, [config.tap, config.hold], [tapFrame, holdFrame], profile);
       await this.xfer(durFrame, 25);
-      for (let i = 0; i < modePages.length; i += 1) {
-        await this.xfer(modePages[i]!, i === modePages.length - 1 ? 200 : 25);
-      }
+      await writeModes();
+      await this.confirmMagSlot(IROK_MG68_MAG_SUBOP.mtLongPressTime, slot, [config.durationSteps], "the hold time");
     });
   }
 
@@ -687,15 +738,10 @@ export class AttackSharkR82HEKeyboardHidClient {
     return this.serialized(async () => {
       await this.requireMg68();
       const profile = await this.readActiveProfile();
-      const modes = await this.readMagU8Internal(IROK_MG68_MAG_SUBOP.keyMode);
-      const rtBit = (modes[slot] ?? 0) & IROK_MG68_KEY_MODE.rtFlag;
-      modes[slot] = rtBit | (continuous ? IROK_MG68_KEY_MODE.tglContinue : IROK_MG68_KEY_MODE.tgl);
+      const writeModes = await this.planKeyModes([[slot, continuous ? IROK_MG68_KEY_MODE.tglContinue : IROK_MG68_KEY_MODE.tgl]]);
       const keyFrame = irokMg68BuildKeymapWriteSlot(slot, action, 0, true, profile);
-      const modePages = irokMg68BuildMagWritePagesU8(IROK_MG68_MAG_SUBOP.keyMode, modes, true);
-      await this.xfer(keyFrame, 150);
-      for (let i = 0; i < modePages.length; i += 1) {
-        await this.xfer(modePages[i]!, i === modePages.length - 1 ? 200 : 25);
-      }
+      await this.writeKeymapLayers(slot, [action], [keyFrame], profile);
+      await writeModes();
     });
   }
 
@@ -705,29 +751,19 @@ export class AttackSharkR82HEKeyboardHidClient {
     mode: "off" | "last" | "a-first" | "b-first" | "neutral",
   ): Promise<void> {
     return this.serialized(async () => {
+      if (slotA === slotB) throw new RangeError("Opposing keys must be two different keys.");
       await this.requireMg68();
-      const modes = await this.readMagU8Internal(IROK_MG68_MAG_SUBOP.keyMode);
-      const pairFrames: Uint8Array<ArrayBuffer>[] = [];
-      if (mode === "off") {
-        modes[slotA] = (modes[slotA] ?? 0) & IROK_MG68_KEY_MODE.rtFlag;
-        modes[slotB] = (modes[slotB] ?? 0) & IROK_MG68_KEY_MODE.rtFlag;
-      } else {
-        const code = mode === "neutral" ? IROK_MG68_KEY_MODE.kmeNeutral
+      const code = mode === "off" ? IROK_MG68_KEY_MODE.normal
+        : mode === "neutral" ? IROK_MG68_KEY_MODE.kmeNeutral
           : mode === "a-first" ? IROK_MG68_KEY_MODE.kmeAFirst
             : mode === "b-first" ? IROK_MG68_KEY_MODE.kmeBFirst
               : IROK_MG68_KEY_MODE.kme;
-        pairFrames.push(
-          irokMg68BuildMagWriteSlotU8(IROK_MG68_MAG_SUBOP.kmePair, slotA, [slotB], false),
-          irokMg68BuildMagWriteSlotU8(IROK_MG68_MAG_SUBOP.kmePair, slotB, [slotA], false),
-        );
-        modes[slotA] = ((modes[slotA] ?? 0) & IROK_MG68_KEY_MODE.rtFlag) | code;
-        modes[slotB] = ((modes[slotB] ?? 0) & IROK_MG68_KEY_MODE.rtFlag) | code;
-      }
-      const modePages = irokMg68BuildMagWritePagesU8(IROK_MG68_MAG_SUBOP.keyMode, modes, true);
+      const pairs = mode === "off" ? [] : [[slotA, slotB], [slotB, slotA]] as const;
+      const writeModes = await this.planKeyModes([[slotA, code], [slotB, code]]);
+      const pairFrames = pairs.map(([slot, partner]) => irokMg68BuildMagWriteSlotU8(IROK_MG68_MAG_SUBOP.kmePair, slot, [partner], false));
       for (const frame of pairFrames) await this.xfer(frame, 25);
-      for (let i = 0; i < modePages.length; i += 1) {
-        await this.xfer(modePages[i]!, i === modePages.length - 1 ? 200 : 25);
-      }
+      await writeModes();
+      for (const [slot, partner] of pairs) await this.confirmMagSlot(IROK_MG68_MAG_SUBOP.kmePair, slot, [partner], "the opposing keys");
     });
   }
 
@@ -735,14 +771,11 @@ export class AttackSharkR82HEKeyboardHidClient {
     return this.serialized(async () => {
       await this.requireMg68();
       const profile = await this.readActiveProfile();
-      const modes = await this.readMagU8Internal(IROK_MG68_MAG_SUBOP.keyMode);
-      modes[slot] = (modes[slot] ?? 0) & IROK_MG68_KEY_MODE.rtFlag;
-      const keyFrame = irokMg68BuildKeymapWriteSlot(slot, [0, 0, defaultHid, 0], 0, true, profile);
-      const modePages = irokMg68BuildMagWritePagesU8(IROK_MG68_MAG_SUBOP.keyMode, modes, true);
-      await this.xfer(keyFrame, 150);
-      for (let i = 0; i < modePages.length; i += 1) {
-        await this.xfer(modePages[i]!, i === modePages.length - 1 ? 200 : 25);
-      }
+      const writeModes = await this.planKeyModes([[slot, IROK_MG68_KEY_MODE.normal]]);
+      const entry: Mg68Entry = [0, 0, defaultHid, 0];
+      const keyFrame = irokMg68BuildKeymapWriteSlot(slot, entry, 0, true, profile);
+      await this.writeKeymapLayers(slot, [entry], [keyFrame], profile);
+      await writeModes();
     });
   }
 
@@ -768,7 +801,13 @@ export class AttackSharkR82HEKeyboardHidClient {
       for (let page = 0; page < 4; page += 1) {
         pages.push(await this.xfer(irokMg68BuildMacroReadPage(slot, page)));
       }
-      return irokMg68DecodeMacro(pages);
+      const stored = irokMg68DecodeMacro(pages);
+      const sameSteps = stored.steps.length === steps.length && stored.steps.every(({ hid, press, delayMs }, index) => {
+        const step = steps[index]!;
+        return hid === step.hid && press === step.press && delayMs === step.delayMs;
+      });
+      if (!sameSteps || stored.repeatCount !== (repeatMode === 1 ? repeatCount : 1)) throw this.notConfirmed("the macro");
+      return stored;
     });
   }
 
@@ -789,7 +828,7 @@ export class AttackSharkR82HEKeyboardHidClient {
   async factoryReset(): Promise<void> {
     return this.serialized(async () => {
       await this.requireMg68();
-      await this.xfer(irokMg68BuildFactoryReset(), 200);
+      await this.xfer(irokMg68BuildFactoryReset(), 2000);
     });
   }
 }

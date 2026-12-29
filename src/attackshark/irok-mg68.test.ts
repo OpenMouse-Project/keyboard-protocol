@@ -6,6 +6,7 @@ import {
   IROK_MG68_LIGHT_EFFECTS,
   IROK_MG68_MAG_SUBOP,
   irokMg68BuildCustomColorChunks,
+  irokMg68BuildFnWriteSlot,
   irokMg68BuildMacroWriteChunks,
   irokMg68BuildMagWritePagesU16,
   irokMg68BuildSetKeyboardInfo,
@@ -172,7 +173,7 @@ test("AttackSharkR82HEKeyboardHidClient gates MG68 methods on model and validate
   assert.equal(sent.some((f) => f[0] === 0x0a), false);
 
   sent.length = 0;
-  await mg68.writeKeymapSlot(9, [0, 0, 4, 0], 0, true);
+  await assert.rejects(() => mg68.writeKeymapSlot(9, [0, 0, 4, 0], 0, true), /did not confirm the key assignment/);
   const kmWrite = sent.find((f) => f[0] === 0x0a);
   assert.equal(kmWrite?.[1], 2);
 });
@@ -201,4 +202,123 @@ test("AttackSharkR82HEKeyboardHidClient identifies device id 2504 as IROK MG68",
   assert.equal(status.firmwareVersion, "3.02");
   assert.equal(status.attackshark, null);
   assert.deepEqual(status.irok, { model: "mg68", deviceId: 2504, countsPerMm: 100, minCount: 1, maxCount: 340 });
+});
+
+function simulatedMg68({ badModeReads = 0, badReply = "echo", ignore = [] as number[] }: { badModeReads?: number; badReply?: "echo" | "zero"; ignore?: number[] } = {}) {
+  const columns = new Map<number, Uint8Array>();
+  const column = (subop: number) => columns.get(subop) ?? columns.set(subop, new Uint8Array(512)).get(subop)!;
+  const width = (subop: number) => (subop === 8 ? 4 : [5, 7, 9].includes(subop) ? 1 : 2);
+  const keymap = new Uint8Array(4 * 4 * 512);
+  const macro = new Uint8Array(256).fill(0xff);
+  const sent: Uint8Array[] = [];
+  let reply = new Uint8Array(64);
+  let badLeft = badModeReads;
+  const answer = (bytes: ArrayLike<number>) => { reply = new Uint8Array(64); reply.set(Array.from(bytes).slice(0, 64)); };
+  const device: any = {
+    vendorId: 0x3151, productId: 0x502d, opened: false,
+    collections: [{ usagePage: 0xffff, usage: 0x0002, children: [] }],
+    open: async () => { device.opened = true; },
+    close: async () => { device.opened = false; },
+    receiveFeatureReport: async () => new DataView(reply.slice().buffer),
+    sendFeatureReport: async (_id: number, data: Uint8Array) => {
+      const f = Uint8Array.from(data);
+      sent.push(f);
+      answer(f);
+      if (f[0] === 0x8f) return answer([0x8f, IROK_MG68_DEVICE_ID & 0xff, IROK_MG68_DEVICE_ID >> 8, 0, 0, 0, 0, 0x02, 0x03]);
+      if (f[0] === 0x84) return answer([0x84, 1, 0, 0, 0, 0, 0, (0xff - 0x85) & 0xff]);
+      if (f[0] === 0x8a) return answer(keymap.subarray(f[1]! * 2048 + f[4]! * 512 + f[3]! * 64));
+      if (f[0] === 0x8b) return answer(macro.subarray(f[2]! * 64));
+      if (f[0] === 0xe5) {
+        if (f[1] === 7 && badLeft > 0) {
+          badLeft -= 1;
+          return badReply === "echo" ? undefined : answer([]);
+        }
+        return answer(column(f[1]!).subarray(f[2] === 1 ? f[3]! * 64 : f[3]! * width(f[1]!)));
+      }
+      if (ignore.includes(f[0]!)) return;
+      if (f[0] === 0x0a) keymap.set(f.subarray(8, 12), f[1]! * 2048 + f[6]! * 512 + f[2]! * 4);
+      if (f[0] === 0x0b) macro.set(f.subarray(8, 8 + Math.min(56, 256 - f[2]! * 56)), f[2]! * 56);
+      if (f[0] === 0x65) column(f[1]!).set(f[2] === 1 ? f.subarray(8, 64) : f.subarray(8, 8 + width(f[1]!)), f[2] === 1 ? f[3]! * 56 : f[3]! * width(f[1]!));
+    },
+  };
+  const modes = column(IROK_MG68_MAG_SUBOP.keyMode);
+  [[9, 0x80], [14, 0x80], [15, 0x80], [21, 0x80], [33, 2], [39, 3]].forEach(([slot, mode]) => { modes[slot!] = mode!; });
+  return { client: new AttackSharkR82HEKeyboardHidClient(device), sent, modes, column, keymap };
+}
+
+type Mg68Client = AttackSharkR82HEKeyboardHidClient;
+const SPECIAL_KEYS: [string, (client: Mg68Client) => Promise<void>, [slot: number, mode: number][]][] = [
+  ["toggle", (c) => c.setTglKey(9, [0, 0, 4, 0]), [[9, 0x84]]],
+  ["mod tap", (c) => c.setMtKey(45, { tap: [0, 0, 13, 0], hold: [0, 0, 0xe0, 0], durationSteps: 20 }), [[45, 3]]],
+  ["dynamic", (c) => c.setDksKey(45, {
+    pressCount: 300,
+    actions: [[0, 0, 4, 0], [0, 0, 5, 0], [0, 0, 0, 0], [0, 0, 0, 0]],
+    flags: [[1, 0, 0, 1], [0, 1, 1, 0], [0, 0, 0, 0], [0, 0, 0, 0]],
+  }), [[45, 2]]],
+  ["opposing", (c) => c.setKmePair(9, 21, "last"), [[9, 0x87], [21, 0x87]]],
+  ["opposing off", (c) => c.setKmePair(33, 39, "off"), [[33, 0], [39, 0]]],
+  ["cleared", (c) => c.clearAdvancedKey(33, 10), [[33, 0]]],
+];
+
+test("IROK MG68 special keys change only their own key modes", async () => {
+  for (const [name, change, expected] of SPECIAL_KEYS) {
+    const { client, sent, modes } = simulatedMg68();
+    const wanted = modes.slice();
+    for (const [slot, mode] of expected) wanted[slot] = mode;
+    await change(client);
+    assert.deepEqual(modes, wanted, name);
+    assert.equal(sent.some((f) => f[0] === 0x65 && f[1] === 7 && f[2] === 1), false, name);
+  }
+});
+
+test("IROK MG68 special keys survive a bad key mode reply", async () => {
+  for (const [name, change] of SPECIAL_KEYS) {
+    const echoed = simulatedMg68({ badModeReads: 2 });
+    await change(echoed.client);
+    assert.equal(echoed.modes[14], 0x80, name);
+
+    for (const [badReply, badModeReads, message] of [["echo", 99, /did not answer with its magnetic values/], ["zero", 2, /different values on two reads/]] as const) {
+      const { client, sent, modes } = simulatedMg68({ badReply, badModeReads });
+      const before = modes.slice();
+      await assert.rejects(() => change(client), message, name);
+      assert.deepEqual(modes, before, name);
+      assert.equal(sent.some((f) => f[0] === 0x65 || f[0] === 0x0a), false, name);
+    }
+  }
+});
+
+test("IROK MG68 reports changes the keyboard ignored", async () => {
+  const magnetic = simulatedMg68({ ignore: [0x65] }).client;
+  for (const [name, change] of SPECIAL_KEYS) await assert.rejects(() => change(magnetic), /did not confirm/, name);
+  await assert.rejects(() => magnetic.writeMagnetSlotU8(IROK_MG68_MAG_SUBOP.mtLongPressTime, 9, [20]), /did not confirm/);
+  await assert.rejects(() => magnetic.writeMagnetColumnU8(IROK_MG68_MAG_SUBOP.mtLongPressTime, Array(126).fill(20)), /did not confirm/);
+  await assert.rejects(() => magnetic.writeMagnetColumnU16(IROK_MG68_MAG_SUBOP.deadzone, Array(126).fill(30)), /did not confirm/);
+
+  const keys = simulatedMg68({ ignore: [0x0a, 0x0b, 0x10, 0x11] }).client;
+  await assert.rejects(() => keys.writeKeymapSlot(9, [0, 0, 5, 0]), /did not confirm the key assignment/);
+  await assert.rejects(() => keys.setMtKey(9, { tap: [0, 0, 4, 0], hold: [0, 0, 5, 0], durationSteps: 20 }), /did not confirm the key assignment/);
+  await assert.rejects(() => keys.writeMacro(0, [{ hid: 4, press: true, delayMs: 20 }]), /did not confirm the macro/);
+});
+
+test("IROK MG68 writes and reads back its magnetic columns and keys", async () => {
+  const { client, column, keymap } = simulatedMg68();
+  const values = Array.from({ length: 126 }, (_, slot) => slot * 3);
+  assert.deepEqual(await client.writeMagnetColumnU16(IROK_MG68_MAG_SUBOP.deadzone, values), values);
+  assert.deepEqual(await client.readDeadzone(), values);
+  assert.equal(column(IROK_MG68_MAG_SUBOP.deadzone)[125 * 2], 375 & 0xff);
+  assert.equal((await client.writeMagnetSlotU8(IROK_MG68_MAG_SUBOP.mtLongPressTime, 9, [20]))[9], 20);
+  for (const layer of [0, 1]) {
+    assert.equal((await client.writeKeymapSlot(9, [0, 0, 5 + layer, 0], layer)).usage, 5 + layer);
+    assert.equal(keymap[2048 + layer * 512 + 9 * 4 + 2], 5 + layer);
+  }
+});
+
+test("IROK MG68 macros end where they should and reject values the keyboard can't store", async () => {
+  const { client } = simulatedMg68();
+  const events = (count: number) => Array.from({ length: count }, (_, i) => ({ hid: 4 + (i >> 1), press: i % 2 === 0, delayMs: 20 }));
+  for (const count of [127, 27, 60, 55, 0]) assert.deepEqual((await client.writeMacro(0, events(count))).steps, events(count));
+  assert.equal((await client.writeMacro(0, events(2), 1, 65534)).repeatCount, 65534);
+  assert.throws(() => irokMg68BuildMacroWriteChunks(0, events(2), 1, 65535), RangeError);
+  assert.throws(() => irokMg68BuildFnWriteSlot(1, [0, 0, 300, 0]), RangeError);
+  await assert.rejects(() => client.setKmePair(9, 9, "last"), RangeError);
 });

@@ -571,6 +571,7 @@ export function irokMg68BuildFnWriteSlot(
   entry: readonly [number, number, number, number],
 ): Uint8Array<ArrayBuffer> {
   assertSlot(slot);
+  for (const b of entry) assertByte(b, "Fn entry byte");
   const frame = new Uint8Array(IROK_MG68_REPORT_SIZE);
   frame[0] = IROK_MG68_COMMAND.setFnKey;
   frame[3] = slot;
@@ -760,8 +761,8 @@ export function irokMg68BuildMacroWriteChunks(
   if (!Number.isInteger(repeatMode) || repeatMode < 0 || repeatMode > 2) {
     throw new RangeError("IROK MG68 macro repeat mode must be 0, 1, or 2.");
   }
-  if (!Number.isInteger(repeatCount) || repeatCount < 1 || repeatCount > 0xffff) {
-    throw new RangeError("IROK MG68 macro repeat count must be 1-65535.");
+  if (!Number.isInteger(repeatCount) || repeatCount < 1 || repeatCount >= 0xffff) {
+    throw new RangeError("IROK MG68 macro repeat count must be 1-65534.");
   }
   const payload: number[] = [];
   for (const step of steps) {
@@ -784,7 +785,7 @@ export function irokMg68BuildMacroWriteChunks(
     throw new RangeError(`IROK MG68 macro exceeds the ${IROK_MG68_MACRO_MAX_BYTES}-byte storage limit.`);
   }
   const count = repeatMode === 1 ? repeatCount : 1;
-  const stream = new Uint8Array(2 + payload.length);
+  const stream = new Uint8Array(Math.min(2 + payload.length + 2, IROK_MG68_MACRO_MAX_BYTES));
   stream[0] = count & 0xff;
   stream[1] = (count >>> 8) & 0xff;
   stream.set(payload, 2);
