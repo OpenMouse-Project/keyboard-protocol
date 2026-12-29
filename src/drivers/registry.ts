@@ -18,6 +18,7 @@ import { AulaHfdKeyboardHidClient } from "./aula/hid.ts";
 import { HoltekKeyboardHidClient } from "./holtek/hid.ts";
 import { AjazzAk820ProHidClient } from "./ajazz/hid.ts";
 import { DareuKeyboardHidClient } from "./dareu/hid.ts";
+import { BeeX80MaxHidClient } from "./bee/hid.ts";
 
 import { RedragonM484HidClient } from "./redragon/hid.ts";
 
@@ -43,6 +44,7 @@ export type SupportedClient =
   | HoltekKeyboardHidClient
   | AjazzAk820ProHidClient
   | DareuKeyboardHidClient
+  | BeeX80MaxHidClient
   | ViaHidClient;
 
 export interface DeviceDriver {
@@ -64,6 +66,7 @@ export const DEVICE_DRIVERS: readonly DeviceDriver[] = [
   { brand: "ATK", supports: (device) => AtkKeyboardHidClient.isSupported(device), create: (device) => new AtkKeyboardHidClient(device), score: () => 6 },
   { brand: "MCHOSE", supports: (device) => MchoseKeyboardHidClient.isSupported(device), create: (device) => new MchoseKeyboardHidClient(device), score: () => 6 },
   { brand: "Redragon", supports: (device) => RedragonM484HidClient.isCandidate(device), create: (device) => new RedragonM484HidClient(device), score: () => 6 },
+  { brand: "Mechanical Bee", supports: (device) => BeeX80MaxHidClient.isSupported(device), create: (device) => new BeeX80MaxHidClient(device), score: () => 6 },
   {
     brand: "Attack Shark",
     supports: (device) => AttackSharkR82HEKeyboardHidClient.isSupported(device) || AttackSharkK85KeyboardHidClient.isSupported(device),

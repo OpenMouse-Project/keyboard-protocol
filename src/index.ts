@@ -16,3 +16,4 @@ export * as aulaHfd from "./aula/index.js";
 export * as holtek from "./holtek/index.js";
 export * as ajazz from "./ajazz/index.js";
 export * as dareu from "./dareu/index.js";
+export * as bee from "./bee/index.js";

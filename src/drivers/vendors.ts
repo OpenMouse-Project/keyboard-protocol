@@ -8,6 +8,12 @@ import {
   DAREU_VENDOR_ID,
 } from "../dareu/index.ts";
 import {
+  BEE_CONFIG_USAGE,
+  BEE_CONFIG_USAGE_PAGE,
+  BEE_VENDOR_ID,
+  BEE_X80_MAX_DONGLE_PID,
+} from "../bee/index.ts";
+import {
   ARBITER_CONFIG_USAGE,
   ARBITER_PRODUCTS,
   ARBITER_VENDOR_ID,
@@ -335,6 +341,15 @@ export const DAREU_HID_FILTERS: HIDDeviceFilter[] = [
   { vendorId: DAREU_VENDOR_ID, productId: DAREU_EK75_PRO_DONGLE_PID, usagePage: DAREU_CONFIG_USAGE_PAGE, usage: DAREU_CONFIG_USAGE },
 ];
 
+/**
+ * Mechanical Bee X80 MAX 2.4 GHz receiver (`3151:4011`).
+ * Wired USB (`3151:4015`) is already exposed by `ATTACK_SHARK_HID_FILTERS` and
+ * disambiguated at connect time via `deviceId === 1668`.
+ */
+export const BEE_HID_FILTERS: HIDDeviceFilter[] = [
+  { vendorId: BEE_VENDOR_ID, productId: BEE_X80_MAX_DONGLE_PID, usagePage: BEE_CONFIG_USAGE_PAGE, usage: BEE_CONFIG_USAGE },
+];
+
 export const SUPPORTED_HID_FILTERS: HIDDeviceFilter[] = [
   ...KOCHI_HID_FILTERS,
   ...WOOTING_HID_FILTERS,
@@ -347,6 +362,7 @@ export const SUPPORTED_HID_FILTERS: HIDDeviceFilter[] = [
   ...ATK_HID_FILTERS,
   ...MCHOSE_HID_FILTERS,
   ...ATTACK_SHARK_HID_FILTERS,
+  ...BEE_HID_FILTERS,
   ...AULA_HID_FILTERS,
   ...AULA_F75_HID_FILTERS,
   ...AULA_F99_PRO_HID_FILTERS,

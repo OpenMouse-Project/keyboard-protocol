@@ -67,6 +67,9 @@
       ],
       "@openmouse/keyboard-protocol/ajazz": [
         "./src/ajazz/index.ts"
+      ],
+      "@openmouse/keyboard-protocol/bee": [
+        "./src/bee/index.ts"
       ]
     }
   },

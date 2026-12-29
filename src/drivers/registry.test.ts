@@ -34,6 +34,7 @@ import {
   LOGITECH_HID_FILTERS,
   RAZER_HID_FILTERS,
   ATTACK_SHARK_HID_FILTERS,
+  BEE_HID_FILTERS,
   STEELSERIES_HID_FILTERS,
   VIA_HID_FILTERS,
   VENDOR_ID,
@@ -104,7 +105,7 @@ const LOGITECH_RECEIVER_DEVICE = (): HIDDevice =>
 test("DEVICE_DRIVERS lists one branded entry per supported protocol", () => {
   assert.deepEqual(
     DEVICE_DRIVERS.map((driver) => driver.brand),
-    ["Kochi", "Wooting", "Wuque Studio", "Razer", "Logitech", "SteelSeries", "Keychron", "Arbiter Studio", "ATK", "MCHOSE", "Redragon", "Attack Shark", "AULA", "AULA", "AULA", "AULA", "Cosmic Byte", "AJAZZ", "Dareu", "Glorious", "VIA"],
+    ["Kochi", "Wooting", "Wuque Studio", "Razer", "Logitech", "SteelSeries", "Keychron", "Arbiter Studio", "ATK", "MCHOSE", "Redragon", "Mechanical Bee", "Attack Shark", "AULA", "AULA", "AULA", "AULA", "Cosmic Byte", "AJAZZ", "Dareu", "Glorious", "VIA"],
   );
 });
 
@@ -332,6 +333,7 @@ test("SUPPORTED_HID_FILTERS concatenates the vendor filter sets with no duplicat
     ...ATK_HID_FILTERS,
     ...MCHOSE_HID_FILTERS,
     ...ATTACK_SHARK_HID_FILTERS,
+    ...BEE_HID_FILTERS,
     ...AULA_HID_FILTERS,
     ...AULA_F75_HID_FILTERS,
     ...AULA_F99_PRO_HID_FILTERS,

@@ -127,6 +127,10 @@
     "./dareu": {
       "types": "./dist/dareu/index.d.ts",
       "import": "./dist/dareu/index.js"
+    },
+    "./bee": {
+      "types": "./dist/bee/index.d.ts",
+      "import": "./dist/bee/index.js"
     }
   },
   "scripts": {
