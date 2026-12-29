@@ -33,6 +33,19 @@ import {
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+function cloneLedState(led: BeeLedState): BeeLedState {
+  return {
+    mode: led.mode,
+    brightness: led.brightness,
+    speed: led.speed,
+    dazzling: led.dazzling,
+    direction: led.direction,
+    r: led.r,
+    g: led.g,
+    b: led.b,
+  };
+}
+
 const X80_LIGHTING_EFFECTS: readonly KeyboardLightingEffect[] = BEE_MAIN_LED_MODES.map((m) => ({
   id: String(m.id),
   label: m.name,
@@ -51,7 +64,7 @@ export class BeeX80MaxHidClient {
   readonly device: HIDDevice;
   readonly isDongle: boolean;
   private identityVerified = false;
-  private activeProfile = 0;
+  private activeProfile: number | null = null;
   private lastMainLed: BeeLedState | null = null;
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -83,6 +96,9 @@ export class BeeX80MaxHidClient {
   }
 
   async close(): Promise<void> {
+    this.identityVerified = false;
+    this.activeProfile = null;
+    this.lastMainLed = null;
     if (this.device.opened) await this.device.close();
   }
 
@@ -152,12 +168,19 @@ export class BeeX80MaxHidClient {
   ): Promise<void> {
     await this.waitDongleReady();
     await this.selectKeyboardChannel();
-    await this.device.sendFeatureReport(BEE_FEATURE_REPORT_ID, frame);
-    if (this.isDongle) {
-      await wait(25);
-      await this.waitDongleReady();
-    } else {
-      await wait(15);
+    try {
+      await this.device.sendFeatureReport(BEE_FEATURE_REPORT_ID, frame);
+      if (this.isDongle) {
+        await wait(25);
+        await this.waitDongleReady();
+      } else {
+        await wait(15);
+      }
+    } catch (err) {
+      // Once a write may have reached the keyboard, cached profile/LED state is uncertain.
+      this.activeProfile = null;
+      this.lastMainLed = null;
+      throw err;
     }
   }
 
@@ -201,15 +224,17 @@ export class BeeX80MaxHidClient {
     this.identityVerified = true;
 
     const profRx = await this.readCommand([BEE_CMD.getProfile]).catch(() => null);
-    const profile = profRx && profRx[1] !== undefined && profRx[1] <= 2 ? profRx[1] : 0;
+    const profile = profRx && profRx[1] !== undefined && profRx[1] <= 2 ? profRx[1] : null;
     this.activeProfile = profile;
 
-    const pollRx = await this.readCommand([BEE_CMD.getPollingRate, profile]).catch(() => null);
+    const pollRx = profile !== null
+      ? await this.readCommand([BEE_CMD.getPollingRate, profile]).catch(() => null)
+      : null;
     const pollingRateHz = pollRx ? decodeBeePollingRate(pollRx) : null;
 
     const ledRx = await this.readCommand([BEE_CMD.getMainLed]).catch(() => null);
     const mainLed = ledRx ? decodeBeeMainLed(ledRx) : null;
-    this.lastMainLed = mainLed;
+    this.lastMainLed = mainLed ? cloneLedState(mainLed) : null;
 
     return {
       brand: "Mechanical Bee",
@@ -239,7 +264,23 @@ export class BeeX80MaxHidClient {
   }
 
   private async ensureVerified(): Promise<void> {
-    if (!this.identityVerified) await this.readStatusInternal();
+    await this.open();
+    if (!this.identityVerified) {
+      await this.readStatusInternal();
+      if (!this.identityVerified) {
+        throw new Error("Unable to verify Mechanical Bee X80 MAX identity; wake the keyboard and retry.");
+      }
+    }
+  }
+
+  private async requireActiveProfile(): Promise<number> {
+    if (this.activeProfile !== null) return this.activeProfile;
+    const profRx = await this.readCommand([BEE_CMD.getProfile]);
+    if (profRx[1] === undefined || profRx[1] > 2) {
+      throw new Error(`Mechanical Bee X80 MAX returned an invalid active profile (${profRx[1] ?? "none"}).`);
+    }
+    this.activeProfile = profRx[1];
+    return this.activeProfile;
   }
 
   async setActiveProfile(slot: number): Promise<number> {
@@ -257,25 +298,28 @@ export class BeeX80MaxHidClient {
   async setPollingRate(hz: number): Promise<number> {
     return this.serialized(async () => {
       await this.ensureVerified();
-      await this.writeCommand(encodeBeePollingRate(this.activeProfile, hz));
+      const profile = await this.requireActiveProfile();
+      await this.writeCommand(encodeBeePollingRate(profile, hz));
       return hz;
     });
   }
 
   async setMainLed(led: BeeLedState): Promise<BeeLedState> {
+    const snapshot = cloneLedState(led);
     return this.serialized(async () => {
       await this.ensureVerified();
-      await this.writeCommand(encodeBeeMainLed(led), "bit8");
-      this.lastMainLed = led;
-      return led;
+      await this.writeCommand(encodeBeeMainLed(snapshot), "bit8");
+      this.lastMainLed = cloneLedState(snapshot);
+      return cloneLedState(snapshot);
     });
   }
 
   async setSideLed(led: BeeLedState): Promise<BeeLedState> {
+    const snapshot = cloneLedState(led);
     return this.serialized(async () => {
       await this.ensureVerified();
-      await this.writeCommand(encodeBeeSideLed(led), "bit8");
-      return led;
+      await this.writeCommand(encodeBeeSideLed(snapshot), "bit8");
+      return cloneLedState(snapshot);
     });
   }
 
@@ -294,7 +338,7 @@ export class BeeX80MaxHidClient {
       const clamped = Math.max(0, Math.min(4, Math.round(value)));
       const next: BeeLedState = { ...base, brightness: clamped };
       await this.writeCommand(encodeBeeMainLed(next), "bit8");
-      this.lastMainLed = next;
+      this.lastMainLed = cloneLedState(next);
       return clamped;
     });
   }
@@ -310,7 +354,7 @@ export class BeeX80MaxHidClient {
       if (!base) throw new Error("Unable to read current X80 MAX lighting before changing effect.");
       const next: BeeLedState = { ...base, mode };
       await this.writeCommand(encodeBeeMainLed(next), "bit8");
-      this.lastMainLed = next;
+      this.lastMainLed = cloneLedState(next);
     });
   }
 
@@ -344,7 +388,8 @@ export class BeeX80MaxHidClient {
   ): Promise<void> {
     await this.serialized(async () => {
       await this.ensureVerified();
-      await this.writeCommand(encodeBeeSingleKey(this.activeProfile, isFn, matrixIndex, code));
+      const profile = await this.requireActiveProfile();
+      await this.writeCommand(encodeBeeSingleKey(profile, isFn, matrixIndex, code));
     });
   }
 }

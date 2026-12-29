@@ -305,6 +305,11 @@ export function decodeBeeSideLed(report: Uint8Array): BeeLedState | null {
 }
 
 export function encodeBeeSleepTimers(timers: BeeSleepTimers): Uint8Array<ArrayBuffer> {
+  for (const value of [timers.light24gMin, timers.deep24gMin, timers.lightBtMin, timers.deepBtMin]) {
+    if (!Number.isFinite(value)) {
+      throw new RangeError(`Bee X80 MAX sleep timer must be finite: ${value}`);
+    }
+  }
   const l24 = Math.max(60, Math.min(3600, Math.round(timers.light24gMin * 60)));
   const d24 = Math.max(600, Math.min(3600, Math.round(timers.deep24gMin * 60)));
   const lbt = Math.max(60, Math.min(3600, Math.round(timers.lightBtMin * 60)));

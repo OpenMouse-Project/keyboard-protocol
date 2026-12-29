@@ -261,3 +261,151 @@ test("BeeX80MaxHidClient performs 2.4 GHz 0xF6 -> cmd -> 0xFC handshake and writ
   const decoded = decodeBeeMainLed(new Uint8Array([0x87, ...ledWrite.subarray(1)]));
   assert.equal(decoded?.mode, 4);
 });
+
+test("encodeBeeSleepTimers rejects non-finite values with RangeError", () => {
+  assert.throws(
+    () => encodeBeeSleepTimers({ light24gMin: Number.NaN, deep24gMin: 20, lightBtMin: 5, deepBtMin: 20 }),
+    RangeError,
+  );
+  assert.throws(
+    () => encodeBeeSleepTimers({ light24gMin: 5, deep24gMin: Number.POSITIVE_INFINITY, lightBtMin: 5, deepBtMin: 20 }),
+    RangeError,
+  );
+});
+
+test("BeeX80MaxHidClient enforces verification on sleep, unknown profile, close, post-send failure, and immutable LED snapshots", async () => {
+  let dongleOnline = false;
+  let postWriteOffline = false;
+  let activeProfileOnDevice = 2;
+  let failProfileReads = false;
+  const sent: Uint8Array[] = [];
+  let pendingReply: Uint8Array = new Uint8Array(64);
+  let stagedReply: Uint8Array = new Uint8Array(64);
+
+  const makeDongleStatus = () => {
+    const b = new Uint8Array(64);
+    b[1] = 88;
+    b[3] = dongleOnline ? 0 : 1;
+    b[5] = 1;
+    b[6] = 1;
+    return b;
+  };
+  const infoReply = new Uint8Array(64);
+  infoReply[0] = 0x8f;
+  infoReply[1] = 0x84;
+  infoReply[2] = 0x06;
+  infoReply[7] = 0x05;
+  infoReply[8] = 0x01;
+
+  const pollReply = new Uint8Array(64);
+  pollReply[0] = 0x85;
+  pollReply[2] = 0x01;
+
+  const ledReply = new Uint8Array(64);
+  ledReply[0] = 0x87;
+  ledReply[1] = 1;
+  ledReply[2] = 4;
+  ledReply[3] = 2;
+  ledReply[5] = 0xff;
+
+  const fakeDevice = {
+    vendorId: BEE_VENDOR_ID,
+    productId: BEE_X80_MAX_DONGLE_PID,
+    productName: "2.4G Wireless Keyboard",
+    opened: false,
+    collections: [BEE_COLLECTION],
+    async open() { this.opened = true; },
+    async close() { this.opened = false; },
+    async sendFeatureReport(_id: number, data: BufferSource) {
+      if (!this.opened) throw new Error("Device is closed");
+      const view = ArrayBuffer.isView(data)
+        ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+        : new Uint8Array(data as ArrayBuffer);
+      const copy = Uint8Array.from(view);
+      sent.push(copy);
+      switch (copy[0]) {
+        case 0xf7:
+          pendingReply = makeDongleStatus();
+          break;
+        case 0x8f:
+          stagedReply = infoReply;
+          break;
+        case 0x84: {
+          if (failProfileReads) {
+            stagedReply = new Uint8Array(64);
+          } else {
+            const p = new Uint8Array(64);
+            p[0] = 0x84;
+            p[1] = activeProfileOnDevice;
+            stagedReply = p;
+          }
+          break;
+        }
+        case 0x85:
+          stagedReply = pollReply;
+          break;
+        case 0x87:
+          stagedReply = ledReply;
+          break;
+        case 0x04:
+          activeProfileOnDevice = copy[1]!;
+          if (postWriteOffline) dongleOnline = false;
+          break;
+        case 0xfc:
+          pendingReply = stagedReply;
+          break;
+      }
+    },
+    async receiveFeatureReport() {
+      if (!this.opened) throw new Error("Device is closed");
+      return new DataView(pendingReply.buffer, pendingReply.byteOffset, pendingReply.byteLength);
+    },
+  } as unknown as HIDDevice;
+
+  const client = new BeeX80MaxHidClient(fakeDevice);
+
+  // 1. Sleeping keyboard must block unverified writes instead of falling through.
+  await assert.rejects(() => client.setPollingRate(500), /verify/i);
+  assert.equal(sent.some((f) => f[0] === 0x05), false);
+
+  // 2. Wake up, but fail GET_PROFILE: readStatus reports null profile and setPollingRate refuses to guess 0.
+  dongleOnline = true;
+  failProfileReads = true;
+  const stUnknown = await client.readStatus();
+  assert.equal(stUnknown.activeProfile, null);
+  await assert.rejects(() => client.setPollingRate(500), /did not answer command 0x84/);
+
+  // 3. Once GET_PROFILE succeeds, setPollingRate targets the real profile (2) and works after close() too.
+  failProfileReads = false;
+  await client.setPollingRate(500);
+  const pollWrite = sent.find((f) => f[0] === 0x05);
+  assert.ok(pollWrite);
+  assert.equal(pollWrite[1], 2);
+
+  await client.close();
+  assert.equal(fakeDevice.opened, false);
+  await client.setPollingRate(1000);
+  assert.equal(fakeDevice.opened, true);
+
+  // 4. Post-send readiness failure invalidates cached profile so the next write re-reads profile 1 instead of using stale 2.
+  postWriteOffline = true;
+  await assert.rejects(() => client.setActiveProfile(1), /asleep/i);
+  postWriteOffline = false;
+  dongleOnline = true;
+  sent.length = 0;
+  await client.setPollingRate(500);
+  const afterRecoveryWrite = sent.find((f) => f[0] === 0x05);
+  assert.ok(afterRecoveryWrite);
+  assert.equal(afterRecoveryWrite[1], 1);
+
+  // 5. Mutating caller LED object after setMainLed must not corrupt subsequent setLightingEffect writes.
+  const led = { mode: 1, brightness: 4, speed: 2, dazzling: false, direction: 0, r: 255, g: 10, b: 20 };
+  const returned = await client.setMainLed(led);
+  led.r = 17;
+  returned.r = 99;
+  sent.length = 0;
+  await client.setLightingEffect("4");
+  const effectWrite = sent.find((f) => f[0] === 0x07);
+  assert.ok(effectWrite);
+  assert.equal(effectWrite[5], 255);
+});
